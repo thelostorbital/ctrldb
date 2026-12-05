@@ -5,28 +5,28 @@ package gcp
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // M1-06 network adapter. It translates one authorized typed WF-TEST-01
-// T1-T4 intent into fixed synchronous gcloud templates behind the sealed
-// process boundary. It never accepts a plain resource name, an argv, a
-// runner, or an ambient project/account/region.
+// T1-T4 intent into fixed official-client requests. It never accepts a
+// plain resource name, an argv, a runner, or an ambient
+// project/account/region.
 const (
 	// networkStepTimeout bounds one T1-T4 step. It equals the WF-TEST-01 row
 	// timeout, so a compiled intent can never lengthen it.
-	networkStepTimeout = 60 * time.Second
+	networkStepTimeout = defaultSDKCallTimeout
 	// networkOwnershipSchema is the D-157 versioned ownership description
 	// prefix written to provider kinds which support a description.
 	networkOwnershipSchema = "ctrldb-ownership/v1"
@@ -52,22 +52,13 @@ func validNetworkID(value string) bool {
 	return err == nil
 }
 
-func validRouterFingerprint(value string) bool {
-	// Compute's bytes-format fingerprints are padded URL-safe base64. Decode
-	// the value instead of accepting an arbitrary string from provider output.
-	if len(value) == 0 || len(value) > 128 {
-		return false
-	}
-	decoded, err := base64.URLEncoding.DecodeString(value)
-	return err == nil && len(decoded) != 0
-}
-
 // NetworkFailureKind classifies a refusal or failure without exposing
 // provider output.
 type NetworkFailureKind string
 
 const (
 	NetworkFailureInvalid       NetworkFailureKind = "invalid"
+	NetworkFailureUnsupported   NetworkFailureKind = "unsupported"
 	NetworkFailureAuthorization NetworkFailureKind = "authorization"
 	NetworkFailureIntent        NetworkFailureKind = "intent"
 	NetworkFailureTarget        NetworkFailureKind = "target"
@@ -135,49 +126,30 @@ func networkMutationError(kind NetworkFailureKind, source string, mutation domai
 // NetworkClientOptions mirrors ReadClientOptions. Evidence freshness comes
 // from the authorization, not from a client-level TTL.
 type NetworkClientOptions struct {
-	GcloudPath     string
-	SearchPath     string
-	Home           string
-	CloudSDKConfig string
-	Locale         string
-	CommandTimeout time.Duration
-	Clock          func() time.Time
+	// GoogleCredentialsFile is the required explicit ADC file the official
+	// clients act through. There is no legacy transport and no fallback.
+	GoogleCredentialsFile string
+	CommandTimeout        time.Duration
+	Clock                 func() time.Time
 }
 
 // NetworkClient exposes only the closed T1-T4 apply and verify operations.
 type NetworkClient struct {
-	boundary       runner.Runner
-	executable     string
-	environment    []runner.EnvironmentVariable
+	googleIdentity *googleIdentityReader
 	commandTimeout time.Duration
 	clock          func() time.Time
 }
 
-// NewNetworkClient seals one validated absolute gcloud executable and the
-// explicit minimal SDK environment exactly like NewReadClient.
+// NewNetworkClient selects the official clients over the explicit ADC file.
 func NewNetworkClient(options NetworkClientOptions) (*NetworkClient, error) {
+	if !filepath.IsAbs(options.GoogleCredentialsFile) {
+		return nil, networkError(NetworkFailureInvalid, "Google credentials selection")
+	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > networkStepTimeout || options.Clock == nil {
 		return nil, networkError(NetworkFailureInvalid, "client options")
 	}
-	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
-		return nil, networkError(NetworkFailureInvalid, "client options")
-	}
-	environment := []runner.EnvironmentVariable{
-		{Name: "PATH", Value: options.SearchPath},
-		{Name: "HOME", Value: options.Home},
-		{Name: "CLOUDSDK_CONFIG", Value: options.CloudSDKConfig},
-		{Name: "CLOUDSDK_CORE_DISABLE_PROMPTS", Value: "1"},
-		{Name: "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", Value: "1"},
-		{Name: "NO_COLOR", Value: "1"},
-		{Name: "LC_ALL", Value: options.Locale},
-	}
-	boundary, err := newProcessBoundary(options.GcloudPath, environment)
-	if err != nil {
-		return nil, networkError(NetworkFailureInvalid, "process boundary")
-	}
 	return &NetworkClient{
-		boundary: boundary, executable: options.GcloudPath,
-		environment:    append([]runner.EnvironmentVariable(nil), environment...),
+		googleIdentity: newGoogleIdentityReader(options.GoogleCredentialsFile),
 		commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
@@ -187,18 +159,19 @@ func NewNetworkClient(options NetworkClientOptions) (*NetworkClient, error) {
 // validates the value against the intent, the fresh observation, and the
 // current time.
 type NetworkMutationAuthorization struct {
-	PlanDocumentSHA256    string
-	PlanV1Hash            string
-	EnvelopeBindingSHA256 string
-	OperationID           string
-	StepID                string
-	Attempt               uint32
-	ClaimGeneration       uint64
-	ExecutingIdentity     domain.ExecutionIdentity
-	ObservationRevision   string
-	ObservedAt            time.Time
-	ValidUntil            time.Time
-	Now                   time.Time
+	PlanDocumentSHA256      string
+	PlanV1Hash              string
+	EnvelopeBindingSHA256   string
+	OperationID             string
+	StepID                  string
+	Attempt                 uint32
+	ClaimGeneration         uint64
+	ExecutingIdentity       domain.ExecutionIdentity
+	ObservationRevision     string
+	ObservedAt              time.Time
+	ValidUntil              time.Time
+	AuthorizationValidUntil time.Time
+	Now                     time.Time
 }
 
 // NetworkTarget binds the explicit account, the immutable validated harness
@@ -207,6 +180,40 @@ type NetworkTarget struct {
 	Account       string
 	Configuration config.HarnessConfiguration
 	Preflight     observation.HarnessPreflight
+}
+
+// ApplyVerifiedClaim is the T1-T4 lifecycle gateway. It derives the exact
+// intent, resources, authorization, and deadline from the sealed bootstrap
+// evidence and refuses a forged or caller-restated capability before any
+// provider process can run.
+func (client *NetworkClient) ApplyVerifiedClaim(
+	ctx context.Context,
+	claim control.VerifiedPhaseClaim,
+	envelope control.BootstrapEnvelopeV2,
+	target NetworkTarget,
+) (NetworkStepResult, error) {
+	if client == nil {
+		return NetworkStepResult{}, networkError(NetworkFailureInvalid, "client")
+	}
+	execution, err := bindVerifiedClaim(claim, envelope, target.Account)
+	if err != nil {
+		return NetworkStepResult{}, networkError(NetworkFailureAuthorization, "verified claim")
+	}
+	switch execution.intent.Kind {
+	case bootstrap.IntentNetwork, bootstrap.IntentSubnet, bootstrap.IntentNAT, bootstrap.IntentFirewall:
+	default:
+		return NetworkStepResult{}, networkError(NetworkFailureIntent, "verified claim kind")
+	}
+	authorization := NetworkMutationAuthorization{
+		PlanDocumentSHA256: claim.Record.PlanDocumentSHA256, PlanV1Hash: claim.Record.PlanV1Hash,
+		EnvelopeBindingSHA256: claim.Record.EnvelopeBindingSHA256, OperationID: claim.Record.OperationID,
+		StepID: claim.Record.StepID, Attempt: claim.Record.Attempt,
+		ClaimGeneration: claim.Ref.Descriptor.Generation, ExecutingIdentity: claim.Record.ExecutingIdentity,
+		ObservationRevision: claim.Record.ObservationRevision, ObservedAt: claim.Record.ObservedAt,
+		ValidUntil: claim.Record.ObservationValidUntil, AuthorizationValidUntil: execution.validUntil,
+		Now: client.clock().UTC(),
+	}
+	return client.ApplyStep(ctx, authorization, execution.intent, execution.resources, target)
 }
 
 // NetworkResourceOutcome is the closed per-resource result.
@@ -231,23 +238,28 @@ type NetworkResourceResult struct {
 	Outcome                 NetworkResourceOutcome
 	DesiredStateFingerprint string
 	IncarnationID           string
+	ParentIncarnationID     string
+	CreationEvidence        *NetworkCreationEvidence
 }
 
 // NetworkCreatedResource records one resource created by exactly this
 // operation, step, and attempt, including the provider-issued immutable
-// incarnation observed after creation. Only such records can ever authorize
-// a compensating delete.
+// incarnation observed after creation. NAT has no independent incarnation;
+// its parent ID is observation evidence only. None of these exported records
+// confers deletion authority without a verified immutable cleanup claim.
 type NetworkCreatedResource struct {
-	OperationID   string
-	StepID        string
-	Attempt       uint32
-	ResourceID    string
-	Kind          bootstrap.ResourceKind
-	Name          string
-	Project       string
-	Location      string
-	ProviderID    string
-	IncarnationID string
+	OperationID         string
+	StepID              string
+	Attempt             uint32
+	ResourceID          string
+	Kind                bootstrap.ResourceKind
+	Name                string
+	Project             string
+	Location            string
+	ProviderID          string
+	IncarnationID       string
+	ParentIncarnationID string
+	CreationEvidence    *NetworkCreationEvidence
 }
 
 // NetworkStepResult is the typed result of one T1-T4 apply or verify. On a
@@ -296,7 +308,7 @@ func (client *NetworkClient) execute(
 	target NetworkTarget,
 	mutate bool,
 ) (NetworkStepResult, error) {
-	if client == nil || client.boundary == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return NetworkStepResult{}, networkError(NetworkFailureInvalid, "client context")
 	}
 	plan, err := client.admit(authorization, intent, resources, target)
@@ -316,7 +328,11 @@ func (client *NetworkClient) execute(
 	defer cancel()
 
 	result := NetworkStepResult{OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt, Kind: intent.Kind}
+	parentIDs := make(map[string]string)
 	for _, expected := range plan {
+		if expected.resource.Kind == bootstrap.ResourceNAT {
+			expected.parentIncarnationID = parentIDs[expected.resource.ParentProviderID]
+		}
 		outcome, applyErr := client.applyResource(stepContext, expected, mutate, func() error {
 			if expected.resource.Kind == bootstrap.ResourceSubnetwork {
 				if err := client.requireCurrentSubnetRanges(stepContext, expected, target.Preflight); err != nil {
@@ -330,7 +346,7 @@ func (client *NetworkClient) execute(
 				OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt,
 				ResourceID: expected.resource.ID, Kind: expected.resource.Kind, Name: expected.resource.Name,
 				Project: expected.resource.Project, Location: expected.resource.Location, ProviderID: expected.resource.ProviderID,
-				IncarnationID: outcome.IncarnationID,
+				IncarnationID: outcome.IncarnationID, ParentIncarnationID: outcome.ParentIncarnationID, CreationEvidence: outcome.CreationEvidence,
 			})
 		}
 		if applyErr != nil {
@@ -343,6 +359,9 @@ func (client *NetworkClient) execute(
 			return result, applyErr
 		}
 		result.Resources = append(result.Resources, outcome)
+		if expected.resource.Kind == bootstrap.ResourceRouter {
+			parentIDs[expected.resource.ProviderID] = outcome.IncarnationID
+		}
 	}
 	return result, nil
 }
@@ -365,6 +384,7 @@ func (client *NetworkClient) applyResource(
 	}
 	if observed.present {
 		result.IncarnationID = observed.incarnationID
+		result.ParentIncarnationID = observed.parentIncarnationID
 		result.Outcome = NetworkResourceAlreadyPresent
 		return result, nil
 	}
@@ -374,12 +394,21 @@ func (client *NetworkClient) applyResource(
 	if err := authorizeMutation(); err != nil {
 		return NetworkResourceResult{}, err
 	}
-	if err := client.create(ctx, expected); err != nil {
-		return NetworkResourceResult{}, err
+	creation, err := client.create(ctx, expected, authorizeMutation)
+	result.CreationEvidence = creation
+	if creation != nil {
+		result.IncarnationID = creation.IncarnationID
+		result.Outcome = NetworkResourceCreated
+	}
+	if err != nil {
+		return result, err
 	}
 	result.Outcome = NetworkResourceCreated
 	observed, err = client.observe(ctx, expected, true)
-	result.IncarnationID = observed.incarnationID
+	if creation == nil {
+		result.IncarnationID = observed.incarnationID
+		result.ParentIncarnationID = observed.parentIncarnationID
+	}
 	if err != nil {
 		var failure *NetworkError
 		if errors.As(err, &failure) {
@@ -390,13 +419,19 @@ func (client *NetworkClient) applyResource(
 	if !observed.present {
 		return result, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" absent after create", domain.MutationOccurred)
 	}
+	if creation != nil && observed.incarnationID != creation.IncarnationID {
+		return result, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" replaced after create", domain.MutationOccurred)
+	}
 	return result, nil
 }
 
 // observe runs the exact-name read for one resource and reports exact
 // presence. A present resource which differs from the desired state is drift.
 func (client *NetworkClient) observe(ctx context.Context, expected expectedNetworkResource, requireOperational bool) (networkObservation, error) {
-	data, err := client.run(ctx, expected.observeArguments(), expected.resource.ID+" observe")
+	if expected.resource.Kind == bootstrap.ResourceNAT && !validNetworkID(expected.parentIncarnationID) {
+		return networkObservation{}, networkError(NetworkFailureTarget, "NAT parent identity missing")
+	}
+	data, err := client.readNetworkObservation(ctx, expected)
 	if err != nil {
 		return networkObservation{}, err
 	}
@@ -408,7 +443,7 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 		return observed, nil
 	}
 	if expected.resource.Kind == bootstrap.ResourceNAT {
-		ownerData, ownerErr := client.run(ctx, natOwnerObserveArguments(expected.command, expected.router), expected.resource.ID+" owner")
+		ownerData, ownerErr := client.readNATOwnerObservation(ctx, expected)
 		if ownerErr != nil {
 			return networkObservation{}, ownerErr
 		}
@@ -416,11 +451,11 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 		if incarnationErr != nil {
 			return networkObservation{}, incarnationErr
 		}
-		observed.incarnationID = incarnation
+		observed.parentIncarnationID = incarnation
 		if !requireOperational {
 			return observed, nil
 		}
-		statusData, statusErr := client.run(ctx, expected.statusArguments(), expected.resource.ID+" status")
+		statusData, statusErr := client.readNATStatusObservation(ctx, expected)
 		if statusErr != nil {
 			return observed, statusErr
 		}
@@ -431,28 +466,21 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 	return observed, nil
 }
 
-func (client *NetworkClient) create(ctx context.Context, expected expectedNetworkResource) error {
-	_, err := client.run(ctx, expected.createArguments(), expected.resource.ID+" create")
+func (client *NetworkClient) create(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
+	if expected.resource.Kind == bootstrap.ResourceNetwork || expected.resource.Kind == bootstrap.ResourceFirewall || expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
+		return client.createNetworkResource(ctx, expected, authorizeMutation)
+	}
+	var err error
+	_, err = client.googleNetworkMutate(ctx, googleNetworkNAT, expected, expected.parentIncarnationID)
+
 	if err == nil {
-		return nil
+		return nil, nil
 	}
 	var failure *NetworkError
 	if errors.As(err, &failure) {
-		return networkMutationError(failure.kind, failure.source, domain.MutationUnknown)
+		return nil, networkMutationError(failure.kind, failure.source, domain.MutationUnknown)
 	}
-	return networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
-}
-
-func (client *NetworkClient) run(ctx context.Context, arguments []string, source string) ([]byte, error) {
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
-	})
-	if err != nil || result.ExitCode != 0 || result.Stderr.String() != "" {
-		return nil, networkError(NetworkFailureProcess, source)
-	}
-	return append([]byte(nil), result.Stdout...), nil
+	return nil, networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
 }
 
 // admit fails closed on any missing, stale, mismatched, or cross-project
@@ -482,13 +510,12 @@ func validateNetworkTarget(target NetworkTarget) error {
 		!networkNamePattern.MatchString(configuration.Project()) || !networkRegionPattern.MatchString(configuration.Region()) {
 		return networkError(NetworkFailureTarget, "harness configuration")
 	}
-	if configuration.NamePrefix() != config.TestResourcePrefix {
+	if !config.ValidHarnessPrefix(configuration.NamePrefix()) {
 		return networkError(NetworkFailureTarget, "harness prefix")
 	}
 	preflight := target.Preflight
 	if !preflight.Exhaustive() || preflight.Account() != target.Account || preflight.Project() != configuration.Project() ||
-		preflight.Region() != configuration.Region() || preflight.Zone() != configuration.Zone() ||
-		preflight.GcloudVersion() != observation.SupportedGcloudVersion {
+		preflight.Region() != configuration.Region() || preflight.Zone() != configuration.Zone() {
 		return networkError(NetworkFailureTarget, "preflight binding")
 	}
 	return nil
@@ -529,6 +556,10 @@ func (client *NetworkClient) validateNetworkAuthorization(
 	intent bootstrap.StepIntent,
 	preflight observation.HarnessPreflight,
 ) error {
+	authorizationDeadline := authorization.AuthorizationValidUntil
+	if authorizationDeadline.IsZero() {
+		authorizationDeadline = authorization.ValidUntil
+	}
 	for _, digest := range []string{authorization.PlanDocumentSHA256, authorization.PlanV1Hash, authorization.EnvelopeBindingSHA256, authorization.ObservationRevision} {
 		if !networkHexPattern.MatchString(digest) {
 			return networkError(NetworkFailureAuthorization, "authorization digest")
@@ -548,11 +579,12 @@ func (client *NetworkClient) validateNetworkAuthorization(
 		!authorization.ObservedAt.Equal(preflight.ObservedAt()) || !authorization.ValidUntil.Equal(preflight.ValidUntil()) {
 		return networkError(NetworkFailureAuthorization, "authorization observation")
 	}
-	if !utcInstant(authorization.Now) || !preflight.FreshAt(authorization.Now) {
+	if !utcInstant(authorization.Now) || !utcInstant(authorizationDeadline) ||
+		!preflight.FreshAt(authorization.Now) || !authorization.Now.Before(authorizationDeadline) {
 		return networkError(NetworkFailureAuthorization, "authorization freshness")
 	}
 	clock := client.clock().UTC()
-	if clock.Before(authorization.Now) || !preflight.FreshAt(clock) {
+	if clock.Before(authorization.Now) || !preflight.FreshAt(clock) || !clock.Before(authorizationDeadline) {
 		return networkError(NetworkFailureAuthorization, "authorization clock")
 	}
 	return nil
@@ -581,12 +613,12 @@ type networkFirewallSpec struct {
 	description string
 }
 
-func iapFirewallSpec(vpc, description string) networkFirewallSpec {
-	return networkFirewallSpec{name: isolation.TestIAPSSHFirewallName, network: vpc, sourceRange: isolation.IAPTCPSourceCIDR,
-		targetTags: []string{networkTestNodeTag}, port: networkSSHPort, description: description}
+func iapFirewallSpec(vpc, description string, names config.HarnessNames) networkFirewallSpec {
+	return networkFirewallSpec{name: names.IAPFirewall, network: vpc, sourceRange: isolation.IAPTCPSourceCIDR,
+		targetTags: []string{names.NodeTag}, port: networkSSHPort, description: description}
 }
 
-func internalFirewallSpec(vpc, description string) networkFirewallSpec {
-	return networkFirewallSpec{name: isolation.TestInternalFirewallName, network: vpc, sourceTag: networkTestNodeTag,
-		targetTags: []string{networkTestNodeTag}, port: networkMongoDBPort, description: description}
+func internalFirewallSpec(vpc, description string, names config.HarnessNames) networkFirewallSpec {
+	return networkFirewallSpec{name: names.InternalFirewall, network: vpc, sourceTag: names.NodeTag,
+		targetTags: []string{names.NodeTag}, port: networkMongoDBPort, description: description}
 }

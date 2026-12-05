@@ -1,0 +1,101 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+)
+
+// accessCustodyCheck is a short recheck of the original access secrets:
+// creation metadata, the exact direct policy recorded at creation, and either
+// no versions (before the host writes) or exactly the reported versions.
+type accessCustodyCheck struct {
+	digest     string
+	observedAt time.Time
+}
+
+type secretVersionRow struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// observeAccess reads every original access secret. Before the access permit
+// no version may exist; afterwards each secret must hold exactly the one
+// enabled version the host reported, so no foreign payload can be used.
+func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *hostoperation.AccessReceipt) (accessCustodyCheck, error) {
+	p := s.access.p
+	c := p.owner.store.read
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Dated once the provider mutex is held (still before the first read):
+	// waiting for an admission refresh must not use up the 20-second window.
+	started := c.clock().UTC()
+	if p.escrow == nil {
+		return accessCustodyCheck{}, errDeploymentHostSession
+	}
+	sinks := p.escrow.AccessSinks()
+	if len(sinks) == 0 || len(sinks) != len(p.escrow.access.Profiles())+1 {
+		return accessCustodyCheck{}, errDeploymentHostSession
+	}
+	expected := map[string]string{}
+	if receipt != nil {
+		if len(receipt.Profiles) != len(sinks)-1 || !receipt.Complete {
+			return accessCustodyCheck{}, errDeploymentHostSession
+		}
+		expected["access-ca"] = receipt.CA.Version
+		for _, r := range receipt.Profiles {
+			expected["access-"+r.Profile] = r.Secret.Version
+		}
+	}
+	common := commandContext{account: s.access.inputs.Account, project: s.access.inputs.Project, projectNumber: p.owner.storage.gate.guard.ProjectNumber, zone: s.access.inputs.Zone}
+	var parts []json.RawMessage
+	for _, sink := range sinks {
+		metadata, err := p.readOriginalEscrowSecret(ctx, common, sink.Key)
+		if err != nil {
+			return accessCustodyCheck{}, err
+		}
+		id := strings.TrimPrefix(sink.Name, "projects/"+common.project+"/secrets/")
+		raw, err := c.readEscrowSecretPolicy(ctx, common, id)
+		if err != nil {
+			return accessCustodyCheck{}, err
+		}
+		policy, err := iamParsePolicy(raw)
+		recorded, known := p.escrow.policies[sink.Key]
+		if err != nil || !known {
+			return accessCustodyCheck{}, errDeploymentHostSession
+		}
+		original, err := iamParsePolicy(recorded)
+		if err != nil || policy.Etag != original.Etag || !iamEqualPolicyBindings(policy, original) {
+			return accessCustodyCheck{}, errDeploymentHostSession
+		}
+		// The full escrow listing; only each version's name and state matter here.
+		raw, err = c.readEscrowVersions(ctx, common, id)
+		var rows []secretVersionRow
+		if err != nil || json.Unmarshal(raw, &rows) != nil || rows == nil {
+			return accessCustodyCheck{}, errDeploymentHostSession
+		}
+		if receipt == nil && len(rows) != 0 {
+			return accessCustodyCheck{}, errDeploymentHostSession
+		}
+		if receipt != nil && (len(rows) != 1 || rows[0].State != "ENABLED" || rows[0].Name != expected[sink.Key]) {
+			return accessCustodyCheck{}, errDeploymentHostSession
+		}
+		part, _ := json.Marshal(struct {
+			Key      string
+			Metadata json.RawMessage
+			Policy   string
+			Versions []secretVersionRow
+		}{sink.Key, metadata, backupHash(recorded), rows})
+		parts = append(parts, part)
+	}
+	raw, _ := json.Marshal(parts)
+	if ctx.Err() != nil || !c.clock().UTC().Before(started.Add(20*time.Second)) {
+		return accessCustodyCheck{}, errDeploymentHostSession
+	}
+	return accessCustodyCheck{digest: backupHash(raw), observedAt: started}, nil
+}

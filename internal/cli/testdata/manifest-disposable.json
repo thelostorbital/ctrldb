@@ -1,0 +1,545 @@
+{
+  "apiVersion": "ctrldb.ctrlboard.dev/v1alpha1",
+  "kind": "MongoEnvironment",
+  "metadata": {
+    "class": "disposable",
+    "name": "disposable-test"
+  },
+  "spec": {
+    "access": {
+      "adminSessionMaxHours": 4,
+      "breakGlass": {
+        "enabled": true,
+        "maxMinutes": 30,
+        "principals": [
+          "group:database-admins@example.com"
+        ],
+        "secretRef": "projects/example-project/secrets/mongodb-emergency-user",
+        "user": "emergency"
+      },
+      "defaultLeaseHours": 8,
+      "firewallLogging": {
+        "application": true,
+        "retentionDays": 30,
+        "temporary": true
+      },
+      "maxLeaseHours": 24,
+      "maxSourceCidrBits": 32,
+      "maxTotalLeaseHours": 72,
+      "profiles": [
+        {
+          "databases": [
+            "application"
+          ],
+          "kind": "vpc-app",
+          "name": "application",
+          "reviewAfterDays": 90,
+          "role": "readWrite",
+          "sources": [
+            {
+              "kind": "service-account",
+              "value": "example-api@example-project.iam.gserviceaccount.com"
+            }
+          ]
+        }
+      ],
+      "publicEndpoint": {
+        "internetWide": {
+          "allowNever": false,
+          "allowed": false,
+          "defaultExpiryHours": 1
+        },
+        "policy": "forbidden"
+      },
+      "reviewAfterDays": 90
+    },
+    "application": {
+      "caBundleSecretRef": null,
+      "databases": [
+        {
+          "consumers": [
+            "example-api"
+          ],
+          "disposition": "migrate",
+          "name": "application",
+          "secretRef": "projects/example-project/secrets/application-mongodb-uri",
+          "uriKind": "replica-set"
+        }
+      ],
+      "drivers": [
+        {
+          "name": "mongodb-go-driver",
+          "version": "2.4.0"
+        }
+      ],
+      "freeze": {
+        "kind": "stop-app",
+        "pauseJobs": [
+          "example-worker"
+        ]
+      },
+      "healthChecks": [
+        {
+          "expect": 200,
+          "name": "health",
+          "url": "https://api.example.com/health"
+        }
+      ],
+      "healthTimeoutSeconds": 120,
+      "name": "example-api",
+      "restartHook": {
+        "idempotent": true,
+        "kind": "manual",
+        "ref": "application restart runbook"
+      },
+      "secretDiscovery": {
+        "labels": {
+          "managed-by": "ctrldb"
+        },
+        "namePattern": "^example-[a-z0-9-]+$"
+      },
+      "smokeEndpoints": [
+        {
+          "kind": "search",
+          "name": "search",
+          "url": "https://api.example.com/search"
+        }
+      ],
+      "staging": null,
+      "trust": "system"
+    },
+    "automations": {
+      "AUTO-01": {
+        "mode": "enforce"
+      },
+      "AUTO-02": {
+        "mode": "enforce"
+      },
+      "AUTO-03": {
+        "mode": "recommend"
+      },
+      "AUTO-04": {
+        "mode": "enforce"
+      },
+      "AUTO-05": {
+        "mode": "observe"
+      },
+      "AUTO-06": {
+        "mode": "recommend"
+      },
+      "AUTO-07": {
+        "mode": "recommend"
+      },
+      "AUTO-08": {
+        "mode": "observe"
+      },
+      "AUTO-09": {
+        "mode": "observe"
+      },
+      "AUTO-10": {
+        "mode": "observe"
+      },
+      "AUTO-11": {
+        "mode": "recommend"
+      },
+      "AUTO-12": {
+        "mode": "enforce"
+      },
+      "AUTO-13": {
+        "mode": "observe"
+      },
+      "AUTO-14": {
+        "mode": "recommend"
+      },
+      "AUTO-15": {
+        "mode": "observe"
+      },
+      "AUTO-16": {
+        "mode": "enforce"
+      },
+      "AUTO-17": {
+        "mode": "enforce"
+      }
+    },
+    "capacity": {
+      "autoExpand": {
+        "costSignalMaxAgeHours": 24,
+        "enabled": true,
+        "forMinutes": 15,
+        "maxStepsWithoutFreshCostSignal": 1,
+        "minHoursBetweenSteps": 24,
+        "stepMinGiB": 20,
+        "stepPercent": 20,
+        "triggerPercent": 80
+      },
+      "maxDataDiskGiB": 500,
+      "maxMachineType": "n2-standard-8",
+      "minMachineType": "e2-medium",
+      "rehearsal": {
+        "caps": {
+          "maxDiskGiB": 150,
+          "maxEstimatedUSDPerRun": 25,
+          "maxInstances": 3,
+          "maxLifetimeHours": 8,
+          "maxMachineType": "n2-standard-4"
+        }
+      },
+      "rolling": {
+        "forceReconfigEscape": false,
+        "initialSyncTimeoutHours": 8,
+        "maxTwoVoterMinutes": 60
+      },
+      "scaleMethod": "rolling"
+    },
+    "control": {
+      "auditBucket": "example-project-ctrldb-audit",
+      "lockLeaseSeconds": 300,
+      "stateBucket": "example-project-ctrldb-state"
+    },
+    "docs": {
+      "repositoryPath": "./docs"
+    },
+    "failover": {
+      "autoReplace": false,
+      "gcpInvariants": {
+        "automaticRestart": true,
+        "onHostMaintenance": "MIGRATE"
+      },
+      "heartbeatMissingMinutes": 5,
+      "preRenderPlans": [
+        "WF-FAIL-01"
+      ]
+    },
+    "gapsAcceptedIn": "control-bucket",
+    "gcp": {
+      "identity": {
+        "destructiveIdentity": "user",
+        "discovery": "user",
+        "hostAccess": "user",
+        "mutation": "user",
+        "operatorServiceAccount": "ctrldb-operator@example-project.iam.gserviceaccount.com",
+        "provisionerServiceAccount": "ctrldb-provisioner@example-project.iam.gserviceaccount.com"
+      },
+      "network": "ctrldb-staging",
+      "project": "example-project",
+      "region": "us-central1",
+      "sharedVpc": {
+        "hostProject": null
+      },
+      "subnet": "ctrldb-staging",
+      "zone": "us-central1-a"
+    },
+    "host": {
+      "bootDisk": {
+        "imageFamily": "ubuntu-2404-lts-amd64",
+        "imageProject": "ubuntu-os-cloud",
+        "sizeGiB": 20,
+        "type": "pd-balanced"
+      },
+      "dataDisk": {
+        "deviceName": "mongodb-data",
+        "filesystem": "xfs",
+        "mount": "/var/lib/mongodb",
+        "name": "ctrldb-staging-data-1",
+        "replicaZones": [],
+        "scope": "zonal",
+        "sizeGiB": 100,
+        "type": "pd-balanced"
+      },
+      "instancePrefix": "ctrldb-staging",
+      "machineType": "e2-medium",
+      "members": [
+        {
+          "memberName": "mongodb-1",
+          "name": "ctrldb-staging-1",
+          "ordinal": 1,
+          "zone": "us-central1-a"
+        }
+      ],
+      "networkTag": "ctrldb-mongodb",
+      "osUpdates": {
+        "automaticReboot": false,
+        "osInventory": true,
+        "unattendedSecurity": true
+      },
+      "privateAddress": {
+        "ip": "10.20.0.10",
+        "name": "ctrldb-staging-1"
+      },
+      "quarantineDirs": [
+        "/var/lib/ctrldb/quarantine"
+      ],
+      "secretsEscrow": {
+        "enabled": true,
+        "replicationRegions": [
+          "us-central1"
+        ],
+        "secretPrefix": "ctrldb-staging"
+      },
+      "serviceAccount": "ctrldb-test-vm@example-project.iam.gserviceaccount.com",
+      "snapshots": {
+        "boot": {
+          "day": "SUNDAY",
+          "retentionDays": 28,
+          "schedule": "03:00",
+          "timezone": "UTC",
+          "weekly": true
+        },
+        "data": {
+          "onSourceDiskDelete": "KEEP_AUTO_SNAPSHOTS",
+          "retentionDays": 7,
+          "schedule": "02:00",
+          "timezone": "UTC"
+        }
+      },
+      "stackDir": "/opt/ctrldb"
+    },
+    "indexes": {
+      "catalogRef": "./config/indexes.yaml"
+    },
+    "migration": {
+      "archiveBucket": "example-project-ctrldb-migration",
+      "exportHost": "target",
+      "exportTimeoutMinutes": 60,
+      "importParallel": 4,
+      "importTimeoutMinutes": 60,
+      "inventoryMaxAgeDays": 7,
+      "maxFullCopyGiB": 100,
+      "method": "full-copy",
+      "rehearsalMaxAgeDays": 30,
+      "reverseImportParallel": 4,
+      "safetyWindowDays": 7,
+      "sourceRunningDays": 7,
+      "state": null
+    },
+    "mongodb": {
+      "imageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "majorLine": "8.0",
+      "replicaSet": "rs0",
+      "smokeDatabase": "ctrldb_validation",
+      "tls": {
+        "alertDays": [
+          30,
+          14,
+          7
+        ],
+        "autoRenew": {
+          "acme": false,
+          "privateCa": false
+        },
+        "caKind": "private",
+        "clientCerts": "optional",
+        "mode": "requireTLS",
+        "serverCertDays": 90
+      },
+      "topology": "single-member"
+    },
+    "monitoring": {
+      "channels": {
+        "email": [
+          "alerts@example.com"
+        ],
+        "mobileApp": "google-cloud"
+      },
+      "criticalOverride": [
+        "pitr_lag",
+        "backup_stale"
+      ]
+    },
+    "patch": {
+      "checkSchedule": {
+        "time": "04:00",
+        "timezone": "UTC"
+      },
+      "upstream": {
+        "line": "8.0",
+        "mongodb": "community",
+        "pbm": "percona"
+      }
+    },
+    "pbm": {
+      "backup": {
+        "compression": "s2",
+        "maxMinutes": 45,
+        "parallelCollections": 4,
+        "schedule": {
+          "jitterMinutes": 10,
+          "time": "01:00",
+          "timezone": "UTC"
+        },
+        "staleAfterHours": 26
+      },
+      "bucket": "example-project-ctrldb-backups",
+      "historicalPrefixes": [
+        {
+          "hold": {
+            "expiry": "2027-01-01T00:00:00Z",
+            "name": "migration-baseline",
+            "reason": "Retain the final source export during the migration window."
+          },
+          "prefix": "pre-migration"
+        }
+      ],
+      "imageDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "pitr": {
+        "enabled": true,
+        "oplogSpanMin": 15
+      },
+      "prefix": "staging",
+      "protection": {
+        "convenienceBindingsRemoved": true,
+        "dataAccessAuditLogs": {
+          "secretManager": true,
+          "storage": true
+        },
+        "denyPolicy": {
+          "enabled": true,
+          "tagKey": "ctrldb-protected",
+          "templateVersion": "permanent-v1"
+        },
+        "softDeleteDays": 30,
+        "viewers": [
+          "group:database-viewers@example.com"
+        ]
+      },
+      "replication": {
+        "drBucket": "example-project-ctrldb-dr",
+        "drVersioning": {
+          "enabled": true,
+          "noncurrentRetentionDays": 30
+        },
+        "mode": "transfer-copy",
+        "regions": [
+          "us-east1"
+        ],
+        "schedule": "1h",
+        "transferServiceAccount": "ctrldb-transfer@example-project.iam.gserviceaccount.com"
+      },
+      "retention": {
+        "dailyDays": 14,
+        "enforce": {
+          "dailyTier": true,
+          "maxDeletesPerRun": 10,
+          "supervisedDays": 30
+        },
+        "holds": [
+          {
+            "expiry": "2027-01-01T00:00:00Z",
+            "name": "migration-window",
+            "owner": "database-team",
+            "reason": "Preserve the verified migration baseline.",
+            "scope": {
+              "prefix": "pre-migration"
+            }
+          }
+        ],
+        "monthlyMonths": 12,
+        "verificationMaxAgeDays": 7,
+        "weeklyWeeks": 8
+      },
+      "verification": {
+        "network": {
+          "cidr": "10.30.0.0/24",
+          "egress": {
+            "kind": "operation-scoped-cloud-nat",
+            "maxLifetimeHours": 4
+          },
+          "subnet": "ctrldb-restore-verification",
+          "tag": "ctrldb-restore-verification",
+          "vpc": "ctrldb-staging"
+        }
+      },
+      "verificationSchedule": {
+        "currentSizeEvery": "7d",
+        "projectedProfile": {
+          "dataDiskGiB": 150,
+          "insertionWorkers": 4,
+          "machineType": "n2-standard-4",
+          "parallelCollections": 4
+        },
+        "projectedSizeEvery": "90d"
+      },
+      "version": "2.15.0"
+    },
+    "policy": {
+      "costCeilingUSDPerMonth": 300,
+      "dataDestructiveCoolingOff": "5m",
+      "destructiveOperations": "interactive-only",
+      "enforceCostCeiling": true,
+      "maxPauseHours": 8,
+      "overrides": {
+        "acknowledged": false
+      },
+      "planValidity": "1h",
+      "publicDatabaseEndpoint": "forbidden",
+      "regionalDisasterRpoMinutes": 60,
+      "requireFreshBackupBeforeMutation": true,
+      "residency": [
+        "us-central1",
+        "us-east1"
+      ],
+      "retention": {
+        "dailyDays": 14,
+        "monthlyMonths": 12,
+        "weeklyWeeks": 8
+      },
+      "rpoMinutes": 15,
+      "rtoMinutes": 60
+    },
+    "reconciler": {
+      "enabled": true,
+      "imageDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "imageRepository": "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe",
+      "runJob": "ctrldb-test-wipe",
+      "schedulerJob": "ctrldb-test-wipe-schedule",
+      "serviceAccount": "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"
+    },
+    "testIsolation": {
+      "caps": {
+        "maxDiskGiB": 100,
+        "maxEstimatedUSDPerRun": 25,
+        "maxInstances": 3,
+        "maxLifetime": "8h",
+        "maxMachineType": "e2-medium"
+      },
+      "ciPrincipal": "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/example-pool/attribute.repository/example-org/ctrldb",
+      "destructiveServiceAccount": "ctrldb-test-destructive@example-project.iam.gserviceaccount.com",
+      "labels": {
+        "environment": "disposable",
+        "managed-by": "ctrldb",
+        "purpose": "test"
+      },
+      "monitoringTests": "manual-only",
+      "namePrefix": "ctrldb-test-",
+      "network": {
+        "cidr": "10.40.0.0/24",
+        "nat": "ctrldb-test-nat",
+        "subnet": "ctrldb-test-subnet",
+        "vpc": "ctrldb-test-vpc"
+      },
+      "operatorServiceAccount": "ctrldb-test-operator@example-project.iam.gserviceaccount.com"
+    },
+    "topology": {
+      "current": "single-member",
+      "homeRegion": "us-central1",
+      "members": [
+        {
+          "priority": 1,
+          "region": "us-central1",
+          "votes": 1,
+          "zone": "us-central1-a"
+        }
+      ],
+      "migrateWhen": "workload requires high availability",
+      "target": "three-member"
+    },
+    "upgrade": {
+      "soakDays": 7
+    },
+    "users": {
+      "catalogRef": "./config/users.yaml",
+      "rotationDays": 90,
+      "rotationGraceHours": 24
+    }
+  }
+}

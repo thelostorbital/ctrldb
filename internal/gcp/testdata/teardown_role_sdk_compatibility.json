@@ -1,0 +1,1275 @@
+[
+  {
+    "input": {
+      "name": null,
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0"
+    }
+  },
+  {
+    "input": {
+      "name": "",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": ""
+    }
+  },
+  {
+    "input": {
+      "name": true,
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": false,
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 0,
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 1,
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 5,
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 99,
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "ALPHA",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "ALPHA"
+    }
+  },
+  {
+    "input": {
+      "name": "GA",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "GA"
+    }
+  },
+  {
+    "input": {
+      "name": "FUTURE",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "FUTURE"
+    }
+  },
+  {
+    "input": {
+      "name": [],
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": [
+        null
+      ],
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": [
+        "iam.roles.get"
+      ],
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": {},
+      "etag": "BwX0"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "+/8=",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "+/8="
+    }
+  },
+  {
+    "input": {
+      "name": "-_8=",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "-_8="
+    }
+  },
+  {
+    "input": {
+      "name": "invalid!",
+      "etag": "BwX0"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "invalid!"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": null
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": ""
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": true
+    },
+    "output": {
+      "deleted": true,
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": false
+    },
+    "output": {
+      "deleted": false,
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": 5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": 99
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": "ALPHA"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": "GA"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": "FUTURE"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": []
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": [
+        "iam.roles.get"
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": "+/8="
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": "-_8="
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "deleted": "invalid!"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": null
+    },
+    "output": {
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": ""
+    },
+    "output": {
+      "etag": "",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": true
+    },
+    "output": {
+      "etag": "True",
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": false
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": 0
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": 1
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": 5
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": 99
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "ALPHA"
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "GA"
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "FUTURE"
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": []
+    },
+    "output": {
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": [
+        null
+      ]
+    },
+    "output": {
+      "etag": "None",
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": [
+        "iam.roles.get"
+      ]
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": {}
+    },
+    "output": {
+      "etag": "",
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "+/8="
+    },
+    "output": {
+      "etag": "-_8=",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "-_8="
+    },
+    "output": {
+      "etag": "-_8=",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "invalid!"
+    },
+    "rejected": "Error"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": null
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": ""
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        ""
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": 5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": 99
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": "ALPHA"
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "ALPHA"
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": "GA"
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "GA"
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": "FUTURE"
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "FUTURE"
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": []
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": [
+        "iam.roles.get"
+      ]
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "iam.roles.get"
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": "+/8="
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "+/8="
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": "-_8="
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "-_8="
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "includedPermissions": "invalid!"
+    },
+    "output": {
+      "etag": "BwX0",
+      "includedPermissions": [
+        "invalid!"
+      ],
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": null
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": null
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": ""
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": true
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "BETA"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": false
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": 0
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": 1
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "BETA"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": 5
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "EAP"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": 99
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": 99
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": "ALPHA"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "ALPHA"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": "GA"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "GA"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": "FUTURE"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "FUTURE"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": []
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": []
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": [
+        null
+      ]
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": [
+        null
+      ]
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": [
+        "iam.roles.get"
+      ]
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": [
+        "iam.roles.get"
+      ]
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": {}
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": "+/8="
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "+/8="
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": "-_8="
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "-_8="
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "stage": "invalid!"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "stage": "invalid!"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": null
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": ""
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": ""
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": 5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": 99
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": "ALPHA"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": "ALPHA"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": "GA"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": "GA"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": "FUTURE"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": "FUTURE"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": []
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": [
+        "iam.roles.get"
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": "+/8="
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": "+/8="
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": "-_8="
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": "-_8="
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "title": "invalid!"
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole",
+      "title": "invalid!"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": null
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": ""
+    },
+    "output": {
+      "description": "",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": 5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": 99
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": "ALPHA"
+    },
+    "output": {
+      "description": "ALPHA",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": "GA"
+    },
+    "output": {
+      "description": "GA",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": "FUTURE"
+    },
+    "output": {
+      "description": "FUTURE",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": []
+    },
+    "output": {
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": [
+        "iam.roles.get"
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": "+/8="
+    },
+    "output": {
+      "description": "+/8=",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": "-_8="
+    },
+    "output": {
+      "description": "-_8=",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "BwX0",
+      "description": "invalid!"
+    },
+    "output": {
+      "description": "invalid!",
+      "etag": "BwX0",
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  },
+  {
+    "input": {
+      "name": "projects/example-project/roles/fixtureRole",
+      "etag": "+/8=",
+      "deleted": false,
+      "future": {
+        "id": 9007199254740993
+      }
+    },
+    "output": {
+      "deleted": false,
+      "etag": "-_8=",
+      "future": {
+        "id": 9007199254740993
+      },
+      "name": "projects/example-project/roles/fixtureRole"
+    }
+  }
+]

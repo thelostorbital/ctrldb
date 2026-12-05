@@ -1,0 +1,145 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"cloud.google.com/go/auth"
+	"cloud.google.com/go/auth/httptransport"
+	"google.golang.org/api/option"
+	troubleshooter "google.golang.org/api/policytroubleshooter/v3beta"
+)
+
+// diskLabelIAMProbe preserves the exact future disk label authorization context.
+// This closed target is intentionally separate from generic child-resource IAM.
+func diskLabelIAMProbe(t diskLabelIAMTarget) IAMProbe {
+	return IAMProbe{Principal: t.Account, Permission: "compute.disks.setLabels", FullResourceName: "//cloudresourcemanager.googleapis.com/projects/" + t.Project, ResourceName: "projects/" + t.Project + "/zones/" + t.Zone + "/disks/" + t.Name, ResourceService: "compute.googleapis.com", ResourceType: iamResourceTypeDisk}
+}
+
+func (r *googleIdentityReader) diskLabelIAM(ctx context.Context, target diskLabelIAMTarget, projectNumber string) ([]byte, error) {
+	if !target.valid() {
+		return nil, errBackupDeny
+	}
+	identity := googleIdentityTarget{target.Account, target.Project, projectNumber}
+	creds, err := r.identityCredentials(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	defer r.closeIdle()
+	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
+		return nil, err
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	transport := &googleDiskLabelIAMHTTP{base: r.base, target: target}
+	client, err := httptransport.NewClient(&httptransport.Options{
+		Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{target.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport,
+	})
+	if err != nil {
+		return nil, errBackupDeny
+	}
+	client.Timeout = 30 * time.Second
+	client.CheckRedirect = noGoogleIdentityRedirect
+	api, err := troubleshooter.NewService(ctx, option.WithHTTPClient(client), option.WithEndpoint("https://policytroubleshooter.googleapis.com/"), option.WithLogger(logger))
+	if err != nil {
+		return nil, errBackupDeny
+	}
+	p := diskLabelIAMProbe(target)
+	request := &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest{AccessTuple: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple{
+		Principal: p.Principal, FullResourceName: p.FullResourceName, Permission: p.Permission,
+		ConditionContext: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaConditionContext{Resource: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaConditionContextResource{Name: p.ResourceName, Service: p.ResourceService, Type: p.ResourceType}},
+	}}
+	if sharedTroubleshooterPacer.wait(ctx, target.Project) != nil {
+		return nil, errBackupDeny
+	}
+	result, err := api.Iam.Troubleshoot(request).Fields(googleContextIAMProjection).Context(ctx).Do()
+	if err != nil || ctx.Err() != nil || result == nil || len(transport.canonical) == 0 {
+		return nil, errBackupDeny
+	}
+	return transport.canonical, nil
+}
+
+type googleDiskLabelIAMHTTP struct {
+	base      http.RoundTripper
+	target    diskLabelIAMTarget
+	canonical []byte
+}
+
+func (t *googleDiskLabelIAMHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
+	invalid := errors.New("google contextual IAM transport rejected")
+	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "policytroubleshooter.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3beta/iam:troubleshoot" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil || !t.target.valid() {
+		return nil, invalid
+	}
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil || len(q) != 3 || len(q["fields"]) != 1 || q.Get("fields") != googleContextIAMProjection || len(q["alt"]) != 1 || q.Get("alt") != "json" || len(q["prettyPrint"]) != 1 || q.Get("prettyPrint") != "false" {
+		return nil, invalid
+	}
+	body, err := io.ReadAll(io.LimitReader(req.Body, readStdoutLimit+1))
+	closeErr := req.Body.Close()
+	var input struct {
+		Tuple googleContextIAMTuple `json:"accessTuple"`
+	}
+	if err != nil || closeErr != nil || len(body) > readStdoutLimit || decodeVersionJSON(body, &input) != nil || !backupAuditExactJSON(body, "accessTuple principal fullResourceName permission conditionContext resource name service type") {
+		return nil, invalid
+	}
+	p := diskLabelIAMProbe(t.target)
+	if input.Tuple.Principal != p.Principal || input.Tuple.Resource != p.FullResourceName || input.Tuple.Permission != p.Permission || input.Tuple.Context.Resource.Name != p.ResourceName || input.Tuple.Context.Resource.Service != p.ResourceService || input.Tuple.Context.Resource.Type != p.ResourceType {
+		return nil, invalid
+	}
+	forwarded := req.Clone(req.Context())
+	forwarded.Body = io.NopCloser(bytes.NewReader(body))
+	response, err := t.base.RoundTrip(forwarded)
+	if err != nil || response == nil || response.Body == nil {
+		if response != nil && response.Body != nil {
+			_ = response.Body.Close()
+		}
+		return nil, invalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit+1))
+	_ = response.Body.Close()
+	if err != nil || len(raw) > readStdoutLimit || req.Context().Err() != nil {
+		return nil, invalid
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		var wire struct {
+			Tuple   googleContextIAMTuple `json:"accessTuple"`
+			Overall string                `json:"overallAccessState"`
+			Allow   struct {
+				State string `json:"allowAccessState"`
+			} `json:"allowPolicyExplanation"`
+			Deny struct {
+				State string `json:"denyAccessState"`
+			} `json:"denyPolicyExplanation"`
+			PAB struct {
+				State string `json:"principalAccessBoundaryAccessState"`
+			} `json:"pabPolicyExplanation"`
+		}
+		if decodeVersionJSON(raw, &wire) != nil || !backupAuditExactJSON(raw, "accessTuple principal fullResourceName permission conditionContext resource name service type overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState pabPolicyExplanation principalAccessBoundaryAccessState") {
+			return nil, invalid
+		}
+		var result diskLabelIAMWire
+		result.Context = wire.Tuple.Context
+		result.Decision = projectIAMDecision{Overall: wire.Overall, Allow: wire.Allow.State, Deny: wire.Deny.State, Boundary: wire.PAB.State}
+		result.Decision.Tuple.Principal = wire.Tuple.Principal
+		result.Decision.Tuple.Resource = wire.Tuple.Resource
+		result.Decision.Tuple.Permission = wire.Tuple.Permission
+		canonical, err := json.Marshal(result)
+		if err != nil {
+			return nil, invalid
+		}
+		if _, err = parseDiskLabelIAM(canonical, t.target); err != nil {
+			return nil, invalid
+		}
+		t.canonical = canonical
+	}
+	response.Body = io.NopCloser(bytes.NewReader(raw))
+	return response, nil
+}

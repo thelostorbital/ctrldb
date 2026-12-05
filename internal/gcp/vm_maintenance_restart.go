@@ -1,0 +1,385 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+)
+
+type OriginalVMRestartOptions struct {
+	Owned OriginalVMMaintenanceOwnedInspectionOptions
+	// SessionAccess retains the approved SSH identity for the bounded restart.
+	// Owned.Admission.HostAccess remains the shorter admission-only request.
+	SessionAccess    hosttransport.Request
+	MaxRecoveryBytes int64
+}
+
+// RestartOwnedOriginalVM executes the approved restart under the original live
+// owner, with create-only journals and one attempt at each effect. It neither
+// acquires nor releases ownership. A failure preserves the lock and journals;
+// callers must not retry an ambiguous effect or treat provider RUNNING as
+// successful recovery.
+func (c *ReadClient) RestartOwnedOriginalVM(ctx context.Context, o OriginalVMRestartOptions) ([]byte, error) {
+	complete, err := c.restartOwnedOriginalVM(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	return complete.result(c.clock().UTC())
+}
+
+func (c *ReadClient) restartOwnedOriginalVM(ctx context.Context, o OriginalVMRestartOptions) (*originalVMRestartCompletion, error) {
+	return c.restartOwnedOriginalVMWithCredentials(ctx, o, nil, false)
+}
+
+func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, o OriginalVMRestartOptions, credential *maintenanceCredentialEvidence, renew bool) (*originalVMRestartCompletion, error) {
+	fail := func() (*originalVMRestartCompletion, error) { return nil, errVMMaintenanceSession }
+	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil ||
+		o.Owned.Owner == nil || renew && credential == nil || o.MaxRecoveryBytes <= 0 || o.MaxRecoveryBytes > 1<<40 {
+		return fail()
+	}
+	o.Owned.Admission.RunningForecastJSON = bytes.Clone(o.Owned.Admission.RunningForecastJSON)
+	o.Owned.Admission.RetainedForecastJSON = bytes.Clone(o.Owned.Admission.RetainedForecastJSON)
+	h, err := readOriginalVMMaintenanceHistory(o.Owned.Admission.Directory, o.Owned.Admission.Approval.PlanJSON(), c.clock().UTC())
+	if err != nil || h.review.Action != "restart" || !originalMaintenanceAccessMatches(h.basis, o.SessionAccess, c.clock().UTC(), 30*time.Minute) {
+		return fail()
+	}
+	stopID, err := newMonitoringRequestID()
+	if err != nil {
+		return fail()
+	}
+	startID, err := newMonitoringRequestID()
+	if err != nil || startID == stopID {
+		return fail()
+	}
+	var parent *maintenanceControllerSession
+	var resumed *maintenanceResumeController
+	var verified []byte
+	var finalHealthAt, finalUntil time.Time
+	session, err := c.duringOwnedOriginalVMMaintenancePhasesWithCredential(ctx, o.Owned, o.SessionAccess, credential, func(s *maintenanceControllerSession) error {
+		parent = s
+		return s.prepareOriginalRestart(c, o.Owned.Owner, o.Owned.Admission, o.MaxRecoveryBytes)
+	}, func(s *maintenanceControllerSession) error {
+		for index, action := range []string{"stop", "start"} {
+			s.mu.Lock()
+			until := maintenanceEarliestDeadline(s.clock().UTC(), s.until, s.requestUntil, s.providerBoundary.ValidUntil, s.routeBytes.ValidUntil)
+			s.mu.Unlock()
+			id := stopID
+			if index == 1 {
+				id = startID
+			}
+			if until.IsZero() || s.changeOriginalPower(c, action, id, until) != nil {
+				return s.refuseReceiptCommand()
+			}
+		}
+		phase, err := s.beginRecoveryPhase(o.Owned.Owner)
+		if err != nil {
+			return err
+		}
+		access := o.SessionAccess
+		if renew {
+			fresh, err := phase.issueCredential(c)
+			if err != nil {
+				return err
+			}
+			access = fresh.access
+		}
+		var completion, resumeJournal, controllerCompletion string
+		err = phase.duringRecovery(access,
+			func(callCtx context.Context, public ed25519.PublicKey, signed []byte,
+				work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+				return c.duringOriginalVMMaintenanceResumeSession(callCtx, s.history, access, public, signed, work)
+			}, func(child *maintenanceResumeController) error {
+				resumed = child
+				if err := child.recoverOriginalRestart(c, o.Owned.Owner, o.Owned.Admission, o.MaxRecoveryBytes); err != nil {
+					return err
+				}
+				child.mu.Lock()
+				defer child.mu.Unlock()
+				raw, err := json.Marshal(child.completed)
+				if err != nil || !child.controllerCompleted || child.completionHealth == nil || child.completionRecovery == nil {
+					return errVMMaintenanceSession
+				}
+				completion = backupHash(raw)
+				resumeJournal = maintenanceJournalDigest(child.journal)
+				controllerCompletion = backupHash(child.journal.records["completed"].data)
+				finalHealthAt = child.completionHealth.Health.Health.ObservedAt
+				finalUntil = maintenanceEarliestDeadline(c.clock().UTC(), child.until, child.requestUntil,
+					child.completionRecovery.PITR.ValidUntil, child.completionRecovery.Route.ValidUntil, child.completionRecovery.Boundary.ValidUntil)
+				if finalUntil.IsZero() || !maintenanceNonzeroHash(resumeJournal) {
+					return errVMMaintenanceSession
+				}
+				return nil
+			})
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		now := c.clock().UTC()
+		if s.failed || s.ctx.Err() != nil || !now.Before(finalUntil) || now.Sub(finalHealthAt) > 30*time.Second ||
+			!maintenanceJournalUnchanged(s.journal) {
+			s.failed = true
+			return errVMMaintenanceSession
+		}
+		if s.journal.write("restart-verified", struct {
+			Schema, ApprovalSHA256, ReviewSHA256, StopOutcomeSHA256, StartOutcomeSHA256 string
+			ResumeJournalSHA256, HostCompletionSHA256, ControllerCompletionSHA256       string
+			VerifiedAt, ValidUntil                                                      time.Time
+		}{"OriginalVMRestartVerifiedV1", s.approval.Scope().EnvelopeSHA256, s.history.digest,
+			backupHash(s.journal.records["provider-stop-outcome"].data), backupHash(s.journal.records["provider-start-outcome"].data),
+			resumeJournal, completion, controllerCompletion, now, finalUntil}) != nil || !maintenanceJournalUnchanged(s.journal) {
+			s.failed = true
+			return errVMMaintenanceSession
+		}
+		verified = bytes.Clone(s.journal.records["restart-verified"].data)
+		return nil
+	})
+	now := c.clock().UTC()
+	if err != nil || parent == nil || len(verified) == 0 || len(session) == 0 || ctx.Err() != nil ||
+		!now.Before(finalUntil) || now.Before(finalHealthAt) || now.Sub(finalHealthAt) > 30*time.Second ||
+		!maintenanceJournalUnchanged(parent.journal) {
+		return fail()
+	}
+	if parent.journal.write("restart-completed", struct {
+		Schema      string
+		Verified    json.RawMessage
+		HostSession json.RawMessage
+		CompletedAt time.Time
+	}{"OriginalVMRestartCompletedV1", verified, session, now}) != nil || !maintenanceJournalUnchanged(parent.journal) {
+		return fail()
+	}
+	finished := c.clock().UTC()
+	if ctx.Err() != nil || finished.Before(now) || !finished.Before(finalUntil) || finished.Sub(finalHealthAt) > 30*time.Second {
+		return fail()
+	}
+	completed := &originalVMRestartCompletion{parent: parent, resumed: resumed, owner: o.Owned.Owner,
+		healthAt: finalHealthAt, verifiedAt: finished, until: finalUntil,
+		data: bytes.Clone(parent.journal.records["restart-completed"].data)}
+	if _, err := completed.result(finished); err != nil {
+		return fail()
+	}
+	return completed, nil
+}
+
+// Every supplied bound must be a live UTC deadline. Missing bounds never
+// silently become an unbounded operation.
+func maintenanceEarliestDeadline(now time.Time, bounds ...time.Time) time.Time {
+	if !iamValidUTC(now) || len(bounds) == 0 {
+		return time.Time{}
+	}
+	var result time.Time
+	for _, bound := range bounds {
+		if !iamValidUTC(bound) || !now.Before(bound) {
+			return time.Time{}
+		}
+		if result.IsZero() || bound.Before(result) {
+			result = bound
+		}
+	}
+	return result
+}
+
+func (s *maintenanceControllerSession) restartDeadline() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.current() {
+		return time.Time{}
+	}
+	// The restart may later use a fresh recovery credential, but commands on
+	// the preparation stream cannot outlive its original credential.
+	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
+	// Initial host admission authorizes entering the fence. Once acknowledged,
+	// the live owner/request and fresh per-stage proofs govern preparation.
+	if !s.fenceAcknowledged {
+		bounds = append(bounds, s.admissionUntil)
+	}
+	return maintenanceEarliestDeadline(s.last, bounds...)
+}
+
+func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.DeploymentOwnership) error {
+	if s == nil {
+		return errVMMaintenanceSession
+	}
+	s.mu.Lock()
+	if owner == nil || !s.current() {
+		s.mu.Unlock()
+		return s.refuseReceiptCommand()
+	}
+	// A request already at the approval limit cannot gain time from refresh.
+	// Retain it while current; every command still enforces the same expiry.
+	needed := s.requestUntil.Sub(s.last) < 45*time.Second && s.requestUntil.Before(s.approval.ValidUntil())
+	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
+	if !s.fenceAcknowledged {
+		bounds = append(bounds, s.admissionUntil)
+	}
+	until := maintenanceEarliestDeadline(s.last, bounds...)
+	s.mu.Unlock()
+	if !needed {
+		return nil
+	}
+	signed, err := owner.SignedVMMaintenanceHostRequest(s.ctx, s.approval, s.key, s.history.basis.boot.grant.SessionKeySHA256())
+	if err != nil || until.IsZero() {
+		return s.refuseReceiptCommand()
+	}
+	return s.refresh(signed, until)
+}
+
+func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, owner *control.DeploymentOwnership,
+	admission OriginalVMMaintenanceAdmissionOptions, maxBytes int64) error {
+	if err := s.begin(s.restartDeadline()); err != nil {
+		return err
+	}
+	for _, stage := range []func(time.Time) error{
+		func(until time.Time) error { _, err := s.pausePITR(until); return err },
+		func(until time.Time) error { _, err := s.drainPITR(until); return err },
+		func(until time.Time) error { _, err := s.bridgePITR(until); return err },
+	} {
+		if err := s.refreshRestartIfNeeded(owner); err != nil {
+			return err
+		}
+		if err := stage(s.restartDeadline()); err != nil {
+			return err
+		}
+	}
+	if err := s.refreshRestartIfNeeded(owner); err != nil {
+		return err
+	}
+	if err := s.verifyRecoveryForStop(c, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes, s.restartDeadline()); err != nil {
+		return err
+	}
+	for _, stage := range []func(time.Time) error{s.stopServices, s.stopEngine, s.finishStoppedHost} {
+		if err := stage(s.restartDeadline()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *maintenanceResumeController) restartDeadline() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.current() {
+		return time.Time{}
+	}
+	return maintenanceEarliestDeadline(s.last, s.until, s.requestUntil)
+}
+
+func (s *maintenanceResumeController) refreshRestartIfNeeded(owner *control.DeploymentOwnership) error {
+	if s == nil {
+		return errVMMaintenanceSession
+	}
+	s.mu.Lock()
+	if owner == nil || !s.current() {
+		s.mu.Unlock()
+		return s.refuse()
+	}
+	// Refresh cannot extend the approval. A capped live request remains usable
+	// until its existing deadline, which current and every exchange enforce.
+	needed := s.requestUntil.Sub(s.last) < 45*time.Second && s.requestUntil.Before(s.parent.approval.ValidUntil())
+	until := maintenanceEarliestDeadline(s.last, s.until, s.requestUntil)
+	s.mu.Unlock()
+	if !needed {
+		return nil
+	}
+	p := s.parent
+	signed, err := owner.SignedVMMaintenanceHostRequest(s.ctx, p.approval, p.key, p.history.basis.boot.grant.SessionKeySHA256())
+	if err != nil || until.IsZero() {
+		return s.refuse()
+	}
+	return s.refresh(signed, until)
+}
+
+func (s *maintenanceResumeController) recoverOriginalRestart(c *ReadClient, owner *control.DeploymentOwnership,
+	admission OriginalVMMaintenanceAdmissionOptions, maxBytes int64) error {
+	if err := s.begin(s.restartDeadline()); err != nil {
+		return err
+	}
+	for _, stage := range []func(time.Time) error{s.startEngine, s.resumeServices,
+		func(until time.Time) error { _, err := s.observeHealth(until); return err }} {
+		if err := s.refreshRestartIfNeeded(owner); err != nil {
+			return err
+		}
+		if err := stage(s.restartDeadline()); err != nil {
+			return err
+		}
+	}
+	if err := s.refreshRestartIfNeeded(owner); err != nil {
+		return err
+	}
+	if err := s.verifyRecovery(c, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
+		return err
+	}
+	if err := s.resumePITR(s.restartDeadline()); err != nil {
+		return err
+	}
+	recovered := false
+	for range 64 {
+		if err := s.refreshRestartIfNeeded(owner); err != nil {
+			return err
+		}
+		pending, err := s.observeRecoveredHealth(s.restartDeadline())
+		if err != nil {
+			return err
+		}
+		if !pending {
+			recovered = true
+			break
+		}
+		if err := s.refreshRestartIfNeeded(owner); err != nil {
+			return err
+		}
+		if err := waitMaintenanceRecoveryProbe(s.ctx, s.parent.clock, s.restartDeadline()); err != nil {
+			return s.refuse()
+		}
+	}
+	if !recovered {
+		return s.refuse()
+	}
+	if err := s.refreshRestartIfNeeded(owner); err != nil {
+		return err
+	}
+	if err := s.verifyCompletionRecovery(c, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
+		return err
+	}
+	for _, stage := range []func(time.Time) error{s.observeCompletionHealth, s.completeBoot, s.complete, s.finish} {
+		if err := stage(s.restartDeadline()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func waitMaintenanceRecoveryProbe(ctx context.Context, clock func() time.Time, until time.Time) error {
+	if ctx == nil || ctx.Err() != nil || clock == nil {
+		return errVMMaintenanceSession
+	}
+	now := clock().UTC()
+	if !iamValidUTC(now) || !iamValidUTC(until) || !now.Add(5*time.Second).Before(until) {
+		return errVMMaintenanceSession
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errVMMaintenanceSession
+	case <-timer.C:
+		at := clock().UTC()
+		if ctx.Err() != nil || at.Before(now) || !at.Before(until) {
+			return errVMMaintenanceSession
+		}
+		return nil
+	}
+}

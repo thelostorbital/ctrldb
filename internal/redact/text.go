@@ -155,6 +155,9 @@ func sanitizeUnstructured(raw string, redactEmails bool) string {
 }
 
 func stripANSI(value string) string {
+	if !strings.ContainsRune(value, '\x1b') {
+		return value
+	}
 	value = ansiOSC.ReplaceAllString(value, "")
 	value = ansiCSI.ReplaceAllString(value, "")
 	value = ansiTwo.ReplaceAllString(value, "")
@@ -209,6 +212,12 @@ func sanitizeSecretLines(value string) string {
 }
 
 func sanitizeSecretLine(line string) string {
+	// Both assignment patterns require a colon or equals sign. Most typed
+	// journal values are IDs, hashes, or state names with neither; avoid
+	// scanning those with the more expensive assignment expressions.
+	if !strings.ContainsAny(line, ":=") {
+		return line
+	}
 	if matches := secretLine.FindStringSubmatch(line); len(matches) == 4 {
 		candidate := strings.TrimSpace(matches[3])
 		if isRedactionMarker(candidate) || safeReference(matches[2], candidate) {

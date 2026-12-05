@@ -5,8 +5,10 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -17,10 +19,19 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
+// sdkCallTimeout bounds one gcloud or pinned-SDK process and the matching
+// dispatch/receipt windows. It is defaultSDKCallTimeout in every build; the
+// package tests shorten it so deliberately stalled fixtures fail fast.
+var sdkCallTimeout = defaultSDKCallTimeout
+
 const (
-	readTimeout     = 30 * time.Second
-	readStdoutLimit = 8 << 20
-	readStderrLimit = 64 << 10
+	// defaultSDKCallTimeout: gcloud is a Python program whose start-up is
+	// CPU-bound; on a loaded workstation a normally 2-3 s call can exceed
+	// 30 s. Evidence windows still bound every step independently.
+	defaultSDKCallTimeout = 120 * time.Second
+	readTimeout           = defaultSDKCallTimeout
+	readStdoutLimit       = 8 << 20
+	readStderrLimit       = 64 << 10
 )
 
 var (
@@ -40,15 +51,20 @@ const (
 )
 
 type ReadError struct {
-	kind   ReadFailureKind
-	source string
+	kind          ReadFailureKind
+	source        string
+	processReason string
 }
 
 func (failure *ReadError) Error() string {
 	if failure == nil || failure.source == "" {
 		return "gcp read failed"
 	}
-	return "gcp read failed: " + failure.source
+	message := "gcp read failed (" + string(failure.kind) + "): " + failure.source
+	if failure.processReason != "" {
+		message += ": " + failure.processReason
+	}
+	return message
 }
 
 func (failure *ReadError) Unwrap() error { return ErrReadRejected }
@@ -60,30 +76,53 @@ func (failure *ReadError) Kind() ReadFailureKind {
 }
 
 type ReadClientOptions struct {
-	GcloudPath     string
-	SearchPath     string
-	Home           string
-	CloudSDKConfig string
-	Locale         string
-	CommandTimeout time.Duration
-	EvidenceTTL    time.Duration
-	Clock          func() time.Time
+	// GoogleCredentialsFile is the required explicit ADC file every official
+	// client acts through. There is no legacy transport and no fallback.
+	GoogleCredentialsFile string
+	GcloudPath            string
+	SearchPath            string
+	Home                  string
+	CloudSDKConfig        string
+	Locale                string
+	CommandTimeout        time.Duration
+	EvidenceTTL           time.Duration
+	// PricingEvidenceTTL is the price-quote lifetime; zero uses EvidenceTTL.
+	PricingEvidenceTTL time.Duration
+	Clock              func() time.Time
 }
 
-// ReadClient exposes only the closed M1-03 observation operation. It has no
-// generic command or mutation method.
+// ReadClient exposes closed read-only inventory and identity operations. It
+// has no generic command or mutation method.
 type ReadClient struct {
+	googleIdentity *googleIdentityReader
 	boundary       *processBoundary
 	executable     string
 	environment    []runner.EnvironmentVariable
 	evidenceTTL    time.Duration
+	pricingTTL     time.Duration
 	commandTimeout time.Duration
 	clock          func() time.Time
+	// identities, when set by a long operation, reuses recent identity
+	// snapshots like other dependency checks; nil re-reads every time.
+	identities *identityReuse
+}
+
+// pricingLifetime is how long price quotes and their derived quantities stay
+// valid. It never applies to resource or permission evidence.
+func (client *ReadClient) pricingLifetime() time.Duration {
+	if client.pricingTTL > 0 {
+		return client.pricingTTL
+	}
+	return client.evidenceTTL
 }
 
 func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
+	if !filepath.IsAbs(options.GoogleCredentialsFile) {
+		return nil, &ReadError{kind: ReadFailureInvalid, source: "Google credentials selection"}
+	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > readTimeout ||
-		options.EvidenceTTL <= 0 || options.EvidenceTTL > observation.MaxEvidenceLifetime || options.Clock == nil {
+		options.EvidenceTTL <= 0 || options.EvidenceTTL > observation.MaxEvidenceLifetime || options.Clock == nil ||
+		options.PricingEvidenceTTL < 0 || options.PricingEvidenceTTL > observation.MaxPricingEvidenceLifetime || (options.PricingEvidenceTTL > 0 && options.PricingEvidenceTTL < options.EvidenceTTL) {
 		return nil, &ReadError{kind: ReadFailureInvalid, source: "client options"}
 	}
 	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
@@ -102,10 +141,15 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 	if err != nil {
 		return nil, &ReadError{kind: ReadFailureInvalid, source: "process boundary"}
 	}
+	var identity *googleIdentityReader
+	if options.GoogleCredentialsFile != "" {
+		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
+	}
 	return &ReadClient{
-		boundary: boundary, executable: options.GcloudPath,
+		googleIdentity: identity,
+		boundary:       boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
-		evidenceTTL: options.EvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
+		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
 
@@ -135,35 +179,9 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	}
 
 	common := commandContext{account: request.Account, project: configuration.Project(), region: configuration.Region(), zone: configuration.Zone()}
-	versionOutput, err := client.run(ctx, schemaVersion, []string{"version", "--format=json"})
+	common, err = client.readIdentity(ctx, common)
 	if err != nil {
 		return observation.HarnessPreflight{}, err
-	}
-	version, err := parseVersion(versionOutput)
-	if err != nil || version != observation.SupportedGcloudVersion {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureUnsupported, source: schemaVersion}
-	}
-
-	authOutput, err := client.run(ctx, schemaAuth, authArguments(common))
-	if err != nil {
-		return observation.HarnessPreflight{}, err
-	}
-	if err := verifyAuth(authOutput, request.Account); err != nil {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
-	}
-	configurationOutput, err := client.run(ctx, schemaConfiguration, configurationArguments(common))
-	if err != nil {
-		return observation.HarnessPreflight{}, err
-	}
-	if err := verifyConfiguration(configurationOutput, request.Account, configuration.Project()); err != nil {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
-	}
-	projectOutput, err := client.run(ctx, schemaProject, projectArguments(common))
-	if err != nil {
-		return observation.HarnessPreflight{}, err
-	}
-	if err := verifyProject(projectOutput, configuration.Project()); err != nil {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureIdentity, source: schemaProject}
 	}
 
 	regions, err := client.readRegions(ctx, common)
@@ -209,7 +227,6 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 
 	preflight, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: request.Account, Project: configuration.Project(), Region: configuration.Region(), Zone: configuration.Zone(),
-		GcloudVersion: version, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(client.evidenceTTL),
 		Schemas: observation.RequiredSchemas(), Regions: regions, Zones: zones, MachineTypes: machines,
 		SubnetRanges: subnets, Resources: resources, APIs: apis, Firewalls: firewalls, Exhaustive: true,
@@ -220,25 +237,52 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	return preflight, nil
 }
 
-func (client *ReadClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
-	})
+// readIdentity verifies the selected credentials, effective configuration and
+// the authoritative project identity without inventory, through official Go
+// clients only. Identity reuse remains explicit and operation-scoped;
+// ordinary reads observe the provider afresh. A mismatched account, project or
+// project number is an identity failure; transport failures, timeouts and
+// cancellation are process failures.
+func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, error) {
+	if client == nil || ctx == nil || ctx.Err() != nil {
+		return commandContext{}, &ReadError{kind: ReadFailureProcess, source: schemaIdentity}
+	}
+	result, err := client.identitySnapshot(ctx, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
+	if err != nil || result.Stderr.String() != "" {
+		return commandContext{}, identitySnapshotFailure(ctx, err)
+	}
+	var wire map[string]json.RawMessage
+	if decodeProviderJSON(result.Stdout, &wire, false) != nil || len(wire) != 3 {
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaIdentity}
+	}
+	if verifyAuth(wire["accounts"], common.account) != nil {
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
+	}
+	if verifyConfiguration(wire["configuration"], common.account, common.project) != nil {
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
+	}
+	projectNumber, err := verifiedProjectNumber(wire["project"], common.project)
 	if err != nil {
-		return nil, &ReadError{kind: ReadFailureProcess, source: source}
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaProject}
 	}
-	if result.Stderr.String() != "" {
-		return nil, &ReadError{kind: ReadFailureProcess, source: source}
-	}
-	return append([]byte(nil), result.Stdout...), nil
+	common.projectNumber = projectNumber
+	return common, nil
 }
 
-type commandContext struct{ account, project, region, zone string }
+// readDedupWindow collapses an identical read issued again shortly after,
+// such as the second pass of a read-twice stability check, in a long
+// operation. Polling loops still progress once the window passes.
+const readDedupWindow = 5 * time.Second
+
+type commandContext struct{ account, project, projectNumber, region, zone string }
 
 func globalArguments(ctx commandContext, group ...string) []string {
 	args := append([]string(nil), group...)
+	// IAM v2 can charge the shared gcloud credential project even with
+	// --project set. Match the embedded SDK's explicit quota project.
+	if len(group) >= 2 && group[0] == "iam" && group[1] == "policies" {
+		args = append(args, "--billing-project="+ctx.project)
+	}
 	return append(args, "--account="+ctx.account, "--project="+ctx.project, "--quiet", "--verbosity=error")
 }
 

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/workflow"
@@ -36,9 +38,10 @@ type Generation uint64
 // ObjectDescriptor is the integrity view of one stored object: the server
 // generation plus the size and CRC32C that `objects describe` exposes.
 type ObjectDescriptor struct {
-	Generation Generation `json:"generation"`
-	Size       int64      `json:"size"`
-	CRC32C     uint32     `json:"crc32c"`
+	Generation  Generation `json:"generation"`
+	Size        int64      `json:"size"`
+	CRC32C      uint32     `json:"crc32c"`
+	TimeCreated time.Time  `json:"timeCreated"`
 }
 
 // DescribeContent computes the descriptor fields a compliant store must report
@@ -51,11 +54,17 @@ func DescribeContent(content []byte) ObjectDescriptor {
 // content. It never treats a missing checksum as a match.
 func (descriptor ObjectDescriptor) MatchesContent(content []byte) bool {
 	expected := DescribeContent(content)
-	return descriptor.Generation != 0 && descriptor.Size == expected.Size && descriptor.CRC32C == expected.CRC32C
+	return descriptor.Generation != 0 && validUTC(descriptor.TimeCreated) && descriptor.Size == expected.Size && descriptor.CRC32C == expected.CRC32C
 }
 
 // StoredObject is one read result.
 type StoredObject struct {
+	Descriptor ObjectDescriptor
+	Content    []byte
+}
+
+type NamedAuditObject struct {
+	Name       AuditObjectName
 	Descriptor ObjectDescriptor
 	Content    []byte
 }
@@ -70,6 +79,12 @@ func (name ControlObjectName) String() string { return name.value }
 type AuditObjectName struct{ value string }
 
 func (name AuditObjectName) String() string { return name.value }
+
+// TypedAuditPrefix is a sealed, lineage-bound listing prefix. Callers cannot
+// construct an arbitrary provider prefix or pagination control.
+type TypedAuditPrefix struct{ value string }
+
+func (prefix TypedAuditPrefix) String() string { return prefix.value }
 
 // LockObjectName is `locks/<env>.json` (ARCHITECTURE lock protocol).
 func LockObjectName(environment string) (ControlObjectName, error) {
@@ -158,6 +173,104 @@ func BootstrapEnvelopeObjectName(environment, operationID string) (AuditObjectNa
 	return AuditObjectName{value: "operations/" + environment + "/" + operationID + "/bootstrap-envelope.json"}, nil
 }
 
+func BootstrapApprovalObjectName(environment, operationID string) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil {
+		return AuditObjectName{}, err
+	}
+	return AuditObjectName{value: base + "/bootstrap/approval.json"}, nil
+}
+
+func BootstrapOwnerObjectName(environment, operationID string, epoch uint64) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil || epoch == 0 {
+		return AuditObjectName{}, invalidName("bootstrap owner")
+	}
+	return AuditObjectName{value: fmt.Sprintf("%s/bootstrap/owners/%020d.json", base, epoch)}, nil
+}
+
+func BootstrapHeartbeatObjectName(environment, operationID string, epoch, sequence uint64) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil || epoch == 0 || sequence == 0 {
+		return AuditObjectName{}, invalidName("bootstrap heartbeat")
+	}
+	return AuditObjectName{value: fmt.Sprintf("%s/bootstrap/heartbeats/%020d/%020d.json", base, epoch, sequence)}, nil
+}
+
+func BootstrapClaimObjectName(environment, operationID, stepID string, attempt uint32) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil || !canonicalIDPattern.MatchString(stepID) || attempt == 0 {
+		return AuditObjectName{}, invalidName("phase claim")
+	}
+	return AuditObjectName{value: fmt.Sprintf("%s/claims/%s-%010d.json", base, stepID, attempt)}, nil
+}
+
+func BootstrapResultObjectName(environment, operationID, stepID string, attempt uint32) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil || !canonicalIDPattern.MatchString(stepID) || attempt == 0 {
+		return AuditObjectName{}, invalidName("phase result")
+	}
+	return AuditObjectName{value: fmt.Sprintf("%s/results/%s-%010d.json", base, stepID, attempt)}, nil
+}
+
+func BootstrapLockAdoptedObjectName(environment, operationID string) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil {
+		return AuditObjectName{}, err
+	}
+	return AuditObjectName{value: base + "/bootstrap/lock-adopted.json"}, nil
+}
+
+func BootstrapContinuationObjectName(environment, operationID string, sequence uint64) (AuditObjectName, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil || sequence == 0 {
+		return AuditObjectName{}, invalidName("bootstrap continuation")
+	}
+	return AuditObjectName{value: fmt.Sprintf("%s/bootstrap/continuations/%020d.json", base, sequence)}, nil
+}
+
+func BootstrapOwnersPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "bootstrap/owners/")
+}
+
+func BootstrapHeartbeatsPrefix(environment, operationID string, epoch uint64) (TypedAuditPrefix, error) {
+	if epoch == 0 {
+		return TypedAuditPrefix{}, invalidName("heartbeat prefix")
+	}
+	return typedBootstrapPrefix(environment, operationID, fmt.Sprintf("bootstrap/heartbeats/%020d/", epoch))
+}
+
+func BootstrapClaimsPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "claims/")
+}
+
+func BootstrapResultsPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "results/")
+}
+
+func BootstrapStepsPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "steps/")
+}
+
+func BootstrapContinuationsPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "bootstrap/continuations/")
+}
+
+func bootstrapOperationBase(environment, operationID string) (string, error) {
+	if !environmentPattern.MatchString(environment) || !operationIDPattern.MatchString(operationID) {
+		return "", invalidName("bootstrap operation")
+	}
+	return "operations/" + environment + "/" + operationID, nil
+}
+
+func typedBootstrapPrefix(environment, operationID, suffix string) (TypedAuditPrefix, error) {
+	base, err := bootstrapOperationBase(environment, operationID)
+	if err != nil || suffix == "" || strings.Contains(suffix, "..") || strings.HasPrefix(suffix, "/") {
+		return TypedAuditPrefix{}, invalidName("audit prefix")
+	}
+	return TypedAuditPrefix{value: base + "/" + suffix}, nil
+}
+
 // JournalEntryObjectName is `operations/<env>/<opId>/steps/<seq>-<entryId>.json`
 // using the workflow package's lexically sortable immutable file name.
 func JournalEntryObjectName(environment string, entry domain.JournalEntry) (AuditObjectName, error) {
@@ -186,6 +299,13 @@ type AuditStore interface {
 	Read(ctx context.Context, name AuditObjectName) (StoredObject, error)
 }
 
+// AuditEvidenceStore extends append-only exact reads with exhaustive typed
+// lineage listing. It exposes no raw prefix, page token, limit, or delete.
+type AuditEvidenceStore interface {
+	AuditStore
+	List(ctx context.Context, prefix TypedAuditPrefix) ([]AuditObjectName, error)
+}
+
 type memoryObject struct {
 	descriptor ObjectDescriptor
 	content    []byte
@@ -195,6 +315,7 @@ type memoryObjects struct {
 	mutex      sync.Mutex
 	generation Generation
 	objects    map[string]memoryObject
+	clock      func() time.Time
 }
 
 func (store *memoryObjects) create(name string, content []byte) (ObjectDescriptor, error) {
@@ -213,6 +334,7 @@ func (store *memoryObjects) put(name string, content []byte) ObjectDescriptor {
 	store.generation++
 	descriptor := DescribeContent(content)
 	descriptor.Generation = store.generation
+	descriptor.TimeCreated = store.clock().UTC()
 	store.objects[name] = memoryObject{descriptor: descriptor, content: append([]byte(nil), content...)}
 	return descriptor
 }
@@ -262,7 +384,14 @@ type MemoryControlStore struct{ objects memoryObjects }
 
 // NewMemoryControlStore returns an empty store with monotonic generations.
 func NewMemoryControlStore() *MemoryControlStore {
-	return &MemoryControlStore{objects: memoryObjects{objects: make(map[string]memoryObject)}}
+	return NewMemoryControlStoreWithClock(time.Now)
+}
+
+func NewMemoryControlStoreWithClock(clock func() time.Time) *MemoryControlStore {
+	if clock == nil {
+		clock = time.Now
+	}
+	return &MemoryControlStore{objects: memoryObjects{objects: make(map[string]memoryObject), clock: clock}}
 }
 
 func (store *MemoryControlStore) Create(ctx context.Context, name ControlObjectName, content []byte) (ObjectDescriptor, error) {
@@ -294,7 +423,14 @@ type MemoryAuditStore struct{ objects memoryObjects }
 
 // NewMemoryAuditStore returns an empty append-only store.
 func NewMemoryAuditStore() *MemoryAuditStore {
-	return &MemoryAuditStore{objects: memoryObjects{objects: make(map[string]memoryObject)}}
+	return NewMemoryAuditStoreWithClock(time.Now)
+}
+
+func NewMemoryAuditStoreWithClock(clock func() time.Time) *MemoryAuditStore {
+	if clock == nil {
+		clock = time.Now
+	}
+	return &MemoryAuditStore{objects: memoryObjects{objects: make(map[string]memoryObject), clock: clock}}
 }
 
 func (store *MemoryAuditStore) Create(ctx context.Context, name AuditObjectName, content []byte) (ObjectDescriptor, error) {
@@ -311,12 +447,28 @@ func (store *MemoryAuditStore) Read(ctx context.Context, name AuditObjectName) (
 	return store.objects.read(name.value)
 }
 
+func (store *MemoryAuditStore) List(ctx context.Context, prefix TypedAuditPrefix) ([]AuditObjectName, error) {
+	if err := storeContext(ctx); err != nil || prefix.value == "" {
+		return nil, ErrInvalidStoreRequest
+	}
+	names := store.objects.names()
+	result := make([]AuditObjectName, 0)
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix.value) {
+			result = append(result, AuditObjectName{value: name})
+		}
+	}
+	sort.Slice(result, func(left, right int) bool { return result[left].value < result[right].value })
+	return result, nil
+}
+
 // Names lists stored object names for assertions. It exposes no mutation.
 func (store *MemoryAuditStore) Names() []string { return store.objects.names() }
 
 var (
-	_ ControlStore = (*MemoryControlStore)(nil)
-	_ AuditStore   = (*MemoryAuditStore)(nil)
+	_ ControlStore       = (*MemoryControlStore)(nil)
+	_ AuditStore         = (*MemoryAuditStore)(nil)
+	_ AuditEvidenceStore = (*MemoryAuditStore)(nil)
 )
 
 func storeContext(ctx context.Context) error {
@@ -331,4 +483,10 @@ func storeContext(ctx context.Context) error {
 
 func invalidName(field string) error {
 	return fmt.Errorf("%w: %s", ErrInvalidObjectName, strings.TrimSpace(field))
+}
+
+// BootstrapCleanupPrefix scopes compensation intents and outcomes. A clean
+// bootstrap reconstruction must refuse any operation that entered cleanup.
+func BootstrapCleanupPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "cleanup/")
 }

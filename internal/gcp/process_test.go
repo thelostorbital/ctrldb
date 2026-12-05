@@ -103,11 +103,28 @@ func TestProcessBoundaryRejectsInvalidConstruction(t *testing.T) {
 		t.Fatalf("create directory fixture: %v", err)
 	}
 
+	// A malformed path or environment is refused at construction. A missing or
+	// invalid installation is not needed until gcloud runs (only the IAP
+	// tunnel), so it leaves the boundary unpinned and every start fails closed.
+	unpinned := map[string]bool{"missing executable": true, "directory": true, "non executable": true, "symlink to shell": true}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := newProcessBoundary(test.executable, test.environment)
+			boundary, err := newProcessBoundary(test.executable, test.environment)
+			if !unpinned[test.name] {
+				assertProcessFailure(t, err, processFailureInvalid)
+				return
+			}
+			if err != nil || boundary.executableIdentityMatches() {
+				t.Fatalf("unpinned boundary = %v, %v", boundary, err)
+			}
+			request := validProcessRequest(test.executable)
+			_, err = boundary.Run(context.Background(), request)
 			assertProcessFailure(t, err, processFailureInvalid)
+			target := iapTarget{"operator@example.invalid", "example-project", "us-central1-a", "ctrldb-test-echo"}
+			if s, err := boundary.startIAP(context.Background(), target, time.Now().UTC().Add(time.Minute)); err == nil || s != nil {
+				t.Fatal("tunnel started through an unpinned boundary")
+			}
 		})
 	}
 }
@@ -163,7 +180,8 @@ func TestProcessBoundaryRejectsExecutableReplacementBeforeRun(t *testing.T) {
 }
 
 func TestProcessBoundaryClassifiesCancellationAndTimeout(t *testing.T) {
-	t.Parallel()
+	// Process launch can be delayed substantially by parallel provider fixtures.
+	// Keep this timing assertion serial and well below the helper's five-second sleep.
 
 	executable := helperExecutable(t)
 	boundary := mustProcessBoundary(t, executable)
@@ -178,14 +196,14 @@ func TestProcessBoundaryClassifiesCancellationAndTimeout(t *testing.T) {
 
 	request = validProcessRequest(executable)
 	request.Arguments = helperArguments("sleep")
-	request.Timeout = 50 * time.Millisecond
+	request.Timeout = 500 * time.Millisecond
 	result, err = boundary.Run(context.Background(), request)
 	assertProcessFailure(t, err, processFailureTimeout)
 	assertFailureResultHasNoStdout(t, result)
 
 	request = validProcessRequest(executable)
 	request.Arguments = helperArguments("overflow-stderr-sleep")
-	request.Timeout = 50 * time.Millisecond
+	request.Timeout = 500 * time.Millisecond
 	request.StderrLimitBytes = 32
 	result, err = boundary.Run(context.Background(), request)
 	assertProcessFailure(t, err, processFailureTimeout)
@@ -194,7 +212,7 @@ func TestProcessBoundaryClassifiesCancellationAndTimeout(t *testing.T) {
 		t.Fatalf("timeout overflow stderr = %q, want discarded diagnostics", result.Stderr.String())
 	}
 
-	deadline, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	deadline, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer stop()
 	request = validProcessRequest(executable)
 	request.Arguments = helperArguments("sleep")

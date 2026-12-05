@@ -67,6 +67,19 @@ func NewStateDirectory(path string) (StateDirectory, error) {
 // Path returns the validated directory path.
 func (directory StateDirectory) Path() string { return directory.path }
 
+// ReadRecord returns one existing private record by its plain file name in
+// this directory. Names with separators, traversal or hidden prefixes are
+// refused; the file must be a non-empty private regular file within limit.
+func (directory StateDirectory) ReadRecord(name string, limit int64) ([]byte, error) {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") || limit <= 0 {
+		return nil, fmt.Errorf("%w: record name", ErrInvalidStateFile)
+	}
+	if _, err := NewStateDirectory(directory.path); err != nil {
+		return nil, err
+	}
+	return readPrivateFile(filepath.Join(directory.path, name), limit)
+}
+
 func (directory StateDirectory) envelopePath(operationID string) (string, error) {
 	if directory.path == "" || !operationIDPattern.MatchString(operationID) {
 		return "", fmt.Errorf("%w: envelope path", ErrInvalidStateDirectory)
@@ -138,6 +151,61 @@ func EnsureBootstrapEnvelope(directory StateDirectory, envelope BootstrapEnvelop
 	}
 	if stored.SHA256() != envelope.SHA256() {
 		return BootstrapEnvelopeV1{}, fmt.Errorf("%w: existing envelope hash differs", ErrEnvelopeConflict)
+	}
+	return stored, nil
+}
+
+func WriteBootstrapEnvelopeV2(directory StateDirectory, envelope BootstrapEnvelopeV2) error {
+	_, encoded, err := VerifyBootstrapEnvelopeV2(envelope)
+	if err != nil {
+		return err
+	}
+	target, err := directory.envelopePath(envelope.OperationID)
+	if err != nil {
+		return err
+	}
+	if err := writePrivateFileExclusive(target, encoded); err != nil {
+		if errors.Is(err, ErrStateFileConflict) {
+			return fmt.Errorf("%w: envelope already exists", ErrEnvelopeConflict)
+		}
+		return err
+	}
+	return nil
+}
+
+func ReadBootstrapEnvelopeV2(directory StateDirectory, operationID string) (BootstrapEnvelopeV2, error) {
+	target, err := directory.envelopePath(operationID)
+	if err != nil {
+		return BootstrapEnvelopeV2{}, err
+	}
+	encoded, err := readPrivateFile(target, MaxBootstrapEnvelopeV2Bytes)
+	if err != nil {
+		return BootstrapEnvelopeV2{}, err
+	}
+	envelope, err := ParseBootstrapEnvelopeV2(encoded)
+	if err != nil {
+		return BootstrapEnvelopeV2{}, err
+	}
+	if envelope.OperationID != operationID {
+		return BootstrapEnvelopeV2{}, invalidBootstrapRecord("local envelope operation identity")
+	}
+	return envelope, nil
+}
+
+func EnsureBootstrapEnvelopeV2(directory StateDirectory, envelope BootstrapEnvelopeV2) (BootstrapEnvelopeV2, error) {
+	err := WriteBootstrapEnvelopeV2(directory, envelope)
+	if err == nil {
+		return envelope, nil
+	}
+	if !errors.Is(err, ErrEnvelopeConflict) {
+		return BootstrapEnvelopeV2{}, err
+	}
+	stored, readErr := ReadBootstrapEnvelopeV2(directory, envelope.OperationID)
+	if readErr != nil {
+		return BootstrapEnvelopeV2{}, fmt.Errorf("%w: existing V2 envelope is unreadable: %v", ErrEnvelopeConflict, readErr)
+	}
+	if stored.EnvelopeSHA256 != envelope.EnvelopeSHA256 {
+		return BootstrapEnvelopeV2{}, fmt.Errorf("%w: existing V2 envelope hash differs", ErrEnvelopeConflict)
 	}
 	return stored, nil
 }

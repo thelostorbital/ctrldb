@@ -1,0 +1,156 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+)
+
+type growthExecutionReads struct {
+	cloud      func(context.Context) (diskGrowthCloudAdmission, error)
+	guest      func(context.Context) (diskGrowthGuestInspection, error)
+	quiescence func(context.Context) (diskGrowthQuiescenceInspection, error)
+}
+
+// Cost admission covers the exact approved forecast and observed resource
+// floors; it is not a guarantee of unknown future workload or provider bills.
+// Continuous ownership and final cloud capacity are enforced by the journal.
+func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, clock func() time.Time, ttl time.Duration, read growthExecutionReads) ([]byte, time.Time, error) {
+	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errDiskResize }
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.cloud == nil || read.guest == nil || read.quiescence == nil {
+		return fail()
+	}
+	started := clock().UTC()
+	if !b.matchesApproval(a, started) {
+		return fail()
+	}
+	until := started.Add(ttl)
+	if a.ValidUntil().Before(until) {
+		until = a.ValidUntil()
+	}
+	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
+	defer cancel()
+	cloud, err := read.cloud(ctx)
+	now := clock().UTC()
+	if err != nil || ctx.Err() != nil || now.Before(started) || !now.Before(until) || cloud.observedAt.Before(started) || !cloud.matches(b, a, now) {
+		return fail()
+	}
+	if cloud.validUntil.Before(until) {
+		until = cloud.validUntil
+	}
+	guest, err := read.guest(ctx)
+	finished := clock().UTC()
+	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(until) || guest.observedAt.Before(started) || !guest.matches(b, a, finished) || !cloud.matches(b, a, finished) {
+		return fail()
+	}
+	if guest.validUntil.Before(until) {
+		until = guest.validUntil
+	}
+	quiescence, err := read.quiescence(ctx)
+	observed := clock().UTC()
+	if err != nil || ctx.Err() != nil || observed.Before(finished) || !observed.Before(until) || quiescence.observedAt.Before(started) || !quiescence.matches(b, a, observed) || !guest.matches(b, a, observed) || !cloud.matches(b, a, observed) {
+		return fail()
+	}
+	finished = observed
+	if quiescence.validUntil.Before(until) {
+		until = quiescence.validUntil
+	}
+	document, err := json.Marshal(struct {
+		Schema, ApprovalSHA256, SourceSHA256, RecoveryRecordsSHA256 string
+		Cloud, Guest, Quiescence                                    json.RawMessage
+		ObservedAt, CompletedAt, ValidUntil                         time.Time
+	}{"DiskGrowthExecutionAdmissionV1", a.Scope().EnvelopeSHA256, b.sourceSHA, b.recoveryRecordsSHA, cloud.JSON(), guest.JSON(), quiescence.JSON(), started, finished, until})
+	final := clock().UTC()
+	if err != nil || len(document) > 128<<10 || ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !cloud.matches(b, a, final) || !guest.matches(b, a, final) || !quiescence.matches(b, a, final) {
+		return fail()
+	}
+	return document, until, nil
+}
+
+type diskGrowthExecutionGate struct {
+	mu                 sync.Mutex
+	consumed           bool
+	client             *ReadClient
+	basis              *diskGrowthBasis
+	approval           control.DeploymentApproval
+	monthly, increment []byte
+	credential         diskGrowthCredential
+	cloud              diskGrowthCloudAdmission
+	guest              diskGrowthGuestInspection
+	quiescence         diskGrowthQuiescenceInspection
+	admission          []byte
+}
+
+// Access must come from the controller's journaled certificate stage. This
+// capability is process-local and cannot be reconstructed from receipt JSON.
+func newDiskGrowthExecutionGate(c *ReadClient, b *diskGrowthBasis, a control.DeploymentApproval, monthly, increment []byte, credential diskGrowthCredential) (*diskGrowthExecutionGate, error) {
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > observation.MaxEvidenceLifetime {
+		return nil, errDiskResize
+	}
+	now := c.clock().UTC()
+	if !credential.matches(b, a, now) {
+		return nil, errDiskResize
+	}
+	access := credential.access
+	if _, err := approvedGrowthWorkload(b, a, monthly, increment, now); err != nil {
+		return nil, errDiskResize
+	}
+	if _, _, err := growthGuestRequest(b, a, access.ExpiresAt, now); err != nil || access.HostKey == nil || access.Signer == nil {
+		return nil, errDiskResize
+	}
+	return &diskGrowthExecutionGate{client: c, basis: b, approval: a, monthly: bytes.Clone(monthly), increment: bytes.Clone(increment), credential: credential}, nil
+}
+func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a control.DeploymentApproval) ([]byte, time.Time, error) {
+	if g == nil {
+		return nil, time.Time{}, errDiskResize
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.consumed {
+		return nil, time.Time{}, errDiskResize
+	}
+	g.consumed = true
+	if a.Scope() != g.approval.Scope() || !bytes.Equal(a.JSON(), g.approval.JSON()) || g.client == nil || g.client.clock == nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+		return nil, time.Time{}, errDiskResize
+	}
+	var cloud diskGrowthCloudAdmission
+	var guest diskGrowthGuestInspection
+	var quiescence diskGrowthQuiescenceInspection
+	receipt, until, err := observeDiskGrowthExecutionAdmission(ctx, g.basis, a, g.client.clock, g.client.evidenceTTL, growthExecutionReads{
+		cloud: func(ctx context.Context) (diskGrowthCloudAdmission, error) {
+			var err error
+			cloud, err = g.client.readDiskGrowthCloudAdmission(ctx, g.basis, a, g.monthly, g.increment)
+			return cloud, err
+		},
+		guest: func(ctx context.Context) (diskGrowthGuestInspection, error) {
+			if !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+				return diskGrowthGuestInspection{}, errDiskResize
+			}
+			var err error
+			guest, err = g.client.readDiskGrowthGuest(ctx, g.basis, a, g.credential.access)
+			return guest, err
+		},
+		quiescence: func(ctx context.Context) (diskGrowthQuiescenceInspection, error) {
+			if !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+				return diskGrowthQuiescenceInspection{}, errDiskResize
+			}
+			var err error
+			quiescence, err = g.client.readDiskGrowthQuiescence(ctx, g.basis, a, g.credential.access)
+			return quiescence, err
+		},
+	})
+	if err != nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+		return nil, time.Time{}, errDiskResize
+	}
+	g.cloud, g.guest, g.quiescence, g.admission = cloud, guest, quiescence, bytes.Clone(receipt)
+	return receipt, until, nil
+}
+
+var _ diskGrowthRevalidator = (*diskGrowthExecutionGate)(nil)

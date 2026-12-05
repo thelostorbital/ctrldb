@@ -1,0 +1,173 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hostoperation
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+)
+
+func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
+	c.operationMu.Lock()
+	defer c.operationMu.Unlock()
+	allowed := frame.Kind == "escrow" || frame.Kind == "storage" || frame.Kind == "access" || frame.Kind == "backup" || (frame.Kind == "activate" && c.activationProposed)
+	if c.restoreMode {
+		allowed = frame.Kind == "storage" || frame.Kind == "restore-base" || frame.Kind == "restore-pitr"
+	}
+	if !c.protectionReady || !allowed {
+		return false
+	}
+	select {
+	case c.commands <- frame:
+		return true
+	default:
+		return false
+	}
+}
+
+// ServeProtection keeps the ORIGINAL initialized host and claim alive for
+// separately signed escrow/storage/access/backup commands. Ownership refreshes continue on
+// the reader goroutine while one operation runs. Configuration is derived from
+// the exact approved manifest, never supplied by a command frame. This phase
+// does not certify final protection, quiescence, or terminal operation success.
+func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuration config.ProvisioningConfiguration) error {
+	if c == nil || c.claim == nil || state == nil || state.claim != c.claim || c.ctx == nil || c.ctx.Err() != nil || configuration.Revision() == "" || configuration.Revision() != c.claim.record.Request.ManifestSHA256 {
+		return errControllerChannel
+	}
+	escrow, err := host.RenderProvisionedEscrow(configuration)
+	if err != nil {
+		return errControllerChannel
+	}
+	storage, err := host.RenderProvisionedPBMStorage(configuration)
+	if err != nil {
+		return errControllerChannel
+	}
+	access, err := host.RenderProvisionedAccess(configuration)
+	if err != nil {
+		return errControllerChannel
+	}
+	c.claim.mu.Lock()
+	var key []byte
+	if c.claim.controller != nil {
+		key = append([]byte(nil), c.claim.controller.key...)
+	}
+	c.claim.mu.Unlock()
+	sum := sha256.Sum256(key)
+	keyHash := hex.EncodeToString(sum[:])
+	if len(key) != ed25519.PublicKeySize || c.claim.record.Request.EscrowControllerKeySHA256 != keyHash || c.claim.record.Request.PBMControllerKeySHA256 != keyHash {
+		return errControllerChannel
+	}
+	c.operationMu.Lock()
+	if c.protectionStarted {
+		c.operationMu.Unlock()
+		return errControllerChannel
+	}
+	c.protectionStarted = true
+	c.operationMu.Unlock()
+	defer c.loseAuthority()
+	if c.ReportInitialization(state) != nil {
+		return errControllerChannel
+	}
+	c.operationMu.Lock()
+	c.commands = make(chan ControllerFrame, 1)
+	c.protectionReady = true
+	c.operationMu.Unlock()
+	defer func() { c.operationMu.Lock(); c.protectionReady = false; c.operationMu.Unlock() }()
+	if c.send("protection-ready", struct {
+		Schema      string `json:"schema"`
+		ClaimSHA256 string `json:"claimSHA256"`
+	}{"HostControllerProtectionReadyV1", c.claim.Digest()}) != nil {
+		return errControllerChannel
+	}
+	for {
+		select {
+		case <-c.ctx.Done():
+			return errControllerChannel
+		case frame := <-c.commands:
+			if frame.Kind == "activate" {
+				// Exactly one signed grant is accepted; failure keeps the claim.
+				result, err := state.Activate(c.ctx, key, frame.Document, frame.Signature)
+				if c.send("activation-result", struct {
+					Schema    string           `json:"schema"`
+					Receipt   ActivationResult `json:"receipt"`
+					Succeeded bool             `json:"succeeded"`
+				}{"HostControllerActivationResultV1", result, err == nil}) != nil || err != nil {
+					return errControllerChannel
+				}
+				// Keep the stream until the controller has processed the result
+				// and closes it, or the last ownership window lapses: an
+				// immediate disconnect could cancel that processing.
+				<-c.ctx.Done()
+				return nil
+			}
+			receipt, err := dispatchProtection(c, state, key, escrow, storage, access, frame)
+			report := struct {
+				Schema    string `json:"schema"`
+				Kind      string `json:"kind"`
+				Receipt   any    `json:"receipt"`
+				Succeeded bool   `json:"succeeded"`
+				Terminal  bool   `json:"terminal"`
+			}{"HostControllerProtectionResultV1", frame.Kind, receipt, err == nil, false}
+			// Partial receipts contain only identities/hashes, never secret payloads.
+			if c.send("protection-result", report) != nil || err != nil {
+				return errControllerChannel
+			}
+			if frame.Kind == "backup" {
+				dispatched, ok := receipt.(hostmongo.BackupDispatchReceipt)
+				if !ok || c.monitorBackup(state, storage, dispatched) != nil {
+					return errControllerChannel
+				}
+				ready, err := state.activationReady()
+				if err != nil {
+					return errControllerChannel
+				}
+				c.operationMu.Lock()
+				c.activationProposed = true
+				c.operationMu.Unlock()
+				if c.send("activation-ready", ready) != nil {
+					return errControllerChannel
+				}
+			}
+		}
+	}
+}
+func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte, escrow host.EscrowConfiguration, storage host.PBMStorageConfiguration, access host.AccessConfiguration, frame ControllerFrame) (any, error) {
+	if c == nil || c.ctx == nil || c.ctx.Err() != nil || c.claim == nil || state == nil || state.claim != c.claim {
+		return nil, errControllerChannel
+	}
+	switch frame.Kind {
+	case "escrow":
+		permit, err := VerifyEscrowStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		if err != nil {
+			return nil, err
+		}
+		return state.EscrowStep(c.ctx, escrow, permit)
+	case "storage":
+		permit, err := VerifyPBMStorageStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		if err != nil {
+			return nil, err
+		}
+		return state.StorageStep(c.ctx, storage, permit)
+	case "access":
+		permit, err := VerifyAccessPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		if err != nil {
+			return nil, err
+		}
+		return state.GrantAccess(c.ctx, access, permit)
+	case "backup":
+		permit, err := VerifyPBMBackupPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		if err != nil {
+			return nil, err
+		}
+		return state.DispatchBackup(c.ctx, storage, permit)
+	default:
+		return nil, errControllerChannel
+	}
+}

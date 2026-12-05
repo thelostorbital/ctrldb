@@ -166,6 +166,7 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 		}
 		// Fixture programs that answer this request must not delay it again.
 		r = r.WithContext(context.WithValue(r.Context(), providerLatencyApplied{}, true))
+		liveCountRequest(r)
 	}
 	respond := func(status int, body any) (*http.Response, error) {
 		if media, ok := body.(compositeMedia); ok {

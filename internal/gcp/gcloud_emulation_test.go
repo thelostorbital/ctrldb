@@ -1385,6 +1385,7 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.mu.Unlock()
 	// Live-timings tests delay every emulated request like the live provider.
 	if latency := time.Duration(liveEmulationLatencyNanos.Load()); latency > 0 {
+		liveCountRequest(r)
 		if !liveTimingsDelay(r.Context(), latency) {
 			return nil, r.Context().Err()
 		}

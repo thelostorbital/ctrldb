@@ -4,10 +4,43 @@ package gcp
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// liveCalls counts the provider calls a live-timings test makes, by API, so a
+// slow flow shows where its time goes (logged when the test ends).
+var liveCalls struct {
+	sync.Mutex
+	counts map[string]int
+}
+
+var liveCallID = regexp.MustCompile(`/[0-9][0-9a-zA-Z_.:-]*|/op-[0-9a-f]+|/ctrldb-[^/]+|/example-[^/]+`)
+
+func liveCountCall(key string) {
+	liveCalls.Lock()
+	defer liveCalls.Unlock()
+	if liveCalls.counts != nil {
+		liveCalls.counts[key]++
+	}
+}
+
+// liveCountRequest counts one fake-provider request by host, method and path
+// with identifiers collapsed.
+func liveCountRequest(r *http.Request) {
+	if liveEmulationLatencyNanos.Load() <= 0 {
+		return
+	}
+	path := liveCallID.ReplaceAllString(r.URL.Path, "/{id}")
+	liveCountCall(r.Method + " " + r.URL.Host + path)
+}
 
 // Live timings reproduce the provider speeds measured in live attempts 98-100
 // (4 Dec 2026 audit): about 1.5 s per provider call, a VM stop of tens of
@@ -52,6 +85,39 @@ func withLiveTimings(t *testing.T) {
 		t.Skip("live timings: run alone (cloud-test/plans/live-timings-*.json)")
 	}
 	setProviderLatency(t, liveCallLatency)
+	liveCalls.Lock()
+	liveCalls.counts = map[string]int{}
+	liveCalls.Unlock()
+	savedTrace := processTrace
+	processTrace = func(arguments []string, mutation string) {
+		if savedTrace != nil {
+			savedTrace(arguments, mutation)
+		}
+		words := arguments
+		if len(words) > 4 {
+			words = words[:4]
+		}
+		liveCountCall("process " + strings.Join(words, " "))
+	}
+	t.Cleanup(func() {
+		processTrace = savedTrace
+		liveCalls.Lock()
+		counts := liveCalls.counts
+		liveCalls.counts = nil
+		liveCalls.Unlock()
+		keys := make([]string, 0, len(counts))
+		total := 0
+		for key, n := range counts {
+			keys = append(keys, key)
+			total += n
+		}
+		sort.Slice(keys, func(i, j int) bool { return counts[keys[i]] > counts[keys[j]] })
+		var lines []string
+		for _, key := range keys {
+			lines = append(lines, fmt.Sprintf("%5d %s", counts[key], key))
+		}
+		t.Logf("live-timings provider calls: %d\n%s", total, strings.Join(lines, "\n"))
+	})
 	for value, d := range map[*atomic.Int64]time.Duration{&liveEmulationLatencyNanos: liveCallLatency, &liveStopNanos: liveStopTime, &liveStartNanos: liveStartTime, &liveResizeNanos: liveResizeTime} {
 		saved := value.Swap(int64(d))
 		t.Cleanup(func() { value.Store(saved) })

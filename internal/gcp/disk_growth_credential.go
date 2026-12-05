@@ -143,36 +143,12 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			last = now
 			return ok
 		}
-		login, err := call.login(stageCtx)
-		if err != nil || !current() || login.observedAt.Before(started) || !login.matches(b, a, last) {
-			return refuse("login admission")
-		}
-		if login.validUntil.Before(until) {
-			until, bound = login.validUntil, "login permissions"
-		}
-		profile, err := call.profile(stageCtx)
-		s := b.source
-		if err != nil || !current() || profile.observedAt.Before(started) || !profile.FreshFor(s.inputs.Account, s.inputs.Project, last) {
-			return refuse("OS Login profile")
-		}
-		if profile.validUntil.Before(until) {
-			until, bound = profile.validUntil, "OS Login profile"
-		}
-		_, target, err := growthGuestRequest(b, a, diskGrowthCertificateHorizon(last, j.until), last)
-		if err != nil {
-			return refuse("guest request")
-		}
-		pin, err := call.pin(stageCtx, target)
-		if err != nil || !current() || pin.observedAt.Before(started) || !pin.FreshFor(target, last) {
-			return refuse("host key")
-		}
-		if pin.validUntil.Before(until) {
-			until, bound = pin.validUntil, "host key"
-		}
-		// The one-minute cloud admission is read last, just before signing: the
-		// login permission checks take longer than its lifetime at live provider
-		// speed, so reading it first let it expire before the certificate was
-		// requested.
+		// The cloud admission is read first. Its slow reads (prices,
+		// protection, recovery availability; minutes at live provider speed)
+		// keep their longer lifetimes, and it reads its three-minute capacity
+		// and resize permission last, so they outlive the quick login,
+		// profile and host-key reads that follow. Read after those, it let
+		// them expire (live-timings growth d2328626).
 		cloud, err := call.cloud(stageCtx)
 		switch {
 		case err != nil:
@@ -183,7 +159,51 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("cloud admission > result")
 		}
 		if cloud.validUntil.Before(until) {
-			until = cloud.validUntil
+			until, bound = cloud.validUntil, "cloud admission"
+		}
+		login, err := call.login(stageCtx)
+		if err != nil {
+			return refuse("login admission")
+		}
+		if !current() {
+			return refuse("login admission > " + bound + " expired")
+		}
+		if login.observedAt.Before(started) || !login.matches(b, a, last) {
+			return refuse("login admission")
+		}
+		if login.validUntil.Before(until) {
+			until, bound = login.validUntil, "login permissions"
+		}
+		profile, err := call.profile(stageCtx)
+		s := b.source
+		if err != nil {
+			return refuse("OS Login profile")
+		}
+		if !current() {
+			return refuse("OS Login profile > " + bound + " expired")
+		}
+		if profile.observedAt.Before(started) || !profile.FreshFor(s.inputs.Account, s.inputs.Project, last) {
+			return refuse("OS Login profile")
+		}
+		if profile.validUntil.Before(until) {
+			until, bound = profile.validUntil, "OS Login profile"
+		}
+		_, target, err := growthGuestRequest(b, a, diskGrowthCertificateHorizon(last, j.until), last)
+		if err != nil {
+			return refuse("guest request")
+		}
+		pin, err := call.pin(stageCtx, target)
+		if err != nil {
+			return refuse("host key")
+		}
+		if !current() {
+			return refuse("host key > " + bound + " expired")
+		}
+		if pin.observedAt.Before(started) || !pin.FreshFor(target, last) {
+			return refuse("host key")
+		}
+		if pin.validUntil.Before(until) {
+			until, bound = pin.validUntil, "host key"
 		}
 		key, err := pin.PublicKey()
 		if err != nil {

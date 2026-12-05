@@ -102,7 +102,12 @@ func openMaintenance(parent context.Context, conn net.Conn, access Request, gran
 	// revive the expired request. This guard is stopped after the challenge.
 	stop := context.AfterFunc(admissionCtx, cancel)
 	defer stop()
-	wire, err := openCommand(ctx, conn, binding.access, command)
+	// The login certificate authenticates the connection (checked by
+	// openCommand now); the open stream then lasts until its own limit, not
+	// the certificate's expiry (owner decision 2026-12-05).
+	streamAccess := binding.access
+	streamAccess.ExpiresAt = until
+	wire, err := openCommand(ctx, conn, streamAccess, command)
 	if err != nil {
 		return nil, errMaintenanceAdmission
 	}

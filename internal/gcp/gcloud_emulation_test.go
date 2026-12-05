@@ -1386,6 +1386,11 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	// Live-timings tests delay every emulated request like the live provider.
 	if latency := time.Duration(liveEmulationLatencyNanos.Load()); latency > 0 {
 		liveCountRequest(r)
+		// Live identity checks took about a sixth of other calls (as in the
+		// composite fake).
+		if r.URL.Host == "www.googleapis.com" {
+			latency /= 6
+		}
 		if !liveTimingsDelay(r.Context(), latency) {
 			return nil, r.Context().Err()
 		}

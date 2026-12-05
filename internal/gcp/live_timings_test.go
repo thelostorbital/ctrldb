@@ -85,6 +85,9 @@ func withLiveTimings(t *testing.T) {
 		t.Skip("live timings: run alone (cloud-test/plans/live-timings-*.json)")
 	}
 	setProviderLatency(t, liveCallLatency)
+	// Production reuses a verified identity for 30 seconds (owner decision A,
+	// 3 Dec 2026); without it every check repeats the identity reads.
+	withIdentityReuse(t)
 	liveCalls.Lock()
 	liveCalls.counts = map[string]int{}
 	liveCalls.Unlock()

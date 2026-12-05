@@ -153,6 +153,11 @@ var providerLatencyNanos atomic.Int64
 
 func providerLatency() time.Duration { return time.Duration(providerLatencyNanos.Load()) }
 
+// providerLatencyApplied marks a context whose provider call a test fake has
+// already delayed, so a fake that answers through a fixture process does not
+// delay the same call twice. Production never sets it.
+type providerLatencyApplied struct{}
+
 // processTrace, when set by a test, observes every provider process before it
 // starts. It is nil in production.
 var processTrace func(arguments []string, mutation string)
@@ -181,7 +186,7 @@ func runPinnedProcessTraced(ctx context.Context, request runner.Request, executa
 	if processTrace != nil {
 		processTrace(request.Arguments, mutation)
 	}
-	if latency := providerLatency(); latency > 0 {
+	if latency := providerLatency(); latency > 0 && ctx.Value(providerLatencyApplied{}) == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(latency):

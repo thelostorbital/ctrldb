@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -1383,8 +1384,12 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.requests = append(e.requests, r.Clone(r.Context()))
 	e.mu.Unlock()
 	// Live-timings tests delay every emulated request like the live provider.
-	if !liveTimingsDelay(r.Context(), time.Duration(liveEmulationLatencyNanos.Load())) {
-		return nil, r.Context().Err()
+	if latency := time.Duration(liveEmulationLatencyNanos.Load()); latency > 0 {
+		if !liveTimingsDelay(r.Context(), latency) {
+			return nil, r.Context().Err()
+		}
+		// Fixture programs that answer this request must not delay it again.
+		r = r.WithContext(context.WithValue(r.Context(), providerLatencyApplied{}, true))
 	}
 	if filepath.Base(e.config) == "timeout" {
 		// A stalled provider: no answer arrives before the caller's bound

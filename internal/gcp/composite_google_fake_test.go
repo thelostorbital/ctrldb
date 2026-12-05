@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -163,6 +164,8 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			return nil, r.Context().Err()
 		case <-time.After(latency):
 		}
+		// Fixture programs that answer this request must not delay it again.
+		r = r.WithContext(context.WithValue(r.Context(), providerLatencyApplied{}, true))
 	}
 	respond := func(status int, body any) (*http.Response, error) {
 		if media, ok := body.(compositeMedia); ok {

@@ -54,7 +54,8 @@ func TestDiskGrowthCredentialJournalSingleAttempt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			until := a.ValidUntil().Truncate(time.Second)
+			// As production: at most five minutes, within the approval.
+			until := maintenanceEarliestDeadline(f.now, a.ValidUntil(), f.now.Add(5*time.Minute)).Truncate(time.Second)
 			j, err := prepareDiskGrowthCredentialJournal(directory, &b, a, f.now, until)
 			if err != nil {
 				t.Fatal("prepare", err)

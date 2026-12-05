@@ -159,7 +159,8 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			f, a := approved(t)
 			b := *f.basis
 			now := time.Now().UTC()
-			until := a.ValidUntil().Truncate(time.Second)
+			// As production: at most five minutes, within the approval.
+			until := maintenanceEarliestDeadline(now, a.ValidUntil(), now.Add(5*time.Minute)).Truncate(time.Second)
 			path, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)

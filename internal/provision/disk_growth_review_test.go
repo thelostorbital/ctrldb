@@ -111,7 +111,9 @@ func TestDiskGrowthReviewBindsExpansionAndRejectsUnsafeProposals(t *testing.T) {
 			v.Cost.IncrementMonthlyMicros = 0
 			v.Cost.TotalMonthlyMicros = v.Cost.CurrentMonthlyMicros
 		},
-		"expired quote": func(v *DiskGrowthReview) { v.Cost.ValidUntil = v.ValidUntil.Add(-time.Second) },
+		// Consent may outlast the quote (owner decision, 5 Dec 2026), but the
+		// quote must still be valid when the review is created.
+		"expired quote": func(v *DiskGrowthReview) { v.Cost.ValidUntil = v.CreatedAt },
 		"stale quote": func(v *DiskGrowthReview) {
 			v.Cost.ObservedAt = v.CreatedAt.Add(-observation.MaxEvidenceLifetime - time.Minute)
 		},

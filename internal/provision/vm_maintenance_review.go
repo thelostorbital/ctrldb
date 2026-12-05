@@ -161,7 +161,7 @@ func validVMMaintenanceCost(c VMMaintenanceCost, created, until time.Time) bool 
 		return false
 	}
 	end := c.Month.AddDate(0, 1, 0)
-	return !created.Before(c.Month) && created.Before(end) && !until.After(end) && c.Seconds == int64(end.Sub(c.Month)/time.Second) && c.RunningMonthlyMicros >= 0 && c.RetainedMonthlyMicros >= 0 && c.RetainedMonthlyMicros <= c.RunningMonthlyMicros && teardownSHA256.MatchString(c.RunningForecastSHA256) && teardownSHA256.MatchString(c.RetainedForecastSHA256) && growthUTC(c.ObservedAt) && growthUTC(c.ValidUntil) && !created.Before(c.ObservedAt) && created.Sub(c.ObservedAt) <= observation.MaxEvidenceLifetime && c.ValidUntil.Sub(c.ObservedAt) <= VMMaintenanceReviewValidity
+	return !created.Before(c.Month) && created.Before(end) && !until.After(end) && c.Seconds == int64(end.Sub(c.Month)/time.Second) && c.RunningMonthlyMicros >= 0 && c.RetainedMonthlyMicros >= 0 && c.RetainedMonthlyMicros <= c.RunningMonthlyMicros && teardownSHA256.MatchString(c.RunningForecastSHA256) && teardownSHA256.MatchString(c.RetainedForecastSHA256) && growthUTC(c.ObservedAt) && growthUTC(c.ValidUntil) && !created.Before(c.ObservedAt) && created.Sub(c.ObservedAt) <= observation.MaxEvidenceLifetime && created.Before(c.ValidUntil) && c.ValidUntil.Sub(c.ObservedAt) <= VMMaintenanceReviewValidity
 }
 
 func (r VMMaintenanceReview) ValidAt(at time.Time) bool {

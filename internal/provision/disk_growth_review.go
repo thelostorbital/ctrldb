@@ -191,7 +191,7 @@ func (c DiskGrowthCost) valid(created, until time.Time) bool {
 		return false
 	}
 	return c.CurrentMonthlyMicros >= 0 && c.IncrementMonthlyMicros > 0 && c.CurrentMonthlyMicros <= math.MaxInt64-c.IncrementMonthlyMicros && c.TotalMonthlyMicros == c.CurrentMonthlyMicros+c.IncrementMonthlyMicros &&
-		teardownSHA256.MatchString(c.CurrentForecastSHA256) && teardownSHA256.MatchString(c.IncrementForecastSHA256) && growthUTC(c.ObservedAt) && growthUTC(c.ValidUntil) && !created.Before(c.ObservedAt) && created.Sub(c.ObservedAt) <= observation.MaxEvidenceLifetime && c.ValidUntil.Sub(c.ObservedAt) <= DiskGrowthReviewValidity
+		teardownSHA256.MatchString(c.CurrentForecastSHA256) && teardownSHA256.MatchString(c.IncrementForecastSHA256) && growthUTC(c.ObservedAt) && growthUTC(c.ValidUntil) && !created.Before(c.ObservedAt) && created.Sub(c.ObservedAt) <= observation.MaxEvidenceLifetime && created.Before(c.ValidUntil) && c.ValidUntil.Sub(c.ObservedAt) <= DiskGrowthReviewValidity
 }
 
 // ValidAt checks validated content as well as the fixed review lifetime.

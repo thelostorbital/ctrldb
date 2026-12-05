@@ -157,7 +157,9 @@ func TestVMMaintenanceReviewRefusesUnsafeScopeAndConsent(t *testing.T) {
 		"negative price":       func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = -1 },
 		"wrong retained bill":  func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = r.Cost.RunningMonthlyMicros + 1 },
 		"month":                func(r *VMMaintenanceReview) { r.Cost.Seconds++ },
-		"expired quote":        func(r *VMMaintenanceReview) { r.Cost.ValidUntil = r.ValidUntil.Add(-time.Second) },
+		// Consent may outlast the quote (owner decision, 5 Dec 2026), but the
+		// quote must still be valid when the review is created.
+		"expired quote": func(r *VMMaintenanceReview) { r.Cost.ValidUntil = r.CreatedAt },
 		"stale quote": func(r *VMMaintenanceReview) {
 			r.Cost.ObservedAt = r.CreatedAt.Add(-observation.MaxEvidenceLifetime - time.Minute)
 		},

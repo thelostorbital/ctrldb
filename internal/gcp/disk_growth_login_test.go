@@ -134,7 +134,12 @@ func TestDiskGrowthLoginRequiresOriginalVMAndAllFreshPermissions(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || identities != 2 || instances != 2 || permissions != 6 || !got.matches(&b, a, at) || got.validUntil != a.ValidUntil() {
+			// Login evidence lasts its lifetime, within the approval.
+			expected := a.ValidUntil()
+			if bound := got.observedAt.Add(time.Minute); bound.Before(expected) {
+				expected = bound
+			}
+			if err != nil || identities != 2 || instances != 2 || permissions != 6 || !got.matches(&b, a, at) || got.validUntil != expected {
 				t.Fatal("complete login admission", err, identities, instances, permissions)
 			}
 			if got.matches(&b, a, got.validUntil) || got.matches(&b, a, at.Add(-time.Second)) || got.matches(&b, control.DeploymentApproval{}, at) {

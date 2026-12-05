@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -197,8 +198,12 @@ func (s *MaintenanceSession) DraftCommand(kind string, payload []byte, until tim
 	now := time.Now().UTC()
 	step := 0
 	switch {
+	case !st.connected() && errors.Is(st.ctx.Err(), context.DeadlineExceeded):
+		step = 109 // the stream's deadline passed
+	case !st.connected() && st.ctx.Err() != nil:
+		step = 110 // the stream was cancelled (request expiry, caller or refusal)
 	case !st.connected():
-		step = 101
+		step = 101 // the remote command or connection ended
 	case !st.fresh(now):
 		step = 102
 	case !st.allows(kind):

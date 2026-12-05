@@ -129,7 +129,12 @@ func serveGrowthSDKHost(raw net.Conn, cfg *ssh.ServerConfig, f growthReviewFixtu
 				return errors.New("foreign growth request")
 			}
 			*request = got
-		} else if got != *request {
+		} else if expected := *request; func() bool {
+			// The filesystem step's own certificate (owner decision 2026-12-06)
+			// changes only the request's expiry.
+			expected.ExpiresAt = got.ExpiresAt
+			return got != expected || !time.Now().Before(got.ExpiresAt)
+		}() {
 			return errors.New("changed growth request")
 		}
 		canonical, _ := json.Marshal(got)

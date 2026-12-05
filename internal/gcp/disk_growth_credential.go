@@ -135,6 +135,8 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 	}
 	_, stageErr := control.DuringDiskGrowthStage(ctx, owner, a, j.until, func(stageCtx context.Context) error {
 		until, last := j.until, started
+		// bound names the evidence whose expiry is until.
+		bound := "issuing window"
 		current := func() bool {
 			now := clock().UTC()
 			ok := stageCtx.Err() == nil && !now.Before(last) && now.Before(until) && b.matchesApproval(a, now) && j.unchanged()
@@ -146,7 +148,7 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("login admission")
 		}
 		if login.validUntil.Before(until) {
-			until = login.validUntil
+			until, bound = login.validUntil, "login permissions"
 		}
 		profile, err := call.profile(stageCtx)
 		s := b.source
@@ -154,7 +156,7 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("OS Login profile")
 		}
 		if profile.validUntil.Before(until) {
-			until = profile.validUntil
+			until, bound = profile.validUntil, "OS Login profile"
 		}
 		_, target, err := growthGuestRequest(b, a, diskGrowthCertificateHorizon(last, j.until), last)
 		if err != nil {
@@ -165,15 +167,20 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("host key")
 		}
 		if pin.validUntil.Before(until) {
-			until = pin.validUntil
+			until, bound = pin.validUntil, "host key"
 		}
 		// The one-minute cloud admission is read last, just before signing: the
 		// login permission checks take longer than its lifetime at live provider
 		// speed, so reading it first let it expire before the certificate was
 		// requested.
 		cloud, err := call.cloud(stageCtx)
-		if err != nil || !current() || cloud.observedAt.Before(started) || !cloud.matches(b, a, last) {
+		switch {
+		case err != nil:
 			return refuse("cloud admission", err)
+		case !current():
+			return refuse("cloud admission > " + bound + " expired")
+		case cloud.observedAt.Before(started) || !cloud.matches(b, a, last):
+			return refuse("cloud admission > result")
 		}
 		if cloud.validUntil.Before(until) {
 			until = cloud.validUntil

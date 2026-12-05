@@ -34,7 +34,7 @@ func TestDiskGrowthPermissionRequiresExactFreshGrant(t *testing.T) {
 				approval = control.DeploymentApproval{}
 			}
 			if fault == "ttl" {
-				ttl = time.Minute + time.Nanosecond
+				ttl = credentialCheckLifetime + time.Nanosecond
 			}
 			permissions, capacities := 0, 0
 			reads := growthPermissionReads{

@@ -70,14 +70,17 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 		return s.prepareOriginalRestart(c, o.Owned.Owner, o.Owned.Admission, o.MaxRecoveryBytes)
 	}, func(s *maintenanceControllerSession) error {
 		for index, action := range []string{"stop", "start"} {
+			// Each power change gets its own fresh provider check and the
+			// per-operation limit used elsewhere for a power operation.
 			s.mu.Lock()
-			until := maintenanceEarliestDeadline(s.clock().UTC(), s.until, s.requestUntil, s.providerBoundary.ValidUntil, s.routeBytes.ValidUntil)
+			now := s.clock().UTC()
+			until := maintenanceEarliestDeadline(now, s.until, now.Add(15*time.Minute))
 			s.mu.Unlock()
 			id := stopID
 			if index == 1 {
 				id = startID
 			}
-			if until.IsZero() || s.changeOriginalPower(c, action, id, until) != nil {
+			if until.IsZero() || s.changeOriginalPower(c, action, id, until, o.Owned.Admission.RunningForecastJSON, o.Owned.Admission.RetainedForecastJSON) != nil {
 				return s.refuseReceiptCommand()
 			}
 		}
@@ -129,7 +132,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		now := c.clock().UTC()
-		if s.failed || s.ctx.Err() != nil || !now.Before(finalUntil) || now.Sub(finalHealthAt) > 30*time.Second ||
+		if s.failed || s.ctx.Err() != nil || !now.Before(finalUntil) || now.Sub(finalHealthAt) > maintenanceFinalHealthWindow ||
 			!maintenanceJournalUnchanged(s.journal) {
 			s.failed = true
 			return errVMMaintenanceSession
@@ -149,7 +152,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 	})
 	now := c.clock().UTC()
 	if err != nil || parent == nil || len(verified) == 0 || len(session) == 0 || ctx.Err() != nil ||
-		!now.Before(finalUntil) || now.Before(finalHealthAt) || now.Sub(finalHealthAt) > 30*time.Second ||
+		!now.Before(finalUntil) || now.Before(finalHealthAt) || now.Sub(finalHealthAt) > maintenanceFinalHealthWindow ||
 		!maintenanceJournalUnchanged(parent.journal) {
 		return fail()
 	}
@@ -162,11 +165,18 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 		return fail()
 	}
 	finished := c.clock().UTC()
-	if ctx.Err() != nil || finished.Before(now) || !finished.Before(finalUntil) || finished.Sub(finalHealthAt) > 30*time.Second {
+	if ctx.Err() != nil || finished.Before(now) || !finished.Before(finalUntil) || finished.Sub(finalHealthAt) > maintenanceFinalHealthWindow {
+		return fail()
+	}
+	parent.mu.Lock()
+	sessionUntil := parent.until
+	parent.mu.Unlock()
+	releaseUntil := maintenanceEarliestDeadline(finished, sessionUntil, finalHealthAt.Add(maintenanceFinalHealthWindow))
+	if releaseUntil.IsZero() {
 		return fail()
 	}
 	completed := &originalVMRestartCompletion{parent: parent, resumed: resumed, owner: o.Owned.Owner,
-		healthAt: finalHealthAt, verifiedAt: finished, until: finalUntil,
+		healthAt: finalHealthAt, verifiedAt: finished, until: releaseUntil,
 		data: bytes.Clone(parent.journal.records["restart-completed"].data)}
 	if _, err := completed.result(finished); err != nil {
 		return fail()

@@ -222,7 +222,7 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 				if _, err := s.restartCompletion.result(at); err != nil {
 					return fail("restart completion before access check")
 				}
-				until = maintenanceEarliestDeadline(at, until, s.restartCompletion.until, s.restartCompletion.healthAt.Add(30*time.Second))
+				until = maintenanceEarliestDeadline(at, until, s.restartCompletion.until)
 				if until.IsZero() {
 					return fail("restart completion deadline")
 				}

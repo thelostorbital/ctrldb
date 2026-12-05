@@ -18,11 +18,15 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
 
 func maintenanceResumePowerIO(f maintenanceSessionFixture) maintenancePowerIO {
 	return maintenancePowerIO{
+		boundary: func(context.Context) (vmmaintenance.ProviderBoundary, error) {
+			return maintenanceFreshPowerBoundary(f), nil
+		},
 		prepare: func(context.Context) error { return nil },
 		before: func(_ context.Context, target sdkInstancePowerIDTarget, expected instancePowerExpectation, _ string, until time.Time) (instancePowerPrecondition, error) {
 			state := "RUNNING"

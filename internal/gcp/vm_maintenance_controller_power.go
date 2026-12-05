@@ -5,9 +5,14 @@ package gcp
 import (
 	"context"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 type maintenancePowerIO struct {
+	// boundary is a fresh provider check (cost, recovery and compute) that
+	// admits this one power dispatch.
+	boundary func(context.Context) (vmmaintenance.ProviderBoundary, error)
 	prepare  func(context.Context) error
 	before   func(context.Context, sdkInstancePowerIDTarget, instancePowerExpectation, string, time.Time) (instancePowerPrecondition, error)
 	dispatch func(context.Context, sdkInstancePowerIDTarget) ([]byte, error)
@@ -18,6 +23,11 @@ type maintenancePowerIO struct {
 // command protocol but does not release the continuous owner enclosing work.
 // Only that still-live callback may progress to provider effects. Once it
 // returns, duringOwnedOriginalVMMaintenanceSession consumes the entire session.
+// The host-acknowledged provider check, route bytes and signed request admitted
+// the host's stop; they no longer bound provider effects once the host stream
+// is closed. Each power dispatch has its own fresh provider check instead
+// (owner decision 2026-12-05: the one-minute check and two-minute request
+// cannot cover host stop, stream close, VM stop and start at real speed).
 func (s *maintenanceControllerSession) providerCurrent() bool {
 	if s == nil || s.failed || s.recoveryPhase != nil || !s.finished || s.ctx == nil || s.ctx.Err() != nil ||
 		s.clock == nil || s.history == nil || s.journal == nil ||
@@ -26,9 +36,8 @@ func (s *maintenanceControllerSession) providerCurrent() bool {
 		return false
 	}
 	now := s.clock().UTC()
-	ok := !now.Before(s.last) && now.Before(s.until) && now.Before(s.requestUntil) &&
+	ok := !now.Before(s.last) && now.Before(s.until) &&
 		s.approval.ValidAt(now) && s.history.current(now) &&
-		s.providerBoundary.ValidAt(now) && s.routeBytes.ValidAt(now) &&
 		s.credentialEvidenceUnchanged() && maintenanceJournalUnchanged(s.journal)
 	s.last = now
 	return ok
@@ -48,18 +57,17 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		s.failed = true
 		return errVMMaintenanceSession
 	}
-	if !s.providerCurrent() || io.prepare == nil || io.before == nil || io.dispatch == nil || io.after == nil ||
+	if !s.providerCurrent() || io.boundary == nil || io.prepare == nil || io.before == nil || io.dispatch == nil || io.after == nil ||
 		(action != "stop" && action != "start") {
 		return fail()
 	}
+	entered := s.last
 	h := s.history
 	expected := instancePowerExpectation{h.basis.source.host, h.basis.source.boot, h.basis.source.data, h.review.MachineType}
 	target := sdkInstancePowerIDTarget{Account: h.review.Account, Project: h.review.Project, Zone: h.review.Zone,
 		InstanceID: h.review.Instance.ID, RequestID: requestID, Action: action}
 	if !target.valid() || !expected.valid(s.last) || !s.last.Before(until) ||
-		until.After(s.until) || until.After(s.requestUntil) ||
-		until.After(s.providerBoundary.ValidUntil) || until.After(s.routeBytes.ValidUntil) ||
-		until.After(s.last.Add(15*time.Minute)) || s.powerStarted != nil {
+		until.After(s.until) || until.After(s.last.Add(15*time.Minute)) || s.powerStarted != nil {
 		return fail()
 	}
 	if action == "stop" {
@@ -74,13 +82,27 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 	if _, exists := s.journal.records[prefix+"-intent"]; exists {
 		return fail()
 	}
+	if _, exists := s.journal.records[prefix+"-boundary"]; exists {
+		return fail()
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, until.Sub(s.last))
 	defer cancel()
-	if io.prepare(ctx) != nil || !s.providerCurrent() || ctx.Err() != nil {
+	// The dispatch must happen inside this check; the operation and its
+	// readback are then bounded by until, the session and the live owner.
+	boundary, err := io.boundary(ctx)
+	if err != nil || !s.providerCurrent() || ctx.Err() != nil || boundary.ObservedAt.Before(entered) ||
+		!boundary.Matches(h.digest, s.approval.Scope().EnvelopeSHA256, h.review.RecoverySHA256, s.last) ||
+		s.journal.write(prefix+"-boundary", boundary) != nil || !s.providerCurrent() {
+		return fail()
+	}
+	admitted := func() bool {
+		return boundary.Matches(h.digest, s.approval.Scope().EnvelopeSHA256, h.review.RecoverySHA256, s.last)
+	}
+	if io.prepare(ctx) != nil || !s.providerCurrent() || ctx.Err() != nil || !admitted() {
 		return fail()
 	}
 	before, err := io.before(ctx, target, expected, h.review.ProjectNumber, until)
-	if err != nil || !s.providerCurrent() || ctx.Err() != nil || !before.current(target, expected, s.last) {
+	if err != nil || !s.providerCurrent() || ctx.Err() != nil || !admitted() || !before.current(target, expected, s.last) {
 		return fail()
 	}
 	if s.journal.write(prefix+"-intent", struct {
@@ -91,7 +113,7 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		ObservedAt, ValidUntil                                 time.Time
 	}{"OriginalVMMaintenancePowerIntentV1", s.approval.Scope().EnvelopeSHA256, h.digest,
 		backupHash(s.journal.records["intent"].data), target, before.instances, before.disks, before.observedAt, before.validUntil}) != nil ||
-		!s.providerCurrent() || ctx.Err() != nil || !before.current(target, expected, s.last) {
+		!s.providerCurrent() || ctx.Err() != nil || !admitted() || !before.current(target, expected, s.last) {
 		return fail()
 	}
 	dispatched := s.last
@@ -135,11 +157,14 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 	return nil
 }
 
-func (s *maintenanceControllerSession) changeOriginalPower(c *ReadClient, action, requestID string, until time.Time) error {
+func (s *maintenanceControllerSession) changeOriginalPower(c *ReadClient, action, requestID string, until time.Time, running, retained []byte) error {
 	if c == nil || c.boundary == nil || c.clock == nil {
 		return s.refuseReceiptCommand()
 	}
 	return s.changePower(action, requestID, until, maintenancePowerIO{
+		boundary: func(ctx context.Context) (vmmaintenance.ProviderBoundary, error) {
+			return c.inspectOriginalVMMaintenanceProviderBoundary(ctx, s.history, s.approval, running, retained)
+		},
 		// The power change uses official clients only; no local SDK is pinned.
 		prepare: func(ctx context.Context) error { return ctx.Err() },
 		before:  c.observeOriginalInstancePowerPrecondition,

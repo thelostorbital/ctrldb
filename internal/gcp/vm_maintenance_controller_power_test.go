@@ -94,6 +94,16 @@ func prepareStoppedPowerFixture(f maintenanceSessionFixture, s *maintenanceContr
 	return nil
 }
 
+// maintenanceFreshPowerBoundary is a fresh provider check for one power change.
+func maintenanceFreshPowerBoundary(f maintenanceSessionFixture) vmmaintenance.ProviderBoundary {
+	now, hash := f.clock(), strings.Repeat("c", 64)
+	boundary := vmmaintenance.ProviderBoundary{Schema: "OriginalVMMaintenanceProviderBoundaryV1", HistorySHA256: f.h.digest, ApprovalSHA256: f.approval.Scope().EnvelopeSHA256, RecoverySHA256: f.h.review.RecoverySHA256, RecoveryRouteSHA256: hash, RecoveryProtectionSHA256: hash, ComputeSHA256: hash, CostComparisonSHA256: hash, ObservedAt: now, CompletedAt: now, ValidUntil: now.Add(30 * time.Second)}
+	if f.h.review.ValidUntil.Before(boundary.ValidUntil) {
+		boundary.ValidUntil = f.h.review.ValidUntil
+	}
+	return boundary
+}
+
 func TestMaintenancePowerDispatchIsOwnedJournaledAndSingleUse(t *testing.T) {
 	base := newMaintenanceSessionFixture(t)
 	_ = base.manager.Stop(context.Background())
@@ -105,6 +115,7 @@ func TestMaintenancePowerDispatchIsOwnedJournaledAndSingleUse(t *testing.T) {
 		{"stop", 1, true}, {"restart", 2, true},
 		{"host not finished", 0, false}, {"start first", 0, false},
 		{"bad request", 0, false}, {"prepare denied", 0, false},
+		{"boundary denied", 0, false}, {"stale boundary", 0, false},
 		{"before denied", 0, false}, {"expired precondition", 0, false},
 		{"journal tampered", 0, false}, {"canceled before", 0, false},
 		{"ambiguous dispatch", 1, false}, {"bad operation", 1, false},
@@ -124,7 +135,22 @@ func TestMaintenancePowerDispatchIsOwnedJournaledAndSingleUse(t *testing.T) {
 			defer cancel()
 			var session *maintenanceControllerSession
 			calls, afterCalls := 0, 0
+			boundaries := 0
 			io := maintenancePowerIO{
+				boundary: func(ctx context.Context) (vmmaintenance.ProviderBoundary, error) {
+					boundaries++
+					if ctx.Err() != nil {
+						t.Fatal("provider check after cancellation")
+					}
+					if tt.fault == "boundary denied" {
+						return vmmaintenance.ProviderBoundary{}, errors.New("SYNTHETIC_SECRET")
+					}
+					fresh := maintenanceFreshPowerBoundary(f)
+					if tt.fault == "stale boundary" {
+						fresh.ValidUntil = fresh.CompletedAt
+					}
+					return fresh, nil
+				},
 				prepare: func(context.Context) error {
 					if tt.fault == "prepare denied" {
 						return errors.New("SYNTHETIC_SECRET")
@@ -230,6 +256,11 @@ func TestMaintenancePowerDispatchIsOwnedJournaledAndSingleUse(t *testing.T) {
 			})
 			if (err == nil) != tt.success || (len(raw) != 0) != tt.success || calls != tt.calls || session == nil {
 				t.Fatal("unexpected power outcome", tt.fault, err, calls, tt.calls)
+			}
+			// Every dispatch had its own fresh provider check, journaled first.
+			if calls > boundaries || calls > 0 && len(session.journal.records["provider-stop-boundary"].data) == 0 ||
+				calls > 1 && len(session.journal.records["provider-start-boundary"].data) == 0 {
+				t.Fatal("power dispatch without its own provider check", tt.fault, calls, boundaries)
 			}
 			if err != nil && strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 				t.Fatal("provider error leaked")

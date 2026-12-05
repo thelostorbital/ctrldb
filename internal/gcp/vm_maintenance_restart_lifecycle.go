@@ -62,8 +62,18 @@ type OriginalVMRestartResult struct {
 	Released    bool            `json:"released"`
 }
 
+// maintenanceFinalHealthWindow bounds how long after the host's final health
+// observation the controller may record the verified restart and release the
+// lock (owner decision 2026-12-05). The host protocol keeps its own 30-second
+// freshness rule. A release is a full custody revalidation, one conditional
+// write and readbacks, about 36 seconds at live provider speed.
+const maintenanceFinalHealthWindow = 3 * time.Minute
+
 // This capability is constructed only by the running coordinator. Serialized
 // completion bytes cannot authorize release, nor can a completion be reused.
+// until is the release deadline: the verified record was written inside the
+// recovery evidence; the release is bounded by the final health window, the
+// session and the approval, not by that one-minute evidence.
 type originalVMRestartCompletion struct {
 	parent                      *maintenanceControllerSession
 	resumed                     *maintenanceResumeController
@@ -79,7 +89,7 @@ func (v *originalVMRestartCompletion) result(now time.Time) ([]byte, error) {
 	// and immutable journals, without reviving either command session.
 	if v == nil || v.consumed || v.parent == nil || v.resumed == nil || v.owner == nil ||
 		!iamValidUTC(now) || now.Before(v.verifiedAt) || !now.Before(v.until) ||
-		now.Before(v.healthAt) || now.Sub(v.healthAt) > 30*time.Second ||
+		now.Before(v.healthAt) || now.Sub(v.healthAt) > maintenanceFinalHealthWindow ||
 		!v.parent.finished || !v.resumed.finished || !v.resumed.terminalValidated ||
 		v.resumed.parent != v.parent || !v.resumed.controllerCompleted ||
 		!v.parent.approval.ValidAt(now) || v.parent.history == nil || !v.parent.history.current(now) ||

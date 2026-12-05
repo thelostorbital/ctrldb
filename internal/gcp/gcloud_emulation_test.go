@@ -776,10 +776,9 @@ func (e *gcloudEmulation) diskResize(r *http.Request, project, zone, disk string
 		}
 	}
 	target, _ := json.Marshal(sdkDiskResizeTarget{Account: account, Project: project, Zone: zone, DiskID: disk, RequestID: r.URL.Query().Get("requestId"), NewSizeGiB: size})
-	// Live-timings tests hold the resize for the time a real operation takes.
-	if !liveTimingsDelay(r.Context(), time.Duration(liveResizeNanos.Load())) {
-		return 503, compositeGoogleError(503, "resize interrupted")
-	}
+	// The live API answers at once; the resize then runs for the time a real
+	// operation takes, which later compute reads wait out.
+	defer liveOperationStarted(time.Duration(liveResizeNanos.Load()))
 	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.WriteString("compute disks resize " + disk + " --zone=" + zone + " --size=" + body.SizeGb + " --account=" + account + " --project=" + project + "\n")
 		_ = f.Close()
@@ -1395,6 +1394,13 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 			latency /= 6
 		}
 		if !liveTimingsDelay(r.Context(), latency) {
+			return nil, r.Context().Err()
+		}
+		// Reads of compute resources wait for a running emulated operation,
+		// as polling the live operation until done would.
+		if r.Method == http.MethodGet && r.URL.Host == "compute.googleapis.com" &&
+			(strings.Contains(r.URL.Path, "/instances/") || strings.Contains(r.URL.Path, "/disks/") || strings.Contains(r.URL.Path, "/operations/")) &&
+			!liveOperationWait(r.Context()) {
 			return nil, r.Context().Err()
 		}
 		// Fixture programs that answer this request must not delay it again.
@@ -2590,15 +2596,13 @@ func (e *gcloudEmulation) instancePower(r *http.Request) (int, any, bool) {
 	}
 	account := e.emulationAccount()
 	target, _ := json.Marshal(sdkInstancePowerIDTarget{Account: account, Project: m[1], Zone: m[2], InstanceID: m[3], RequestID: r.URL.Query().Get("requestId"), Action: m[4]})
-	// A real stop or start takes tens of seconds; live-timings tests hold the
-	// request for that long before the fixture answers with the finished state.
+	// A real stop or start takes tens of seconds after the API answers;
+	// later compute reads wait that out (live-timings tests only).
 	delay := liveStopNanos.Load()
 	if m[4] == "start" {
 		delay = liveStartNanos.Load()
 	}
-	if !liveTimingsDelay(r.Context(), time.Duration(delay)) {
-		return 503, compositeGoogleError(503, "power operation interrupted"), true
-	}
+	defer liveOperationStarted(time.Duration(delay))
 	return e.runInsertProgram(r, instancePowerIDProgram, target, "compute instances "+m[4]+" "+m[3]+" --zone="+m[2]+" --account="+account+" --project="+m[1])
 }
 

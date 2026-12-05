@@ -65,7 +65,25 @@ var (
 	liveStopNanos             atomic.Int64
 	liveStartNanos            atomic.Int64
 	liveResizeNanos           atomic.Int64
+	// liveOperationUntil (Unix ns) is when the last emulated VM power change
+	// or disk resize finishes. The provider answers the request at once, as
+	// the live API does; reads of compute instances, disks and operations
+	// wait until then, as polling a running operation would.
+	liveOperationUntil atomic.Int64
 )
+
+// liveOperationStarted records an emulated operation of duration d.
+func liveOperationStarted(d time.Duration) {
+	if d > 0 {
+		liveOperationUntil.Store(time.Now().Add(d).UnixNano())
+	}
+}
+
+// liveOperationWait holds a compute read until the last emulated operation
+// finishes; it reports whether the wait completed before ctx ended.
+func liveOperationWait(ctx context.Context) bool {
+	return liveTimingsDelay(ctx, time.Until(time.Unix(0, liveOperationUntil.Load())))
+}
 
 const (
 	liveCallLatency = 1500 * time.Millisecond

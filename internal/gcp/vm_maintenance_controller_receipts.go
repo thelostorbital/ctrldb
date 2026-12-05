@@ -111,19 +111,34 @@ func (s *maintenanceControllerSession) refresh(signed []byte, until time.Time) e
 		return s.refuseAt("request renewal > not a continuation")
 	}
 	s.mu.Unlock()
+	// receiptCheck names the receipt check that refused (fixed text); it is
+	// read only after the exchange returns.
+	receiptCheck := ""
 	_, err = s.exchange("refresh", signed, until, func(ctx context.Context, result hostoperation.MaintenanceCommandResult) error {
 		// The protocol marshals the exact host journal bytes as a JSON byte string.
 		var raw []byte
 		var receipt hostoperation.MaintenanceRefreshRecord
-		if ctx.Err() != nil || s.request.SHA256() != previous.SHA256() || !canonicalGrowthRecord(result.Receipt, &raw) ||
-			!canonicalGrowthRecord(raw, &receipt) || !receipt.Matches(previous, next, started, result.CompletedAt) ||
-			!receipt.Matches(previous, next, started, s.clock().UTC()) {
-			return errVMMaintenanceSession
+		switch {
+		case ctx.Err() != nil:
+			receiptCheck = "context ended"
+		case s.request.SHA256() != previous.SHA256():
+			receiptCheck = "request changed"
+		case !canonicalGrowthRecord(result.Receipt, &raw) || !canonicalGrowthRecord(raw, &receipt):
+			receiptCheck = "receipt form"
+		case !receipt.Matches(previous, next, started, result.CompletedAt):
+			receiptCheck = "receipt at host completion"
+		case !receipt.Matches(previous, next, started, s.clock().UTC()):
+			receiptCheck = "receipt now"
+		default:
+			return nil
 		}
-		return nil
+		return errVMMaintenanceSession
 	})
 	if err != nil {
-		return s.refuseAt("request renewal > host refresh")
+		if receiptCheck != "" {
+			return s.refuseAt("request renewal > host refresh > " + receiptCheck)
+		}
+		return s.refuseAt("request renewal > host refresh > exchange")
 	}
 	return nil
 }

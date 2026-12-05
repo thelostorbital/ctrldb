@@ -257,6 +257,7 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 		}
 	})
 	workload := growthSourceJSON(t, growthWorkloadInput{"DiskGrowthWorkloadInputV1", s.inputs.Account, s.inputs.Project, s.approval.Scope().OperationID, f.month, workloadUsage})
+	reviewStarted := time.Now()
 	proposal, err := c.ReviewDiskGrowth(context.Background(), DiskGrowthPreviewOptions{Directory: s.directory, Account: s.inputs.Account, Project: s.inputs.Project, ApplyOperationID: s.approval.Scope().OperationID, RecoveryOperationID: f.basis.recovery.review.OperationID, OperationID: f.operation, NewSizeGiB: f.next, WorkloadJSON: workload})
 	if err != nil {
 		diagnoseGrowthPreview(t, c, f, workloadUsage)
@@ -271,6 +272,7 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 		t.Fatal("approval", err)
 	}
 	holder := control.BootstrapHolderV1{Account: approval.Scope().Account, WorkstationID: "ws-" + strings.Repeat("3", 32), Hostname: "worker.example.invalid", PID: 4242, SessionID: strings.Repeat("1", 32)}
+	t.Log("growth review elapsed:", time.Since(reviewStarted), "approval remaining:", time.Until(approval.ValidUntil()))
 	result, err := c.GrowDeploymentDisk(context.Background(), DeploymentDiskGrowthOptions{Approval: approval, Directory: s.directory, CurrentForecast: proposal.CurrentForecastJSON(), IncrementForecast: proposal.IncrementForecastJSON(), Holder: holder, Version: "v0.0.0-test", Progress: func(stage string) { t.Log(stage) }})
 	if fault == "none" && err != nil {
 		t.Fatal("grow", err)

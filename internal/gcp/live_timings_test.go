@@ -127,6 +127,10 @@ func withLiveTimings(t *testing.T) {
 			var timeline []string
 			for _, call := range recent {
 				key := call.key
+				if strings.HasPrefix(key, "process ") {
+					// A fixture program's argv carries its whole script.
+					key = "process (fixture program)"
+				}
 				if len(key) > 120 {
 					key = key[:120]
 				}
@@ -157,7 +161,9 @@ func withLiveTimings(t *testing.T) {
 // recovery, verified release) at live provider speeds.
 func TestOriginalVMRestartLifecycleWithLiveTimingsThroughSDK(t *testing.T) {
 	withLiveTimings(t)
-	runMaintenancePreviewSDK(t, 1, true, "none-release")
+	// The production path: vm-restart issues its own preparation and recovery
+	// credentials instead of using fixture access made before the preview.
+	runMaintenancePreviewSDK(t, 1, true, "credentials-none-release")
 }
 
 // Review preparation (lock, administrator certificate, authenticated host

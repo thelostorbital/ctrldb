@@ -280,11 +280,12 @@ func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storag
 	if releaseErr != nil || released.SHA256 == "" {
 		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
 		storage.mu.Lock()
-		stage := "lock release"
-		if storage.refusal != "" {
-			stage += " > " + storage.refusal
-		}
+		refusal := storage.refusal
 		storage.mu.Unlock()
+		if refusal == "" {
+			refusal = ownershipReleaseFailure(releaseErr)
+		}
+		stage := "lock release > " + refusal
 		return result, prepareRefusal(stage)
 	}
 	if err = journal.write("deployment-terminal-result", struct {
@@ -296,4 +297,25 @@ func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storag
 	}
 	result.Released = true
 	return result, nil
+}
+
+// ownershipReleaseFailure names, in fixed text, why a release failed before
+// any lock-store step refused (ownership errors may wrap provider text).
+func ownershipReleaseFailure(err error) string {
+	switch {
+	case err == nil:
+		return "no release record"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, control.ErrInvalidBootstrapRecord):
+		return "ownership state"
+	case errors.Is(err, control.ErrInvalidStoreRequest):
+		return "ownership manager"
+	case errors.Is(err, control.ErrPreconditionFailed):
+		return "generation changed"
+	default:
+		return "store"
+	}
 }

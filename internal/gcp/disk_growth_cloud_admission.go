@@ -149,8 +149,13 @@ func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a 
 	}
 	permitted, err := permission(ctx)
 	finished := clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(until) || !permitted.matches(a, finished) || permitted.observedAt.Before(started) || !b.matchesApproval(a, finished) {
-		return fail("permission evidence")
+	switch {
+	case err != nil:
+		return fail(refusalStage("permission evidence > read", err))
+	case ctx.Err() != nil || finished.Before(now) || !finished.Before(until):
+		return fail("permission evidence > preview evidence expired")
+	case !permitted.matches(a, finished) || permitted.observedAt.Before(started) || !b.matchesApproval(a, finished):
+		return fail("permission evidence > mismatch")
 	}
 	if permitted.validUntil.Before(until) {
 		until = permitted.validUntil

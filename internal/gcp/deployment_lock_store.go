@@ -495,14 +495,15 @@ func (s *deploymentLockStore) StopBackground() {
 
 // writeLocked performs one lock write; the caller holds s.mu.
 func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64, next control.LockRecordV2) (control.BootstrapLockHandleV2, error) {
-	fail := func() (control.BootstrapLockHandleV2, error) {
+	fail := func(stage string) (control.BootstrapLockHandleV2, error) {
 		s.failed = true
 		s.prepared = nil
+		s.noteWriteRefusal(stage)
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
 	}
 	if s.prepared != nil {
 		if ctx == nil || s.prepared.parent == nil {
-			return fail()
+			return fail("preparation")
 		}
 		parent := s.prepared.parent
 		combined, cancel := context.WithCancel(ctx)
@@ -515,24 +516,24 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 		ctx = combined
 	}
 	if s.released {
-		return fail()
+		return fail("already released")
 	}
 	// Seal a detached value; invalid caller records never reach provider I/O.
 	var err error
 	_, raw, err := control.SealLockRecordV2(next)
 	if err != nil {
-		return fail()
+		return fail("record seal")
 	}
 	next, err = control.ParseLockRecordV2(raw)
 	if err != nil || !deploymentLockMatchesApproval(next, s.approval, s.read.clock().UTC()) {
-		return fail()
+		return fail("record approval")
 	}
 	observation, access, admission, until, err := s.observeWrite(ctx, generation, next)
 	if err != nil {
-		return fail()
+		return fail(refusalStage("pre-write observation", err))
 	}
 	if s.owned != nil && (!observation.exists || observation.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(observation.handle.Bytes, s.owned.Bytes)) {
-		return fail()
+		return fail("owned record changed")
 	}
 	// A known stale precondition rejected before dispatch does not lose a
 	// still-verified acquisition. Ambiguous dispatched writes do poison it.
@@ -540,8 +541,11 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 		return control.BootstrapLockHandleV2{}, control.ErrPreconditionFailed
 	}
 	at := s.read.clock().UTC()
-	if at.Before(s.last) || !at.Before(until) || !deploymentLockMatchesApproval(next, s.approval, at) || !s.transition(observation, generation, next, at) {
-		return fail()
+	switch {
+	case at.Before(s.last) || !at.Before(until):
+		return fail("pre-write evidence expired")
+	case !deploymentLockMatchesApproval(next, s.approval, at) || !s.transition(observation, generation, next, at):
+		return fail("transition")
 	}
 	if s.owned != nil && s.owned.Record.LeaseUntil.Before(until) {
 		until = *s.owned.Record.LeaseUntil
@@ -551,12 +555,12 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 	}
 	name, err := control.LockObjectName(next.Environment)
 	if err != nil {
-		return fail()
+		return fail("object name")
 	}
 	target := sdkDeploymentLockInsertTarget{Account: s.approval.Scope().Account, Project: next.Project, Bucket: s.original.Identity.Name, Object: name.String(), ExpectedGeneration: generation, Content: raw}
 	journal, err := prepareDeploymentLockWriteJournal(s.directory, target, at, until)
 	if err != nil {
-		return fail()
+		return fail("write intent")
 	}
 	// Bind the gate's receipt and original baseline to the already durable intent.
 	// These are forensic records, not serialized admission capabilities.
@@ -566,21 +570,26 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 		Evidence              []byte
 		ValidUntil            time.Time
 	}{"DeploymentLockAdmissionV1", s.approval.JSON(), observation.document, admission, until}) != nil {
-		return fail()
+		return fail("admission record")
 	}
 	response, _, err := journal.execute(ctx, s.read, s.read.clock)
-	if err != nil {
+	submittedFailure := func(stage string) (control.BootstrapLockHandleV2, error) {
 		s.failed = true
+		s.noteWriteRefusal(stage)
 		return control.BootstrapLockHandleV2{}, &deploymentLockWriteFailure{response: bytes.Clone(response)}
 	}
-	submittedFailure := func() (control.BootstrapLockHandleV2, error) {
-		s.failed = true
-		return control.BootstrapLockHandleV2{}, &deploymentLockWriteFailure{response: bytes.Clone(response)}
+	if err != nil {
+		return submittedFailure("dispatch")
 	}
 	verified, err := journal.verifyReadback(ctx, s.read)
 	checked := s.read.clock().UTC()
-	if err != nil || ctx.Err() != nil || checked.Before(at) || !checked.Before(until) || !bytes.Equal(verified.Bytes, raw) {
-		return submittedFailure()
+	switch {
+	case err != nil:
+		return submittedFailure("readback")
+	case ctx.Err() != nil || checked.Before(at) || !checked.Before(until):
+		return submittedFailure("readback expired")
+	case !bytes.Equal(verified.Bytes, raw):
+		return submittedFailure("readback mismatch")
 	}
 	// Object-generation checks cannot replace the original bucket check. Read
 	// the current record again inside unchanged original bucket observations,
@@ -609,11 +618,15 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 	canceled := postCtx.Err() != nil
 	cancel()
 	finished := s.read.clock().UTC()
-	if postErr != nil || canceled || ctx.Err() != nil || finished.Before(checked) || !finished.Before(until) || !post.freshFor(s.approval, s.original, finished) || !post.exists || post.handle.Descriptor != verified.Descriptor || !bytes.Equal(post.handle.Bytes, verified.Bytes) {
-		return submittedFailure()
-	}
-	if s.owned != nil && (!finished.Before(*s.owned.Record.LeaseUntil) || !finished.Before(*s.owned.Record.AuthorizationValidUntil)) {
-		return submittedFailure()
+	switch {
+	case postErr != nil:
+		return submittedFailure("post-write observation")
+	case canceled || ctx.Err() != nil || finished.Before(checked) || !finished.Before(until) || !post.freshFor(s.approval, s.original, finished):
+		return submittedFailure("post-write observation expired")
+	case !post.exists || post.handle.Descriptor != verified.Descriptor || !bytes.Equal(post.handle.Bytes, verified.Bytes):
+		return submittedFailure("post-write mismatch")
+	case s.owned != nil && (!finished.Before(*s.owned.Record.LeaseUntil) || !finished.Before(*s.owned.Record.AuthorizationValidUntil)):
+		return submittedFailure("lease ended")
 	}
 	if journal.write("verification", struct {
 		Schema      string
@@ -621,11 +634,11 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 		Descriptor  control.ProviderObjectDescriptorV1
 		ValidUntil  time.Time
 	}{"DeploymentLockStoreVerificationV1", post.document, verified.Descriptor, until}) != nil {
-		return submittedFailure()
+		return submittedFailure("verification record")
 	}
 	final := s.read.clock().UTC()
 	if ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !journal.unchanged() {
-		return submittedFailure()
+		return submittedFailure("final check")
 	}
 	s.last = final
 	s.released = next.State == control.LockStateReleased
@@ -646,6 +659,17 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 		s.ownedUntil = bound
 	}
 	return cloneDeploymentLockHandle(verified), nil
+}
+
+// lockStoreRefusalNotes is implemented by a gate that reports which check
+// refused a release; the store tells it which of its own write steps failed.
+type lockStoreRefusalNotes interface{ noteLockStoreRefusal(stage string) }
+
+// noteWriteRefusal passes the fixed name of a failed write step to the gate.
+func (s *deploymentLockStore) noteWriteRefusal(stage string) {
+	if notes, ok := s.gate.(lockStoreRefusalNotes); ok {
+		notes.noteLockStoreRefusal(stage)
+	}
 }
 
 func deploymentLockMatchesApproval(r control.LockRecordV2, a control.DeploymentApproval, at time.Time) bool {

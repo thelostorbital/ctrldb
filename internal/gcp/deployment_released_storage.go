@@ -41,6 +41,16 @@ type releasedDeploymentStorage struct {
 	rotationHistory      *originalApplicationRotationHistory
 }
 
+// noteLockStoreRefusal records a failed lock-write step when no gate check
+// already named the refusal (a gate refusal is the more specific cause).
+func (s *releasedDeploymentStorage) noteLockStoreRefusal(stage string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refusal == "" {
+		s.refusal = "lock write > " + stage
+	}
+}
+
 // releasedBinding is what a later operation's review states about the
 // completed apply it acts on.
 type releasedBinding struct {

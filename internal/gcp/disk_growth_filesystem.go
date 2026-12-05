@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"sync"
@@ -85,7 +86,27 @@ func (j *diskGrowthFilesystemJournal) absent(kinds ...string) bool {
 	return true
 }
 func (j *diskGrowthFilesystemJournal) current(now time.Time) bool {
-	return j != nil && !now.Before(j.started) && now.Before(j.until) && j.unchanged() && j.resize.matches(j.basis, j.approval, now) && j.gate.cloud.matches(j.basis, j.approval, now) && j.gate.credential.matches(j.basis, j.approval, now)
+	return j.lapsed(now) == ""
+}
+
+// lapsed names, in fixed text, the first check that no longer holds at now
+// ("" when all hold).
+func (j *diskGrowthFilesystemJournal) lapsed(now time.Time) string {
+	switch {
+	case j == nil:
+		return "journal"
+	case now.Before(j.started) || !now.Before(j.until):
+		return "filesystem window"
+	case !j.unchanged():
+		return "records changed"
+	case !j.resize.matches(j.basis, j.approval, now):
+		return "resize confirmation"
+	case !j.gate.cloud.matches(j.basis, j.approval, now):
+		return "cloud admission"
+	case !j.gate.credential.matches(j.basis, j.approval, now):
+		return "host credential"
+	}
+	return ""
 }
 
 type growthFilesystemCalls struct {
@@ -108,6 +129,19 @@ type growthFilesystemRun struct {
 	capacity HostDiskCapacityBinding
 	dispatch *hosttransport.VolumeGrowthReview
 	active   bool
+	// refused names the first refusing step (fixed text).
+	refused string
+}
+
+// refuse records the first refusing step, with the lapsed check if any.
+func (s *growthFilesystemRun) refuse(step int) error {
+	if s.refused == "" {
+		s.refused = fmt.Sprintf("filesystem step %d", step)
+		if lapsed := s.journal.lapsed(s.clock().UTC()); lapsed != "" {
+			s.refused += " > " + lapsed + " lapsed"
+		}
+	}
+	return errDiskResize
 }
 
 func (s *growthFilesystemRun) current(ctx context.Context) bool {
@@ -126,70 +160,70 @@ func (s *growthFilesystemRun) fresh(ctx context.Context) bool {
 }
 func (s *growthFilesystemRun) refresh(ctx context.Context) error {
 	if !s.current(ctx) {
-		return errDiskResize
+		return s.refuse(1)
 	}
 	started := s.last
 	j := s.journal
 	var err error
 	s.login, err = s.calls.login(ctx)
 	if err != nil || !s.current(ctx) || s.login.observedAt.Before(started) || !s.login.matches(j.basis, j.approval, s.last) {
-		return errDiskResize
+		return s.refuse(2)
 	}
 	s.profile, err = s.calls.profile(ctx)
 	if err != nil || !s.current(ctx) || s.profile.observedAt.Before(started) {
-		return errDiskResize
+		return s.refuse(3)
 	}
 	_, target, err := growthGuestRequest(j.basis, j.approval, j.request.ExpiresAt, s.last)
 	if err != nil {
-		return errDiskResize
+		return s.refuse(4)
 	}
 	s.pin, err = s.calls.pin(ctx, target)
 	if err != nil || !s.current(ctx) || s.pin.observedAt.Before(started) {
-		return errDiskResize
+		return s.refuse(5)
 	}
 	key, err := s.pin.PublicKey()
 	if err != nil || !bytes.Equal(key.Marshal(), j.gate.credential.access.HostKey.Marshal()) {
-		return errDiskResize
+		return s.refuse(6)
 	}
 	s.capacity, err = s.calls.capacity(ctx)
 	if err != nil || !s.current(ctx) || s.capacity.Attachment().ObservedAt().Before(started) || !s.fresh(ctx) {
-		return errDiskResize
+		return s.refuse(7)
 	}
 	return nil
 }
 func (s *growthFilesystemRun) connect(ctx context.Context) (net.Conn, error) {
 	if !s.fresh(ctx) {
-		return nil, errDiskResize
+		return nil, s.refuse(101)
 	}
 	conn, err := s.calls.connect(ctx)
 	if err != nil || conn == nil || !s.fresh(ctx) {
 		if conn != nil {
 			_ = conn.Close()
 		}
-		return nil, errDiskResize
+		return nil, s.refuse(102)
 	}
 	return conn, nil
 }
 func (s *growthFilesystemRun) BeforeVolumeGrowth(ctx context.Context, r hosttransport.VolumeGrowthReview) error {
 	j := s.journal
 	if !s.active || s.dispatch != nil || r.Request != j.request || !storageSHA256Pattern.MatchString(r.ProgramSHA256) || !s.fresh(ctx) || !j.absent("dispatch", "receipt", "outcome", "readback", "verified") {
-		return errDiskResize
+		return s.refuse(8)
 	}
 	if _, err := s.owner.Observe(ctx); err != nil || !s.fresh(ctx) {
-		return errDiskResize
+		return s.refuse(9)
 	}
 	if j.write("dispatch", r) != nil {
-		return errDiskResize
+		return s.refuse(10)
 	}
 	s.dispatch = &r
 	if !s.fresh(ctx) {
-		return errDiskResize
+		return s.refuse(11)
 	}
 	return nil
 }
 func (s *growthFilesystemRun) RecordVolumeGrowthResult(_ context.Context, r hosttransport.VolumeGrowthReview, receipt hosttransport.VolumeGrowthReceipt) error {
 	if !s.active || s.dispatch == nil || *s.dispatch != r || r.Request != s.journal.request {
-		return errDiskResize
+		return s.refuse(12)
 	}
 	// Transport has checked the response. Preserve it even if authority expired
 	// during execution; recording a result does not authorize another command.
@@ -227,7 +261,7 @@ func (j *diskGrowthFilesystemJournal) execute(ctx context.Context, owner *contro
 			Boot, Data            HostDiskCapacity
 			ObservedAt            time.Time
 		}{"DiskGrowthFilesystemAdmissionV1", s.profile.SHA256(), s.login.JSON(), j.resize.journal.host, s.capacity.Boot(), s.capacity.Data(), s.last}) != nil {
-			return errDiskResize
+			return s.refuse(13)
 		}
 		conn, err := s.connect(callCtx)
 		if err != nil {
@@ -240,10 +274,10 @@ func (j *diskGrowthFilesystemJournal) execute(ctx context.Context, owner *contro
 			Succeeded  bool
 			RecordedAt time.Time
 		}{"DiskGrowthFilesystemOutcomeV1", outcome, growErr == nil, clock().UTC()}) != nil {
-			return errDiskResize
+			return s.refuse(14)
 		}
 		if growErr != nil || !outcome.DispatchAttempted || outcome.Receipt == nil || !s.fresh(callCtx) {
-			return errDiskResize
+			return s.refuse(15)
 		}
 		if err := s.refresh(callCtx); err != nil {
 			return err
@@ -259,14 +293,25 @@ func (j *diskGrowthFilesystemJournal) execute(ctx context.Context, owner *contro
 			Succeeded  bool
 			RecordedAt time.Time
 		}{"DiskGrowthFilesystemReadbackV1", verified, err == nil, clock().UTC()}) != nil {
-			return errDiskResize
+			return s.refuse(16)
 		}
 		if err != nil || !s.fresh(callCtx) {
-			return errDiskResize
+			return s.refuse(17)
 		}
 		return nil
 	})
 	if stageErr != nil || !s.fresh(ctx) {
+		if s.refused == "" {
+			if lapsed := j.lapsed(clock().UTC()); lapsed != "" {
+				s.refused = "after stage > " + lapsed + " lapsed"
+			}
+		}
+		if s.refused != "" {
+			if owned := control.OwnedWorkFailure(stageErr); owned != "" {
+				s.refused += "; " + owned
+			}
+			return diskGrowthFilesystemCompletion{}, refusalError{errDiskResize, s.refused}
+		}
 		return fail()
 	}
 	if j.write("verified", struct {

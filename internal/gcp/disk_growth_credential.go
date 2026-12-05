@@ -110,8 +110,11 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 	var completed time.Time
 	// refused names, in fixed text, the check that refused inside the stage.
 	var refused string
-	refuse := func(stage string) error {
+	refuse := func(stage string, cause ...error) error {
 		refused = stage
+		for _, c := range cause {
+			refused = refusalStage(stage, c)
+		}
 		return errOSLoginCertificate
 	}
 	_, stageErr := control.DuringDiskGrowthStage(ctx, owner, a, j.until, func(stageCtx context.Context) error {
@@ -154,7 +157,7 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		// requested.
 		cloud, err := call.cloud(stageCtx)
 		if err != nil || !current() || cloud.observedAt.Before(started) || !cloud.matches(b, a, last) {
-			return refuse("cloud admission")
+			return refuse("cloud admission", err)
 		}
 		if cloud.validUntil.Before(until) {
 			until = cloud.validUntil

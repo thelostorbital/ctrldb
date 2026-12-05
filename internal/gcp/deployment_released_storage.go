@@ -24,7 +24,10 @@ var errReleasedDeploymentStorage = errors.New("released deployment storage unava
 // creation record and recorded release in the same state directory, and
 // every lock write freshly observes the bucket, guard and permissions.
 type releasedDeploymentStorage struct {
-	mu                   sync.Mutex
+	mu sync.Mutex
+	// refusal is the fixed name of the check that last refused a lock-store
+	// revalidation, reported by callers whose release failed.
+	refusal              string
 	read                 *ReadClient
 	approval             control.DeploymentApproval
 	apply                control.DeploymentApproval
@@ -153,25 +156,26 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fail := func() (deploymentControlAccess, []byte, time.Time, error) {
+	fail := func(stage string) (deploymentControlAccess, []byte, time.Time, error) {
 		s.failed = true
+		s.refusal = stage
 		return deploymentControlAccess{}, nil, time.Time{}, errReleasedDeploymentStorage
 	}
 	if s.failed || ctx == nil || ctx.Err() != nil || !bytes.Equal(a.JSON(), s.approval.JSON()) {
-		return fail()
+		return fail("release inputs")
 	}
 	at := s.read.clock().UTC()
 	if at.Before(s.last) || !a.ValidAt(at) || !s.journal.unchanged() || !leaseTransitionAdmitted(s.journal, a.Scope().OperationID, owned, next) {
-		return fail()
+		return fail("terminal intent")
 	}
 	if _, err := a.ReviewedApplicationRotation(); err == nil {
 		if !s.rotationHistory.matches(a, at) || next != nil && next.State == control.LockStateReleased {
 			// Rotation release needs its own verified lifecycle completion. A
 			// terminal-intent file or completed credential is never sufficient.
-			return fail()
+			return fail("rotation lifecycle")
 		}
 	} else if s.rotationHistory != nil {
-		return fail()
+		return fail("rotation history")
 	}
 	until := a.ValidUntil()
 	maintenanceRelease := false
@@ -182,7 +186,7 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 		encoded, _ := json.Marshal(owned.Record)
 		original, _ := json.Marshal(parsed)
 		if err != nil || !bytes.Equal(encoded, original) || !deploymentLiveLockMatchesApproval(owned.Record, a, at) || owned.Record.State != control.LockStateHeld || owned.Descriptor.Generation == 0 {
-			return fail()
+			return fail("held lock record")
 		}
 		if owned.Record.LeaseUntil.Before(until) {
 			until = *owned.Record.LeaseUntil
@@ -193,24 +197,24 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 			if _, err := a.ReviewedHostInspection(); err == nil {
 				inspectionRelease = true
 				if s.inspectionCompletion == nil {
-					return fail()
+					return fail("inspection completion missing")
 				}
 				if _, err := s.inspectionCompletion.result(at); err != nil {
-					return fail()
+					return fail("inspection completion before access check")
 				}
 				until = maintenanceEarliestDeadline(at, until, s.inspectionCompletion.deadline())
 				if until.IsZero() {
-					return fail()
+					return fail("inspection completion deadline")
 				}
 			}
 			if _, err := a.ReviewedVMMaintenance(); err == nil {
 				maintenanceRelease = true
 				if _, err := s.restartCompletion.result(at); err != nil {
-					return fail()
+					return fail("restart completion before access check")
 				}
 				until = maintenanceEarliestDeadline(at, until, s.restartCompletion.until, s.restartCompletion.healthAt.Add(30*time.Second))
 				if until.IsZero() {
-					return fail()
+					return fail("restart completion deadline")
 				}
 			}
 		}
@@ -218,16 +222,16 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 	access, err := s.read.observeDeploymentControlAccessWithOriginalRotation(ctx, a, s.original.original, &s.guard, s.rotationHistory)
 	finished := s.read.clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(at) || !finished.Before(until) || !a.ValidAt(finished) || !s.journal.unchanged() || access.projectNumber != s.original.projectNumber || !access.guardedFor(a, s.original.original, s.guard, finished) {
-		return fail()
+		return fail("access check window")
 	}
 	if inspectionRelease {
 		if _, err := s.inspectionCompletion.result(finished); err != nil {
-			return fail()
+			return fail("inspection completion after access check")
 		}
 	}
 	if maintenanceRelease {
 		if _, err := s.restartCompletion.result(finished); err != nil {
-			return fail()
+			return fail("restart completion after access check")
 		}
 	}
 	if access.validUntil.Before(until) {
@@ -238,7 +242,7 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 		ValidUntil                                               time.Time
 	}{"DeploymentOperationStorageAdmissionV1", stage, a.Scope().EnvelopeSHA256, backupHash(s.journal.data("review")), backupHash(s.guard.Original), until})
 	if err != nil {
-		return fail()
+		return fail("admission receipt")
 	}
 	s.last = finished
 	return access, receipt, until, nil

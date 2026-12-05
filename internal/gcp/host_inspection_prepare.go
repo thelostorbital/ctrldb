@@ -279,7 +279,13 @@ func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storag
 	storage.mu.Unlock()
 	if releaseErr != nil || released.SHA256 == "" {
 		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
-		return result, prepareRefusal("lock release")
+		storage.mu.Lock()
+		stage := "lock release"
+		if storage.refusal != "" {
+			stage += " > " + storage.refusal
+		}
+		storage.mu.Unlock()
+		return result, prepareRefusal(stage)
 	}
 	if err = journal.write("deployment-terminal-result", struct {
 		Schema, OperationID, ReleasedSHA256, CompletionSHA256 string

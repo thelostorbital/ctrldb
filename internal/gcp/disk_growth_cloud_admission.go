@@ -73,18 +73,20 @@ func approvedGrowthWorkload(b *diskGrowthBasis, a control.DeploymentApproval, mo
 // inspection, and the resize journal enforces continuous ownership and final
 // capacity checks. Forecast assumptions do not guarantee future bills.
 func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, savedMonthly, savedIncrement []byte, clock func() time.Time, ttl time.Duration, read growthPreviewReads, permission func(context.Context) (diskGrowthPermission, error)) (diskGrowthCloudAdmission, error) {
-	fail := func() (diskGrowthCloudAdmission, error) { return diskGrowthCloudAdmission{}, errDiskResize }
+	fail := func(stage string) (diskGrowthCloudAdmission, error) {
+		return diskGrowthCloudAdmission{}, refusalError{errDiskResize, stage}
+	}
 	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || permission == nil || read.monthly == nil || read.protection == nil || read.availability == nil || read.capacity == nil {
-		return fail()
+		return fail("inputs")
 	}
 	started := clock().UTC()
 	input, err := approvedGrowthWorkload(b, a, savedMonthly, savedIncrement, started)
 	if err != nil {
-		return fail()
+		return fail("approved workload")
 	}
 	r, err := a.ReviewedDiskGrowth()
 	if err != nil {
-		return fail()
+		return fail("approved review")
 	}
 	until := started.Add(ttl)
 	if a.ValidUntil().Before(until) {
@@ -127,7 +129,7 @@ func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a 
 	fresh, err := observeDiskGrowthPreview(ctx, b, r.OperationID, r.NewSizeGiB, input.Workload, input.Month, clock, until.Sub(started), read)
 	now := clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(started) || !now.Before(until) || !b.matchesApproval(a, now) || !fresh.review.ValidAt(now) {
-		return fail()
+		return fail("fresh preview")
 	}
 	// Only fresh price/evidence timestamps may differ from the approved review.
 	// The separate price comparison below enforces assumptions and all ceilings.
@@ -136,11 +138,11 @@ func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a 
 	left, _ := json.Marshal(expected)
 	right, _ := json.Marshal(r)
 	if !bytes.Equal(left, right) {
-		return fail()
+		return fail("review drift")
 	}
 	comparison, err := compareDiskGrowthApprovedCost(b.source, a, savedMonthly, savedIncrement, monthly, now)
 	if err != nil {
-		return fail()
+		return fail("cost comparison")
 	}
 	if fresh.evidenceUntil.Before(until) {
 		until = fresh.evidenceUntil
@@ -148,7 +150,7 @@ func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a 
 	permitted, err := permission(ctx)
 	finished := clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(until) || !permitted.matches(a, finished) || permitted.observedAt.Before(started) || !b.matchesApproval(a, finished) {
-		return fail()
+		return fail("permission evidence")
 	}
 	if permitted.validUntil.Before(until) {
 		until = permitted.validUntil
@@ -160,7 +162,7 @@ func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a 
 	}{"DiskGrowthCloudAdmissionV1", a.Scope().EnvelopeSHA256, b.sourceSHA, b.recoveryRecordsSHA, "not-established", fresh.EvidenceJSON(), comparison, permitted.JSON(), started, finished, until})
 	final := clock().UTC()
 	if err != nil || ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !b.matchesApproval(a, final) {
-		return fail()
+		return fail("admission record")
 	}
 	return diskGrowthCloudAdmission{raw, a.Scope().EnvelopeSHA256, b.sourceSHA, b.recoveryRecordsSHA, started, until}, nil
 }

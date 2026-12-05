@@ -22,7 +22,27 @@ var errOSLoginCertificate = errors.New("OS Login certificate request failed; iss
 // credentialRefusal names the fixed local check that refused a credential
 // issuance; it still matches errOSLoginCertificate.
 func credentialRefusal(stage string) error {
-	return fmt.Errorf("%w (refused at %s)", errOSLoginCertificate, stage)
+	return refusalError{errOSLoginCertificate, stage}
+}
+
+// refusalError appends the fixed name of the check that refused to a sentinel
+// error, which it still matches. A refusal caused by another named refusal
+// carries both names ("outer > inner").
+type refusalError struct {
+	base  error
+	stage string
+}
+
+func (e refusalError) Error() string { return fmt.Sprintf("%s (refused at %s)", e.base, e.stage) }
+func (e refusalError) Unwrap() error { return e.base }
+
+// refusalStage is stage, extended with the stage of a named refusal in cause.
+func refusalStage(stage string, cause error) string {
+	var inner refusalError
+	if errors.As(cause, &inner) {
+		return stage + " > " + inner.stage
+	}
+	return stage
 }
 
 // This private transport target is not an approval. Its caller must first hold

@@ -141,7 +141,7 @@ func TestDiskGrowthCredentialJournalSingleAttempt(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					cert := &ssh.Certificate{Key: key, CertType: ssh.UserCert, ValidPrincipals: []string{"operator"}, ValidAfter: uint64(f.now.Add(-time.Second).Unix()), ValidBefore: uint64(until.Unix())}
+					cert := &ssh.Certificate{Key: key, CertType: ssh.UserCert, ValidPrincipals: []string{"operator"}, ValidAfter: uint64(f.now.Unix()), ValidBefore: uint64(until.Unix())}
 					if fault == "wrong principal" {
 						cert.ValidPrincipals = []string{"foreign"}
 					}

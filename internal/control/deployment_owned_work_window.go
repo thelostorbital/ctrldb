@@ -45,7 +45,7 @@ func (b *DeploymentOwnership) watchWorkOwnership(ctx context.Context, cancel con
 		for {
 			window := b.window.Load()
 			if !window.freshAt(b.clock().UTC()) {
-				cancel(context.DeadlineExceeded)
+				cancel(errOwnershipProofLapsed)
 				return
 			}
 			timer := time.NewTimer(time.Until(window.wallExpiry))

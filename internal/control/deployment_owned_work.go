@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -13,6 +14,25 @@ import (
 // Work must honor cancellation and retain its original response for journaling.
 // This waits for work to stop before returning; it never releases or reacquires
 // ownership, authorizes a mutation, retries work, or extends approval expiry.
+// errOwnershipProofLapsed is the cause when the ownership watcher stops work
+// because no renewed ownership proof was published before the last one expired
+// (as opposed to the stage's own deadline). It still matches DeadlineExceeded.
+var errOwnershipProofLapsed = fmt.Errorf("ownership proof lapsed during work: %w", context.DeadlineExceeded)
+
+// OwnedWorkFailure is the fixed text of an ownership-supervised work failure
+// (its stage and cause), or "" for any other error, which may carry provider
+// text and is never echoed.
+func OwnedWorkFailure(err error) string {
+	const ownedWork = "deployment provider work incomplete at "
+	if err == nil || !errors.Is(err, ErrInvalidBootstrapRecord) {
+		return ""
+	}
+	if text := strings.TrimPrefix(err.Error(), ErrInvalidBootstrapRecord.Error()+": "); strings.HasPrefix(text, ownedWork) {
+		return text
+	}
+	return ""
+}
+
 func (b *DeploymentOwnership) duringWork(ctx context.Context, until time.Time, work func(context.Context) error) (OwnershipEvidence, error) {
 	ticker := realManagerTicker{ticker: time.NewTicker(10 * time.Second)}
 	return b.duringWorkWithTicker(ctx, until, work, ticker)
@@ -25,7 +45,10 @@ func (b *DeploymentOwnership) duringWorkWithTicker(ctx context.Context, until ti
 		failure := invalidBootstrapRecord("deployment provider work incomplete at " + stage + "; preserve evidence and investigate")
 		if failureContext != nil && failureContext.Err() != nil {
 			cause := failureContext.Err()
-			if errors.Is(context.Cause(failureContext), context.DeadlineExceeded) {
+			switch reason := context.Cause(failureContext); {
+			case errors.Is(reason, errOwnershipProofLapsed):
+				cause = reason
+			case errors.Is(reason, context.DeadlineExceeded):
 				cause = context.DeadlineExceeded
 			}
 			return OwnershipEvidence{}, fmt.Errorf("%w: %w", failure, cause)

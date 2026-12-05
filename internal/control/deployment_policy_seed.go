@@ -207,12 +207,7 @@ func policySeedAbsenceRefusal(work, read error, present bool) string {
 	// Only duringWork's own fixed message is echoed; any other error that
 	// wraps ErrInvalidBootstrapRecord is reported generically.
 	const ownedWork = "deployment provider work incomplete at "
-	owned := ""
-	if work != nil && errors.Is(work, ErrInvalidBootstrapRecord) {
-		if text := strings.TrimPrefix(work.Error(), ErrInvalidBootstrapRecord.Error()+": "); strings.HasPrefix(text, ownedWork) {
-			owned = text
-		}
-	}
+	owned := OwnedWorkFailure(work)
 	// When ownership supervision stopped the work, the read failed only
 	// because it was cancelled: name the supervision stage as well.
 	supervision := ""

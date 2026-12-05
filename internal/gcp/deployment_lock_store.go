@@ -579,7 +579,7 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 		return control.BootstrapLockHandleV2{}, &deploymentLockWriteFailure{response: bytes.Clone(response)}
 	}
 	if err != nil {
-		return submittedFailure("dispatch")
+		return submittedFailure("dispatch > " + journal.executeRefusal())
 	}
 	verified, err := journal.verifyReadback(ctx, s.read)
 	checked := s.read.clock().UTC()

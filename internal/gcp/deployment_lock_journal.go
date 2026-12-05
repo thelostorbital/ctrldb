@@ -32,6 +32,15 @@ type deploymentLockWriteJournal struct {
 	submittedAt       time.Time
 	writeBoundary     *processBoundary
 	readbackAttempted bool
+	// refusal is the fixed name of the execute check that failed.
+	refusal string
+}
+
+// executeRefusal names the execute check that failed ("" if none did).
+func (j *deploymentLockWriteJournal) executeRefusal() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.refusal
 }
 
 // Shared private file custody only; this type cannot dispatch provider work.
@@ -175,33 +184,40 @@ func (j *deploymentWriteJournalFiles) write(kind string, value any) error {
 // persistence failure, raw bytes are still returned for the caller to preserve.
 // A submission result proves no readback, ownership, renewal or safe release.
 func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport deploymentObjectTransport, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
-	fail := func(raw []byte) ([]byte, control.ObjectDescriptor, error) {
-		return bytes.Clone(raw), control.ObjectDescriptor{}, errDeploymentLockInsert
-	}
 	if j == nil {
-		return fail(nil)
+		return nil, control.ObjectDescriptor{}, errDeploymentLockInsert
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	fail := func(stage string, raw []byte) ([]byte, control.ObjectDescriptor, error) {
+		j.refusal = stage
+		return bytes.Clone(raw), control.ObjectDescriptor{}, errDeploymentLockInsert
+	}
 	if j.consumed {
-		return fail(nil)
+		return fail("already executed", nil)
 	}
 	j.consumed = true
-	if ctx == nil || ctx.Err() != nil || clock == nil || transport == nil {
-		return fail(nil)
+	switch {
+	case ctx == nil || clock == nil || transport == nil:
+		return fail("inputs", nil)
+	case ctx.Err() != nil:
+		return fail("context ended before dispatch", nil)
 	}
 	dispatched := clock().UTC()
-	if dispatched.Before(j.started) || !dispatched.Before(j.until) || !j.unchanged() {
-		return fail(nil)
+	switch {
+	case dispatched.Before(j.started) || !dispatched.Before(j.until):
+		return fail("write window closed before dispatch", nil)
+	case !j.unchanged():
+		return fail("records changed", nil)
 	}
 	for _, kind := range []string{"response", "submission", "readback", "verification"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
-			return fail(nil)
+			return fail("records changed", nil)
 		}
 	}
 	beforeCall := clock().UTC()
 	if ctx.Err() != nil || beforeCall.Before(dispatched) || !beforeCall.Before(j.until) {
-		return fail(nil)
+		return fail("write window closed before dispatch", nil)
 	}
 	dispatched = beforeCall
 	dispatchUntil := dispatched.Add(sdkCallTimeout)
@@ -220,12 +236,19 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 		ContextEnded             bool
 		DispatchedAt, ReceivedAt time.Time
 	}{"DeploymentLockWriteResponseV1", bytes.Clone(raw), transportErr == nil, canceled || ctx.Err() != nil, dispatched, received})
-	if responseErr != nil || transportErr != nil || canceled || ctx.Err() != nil || received.Before(dispatched) || !received.Before(dispatchUntil) {
-		return fail(raw)
+	switch {
+	case responseErr != nil:
+		return fail("response record", raw)
+	case canceled || ctx.Err() != nil:
+		return fail("context ended during dispatch", raw)
+	case transportErr != nil:
+		return fail("provider write", raw)
+	case received.Before(dispatched) || !received.Before(dispatchUntil):
+		return fail("response after write window", raw)
 	}
 	descriptor, err := parseDeploymentLockSubmission(raw, j.target, dispatched, received)
 	if err != nil {
-		return fail(raw)
+		return fail("response", raw)
 	}
 	// Pin the original response and exact intent in the durable submission record.
 	// This is deliberately not named completion/verified: readback is still due.
@@ -240,11 +263,11 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 		Schema, IntentSHA256, ResponseSHA256, AdmissionSHA256 string
 		Descriptor                                            control.ObjectDescriptor
 	}{"DeploymentLockSubmissionV1", hex.EncodeToString(intentHash[:]), hex.EncodeToString(responseHash[:]), admissionHash, descriptor}) != nil {
-		return fail(raw)
+		return fail("submission record", raw)
 	}
 	finished := clock().UTC()
 	if ctx.Err() != nil || finished.Before(received) || !finished.Before(dispatchUntil) || !j.unchanged() {
-		return fail(raw)
+		return fail("after submission", raw)
 	}
 	j.submitted = &descriptor
 	j.submittedAt = finished

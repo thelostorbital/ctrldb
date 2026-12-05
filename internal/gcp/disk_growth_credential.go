@@ -236,6 +236,11 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 	})
 	if stageErr != nil || access.Signer == nil {
 		if refused != "" {
+			// Name the ownership supervision outcome too: a read refused because
+			// supervision cancelled the stage is otherwise indistinguishable.
+			if owned := control.OwnedWorkFailure(stageErr); owned != "" {
+				refused += "; " + owned
+			}
 			return diskGrowthCredential{}, credentialRefusal(refused)
 		}
 		return fail()

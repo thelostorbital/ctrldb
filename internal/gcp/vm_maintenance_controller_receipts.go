@@ -138,3 +138,29 @@ func (s *maintenanceControllerSession) refuseReceiptCommand() error {
 	}
 	return errVMMaintenanceSession
 }
+
+// refuseAt names the refusing step (the first one wins) and consumes the
+// session like refuseReceiptCommand.
+func (s *maintenanceControllerSession) refuseAt(stage string, cause ...error) error {
+	if s != nil {
+		s.mu.Lock()
+		if s.refusal == "" {
+			s.refusal = stage
+			for _, c := range cause {
+				s.refusal = refusalStage(stage, c)
+			}
+		}
+		s.mu.Unlock()
+	}
+	return s.refuseReceiptCommand()
+}
+
+// refusalName is the recorded refusal, or "".
+func (s *maintenanceControllerSession) refusalName() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refusal
+}

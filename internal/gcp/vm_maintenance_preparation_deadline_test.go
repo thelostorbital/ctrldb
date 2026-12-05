@@ -15,7 +15,10 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
-func TestRestartPreparationCommandsRespectCredentialDeadline(t *testing.T) {
+// An open restart preparation stream outlives its login certificate (owner
+// decision 2026-12-05): commands are bounded by the restart stage and the
+// signed request, not by the certificate, which only had to admit the stream.
+func TestRestartPreparationCommandsOutliveCredential(t *testing.T) {
 	f := newMaintenanceSessionFixture(t, "restart")
 	f.access.ExpiresAt = f.clock().Add(50 * time.Second).Truncate(time.Second)
 	var received atomic.Int32
@@ -44,8 +47,8 @@ func TestRestartPreparationCommandsRespectCredentialDeadline(t *testing.T) {
 				return err
 			}
 			deadline := s.restartDeadline()
-			if !deadline.Equal(f.access.ExpiresAt) {
-				failure = fmt.Sprintf("preparation deadline %s exceeds credential deadline %s", deadline, f.access.ExpiresAt)
+			if !deadline.After(f.access.ExpiresAt) || deadline.After(s.requestUntil) || deadline.After(s.until) {
+				failure = fmt.Sprintf("preparation deadline %s not bounded by the request and stage (credential %s)", deadline, f.access.ExpiresAt)
 				return errVMMaintenanceSession
 			}
 			if _, err := s.pausePITR(deadline); err != nil {
@@ -56,7 +59,7 @@ func TestRestartPreparationCommandsRespectCredentialDeadline(t *testing.T) {
 			for _, expired := range []time.Time{{}, f.clock(), f.clock().Add(-time.Second)} {
 				s.preparationUntil = expired
 				if !s.restartDeadline().IsZero() {
-					failure = "missing or expired credential deadline admitted another command"
+					failure = "missing or expired preparation deadline admitted another command"
 					return errVMMaintenanceSession
 				}
 			}
@@ -64,6 +67,6 @@ func TestRestartPreparationCommandsRespectCredentialDeadline(t *testing.T) {
 			return errVMMaintenanceSession
 		}, func(*maintenanceControllerSession) error { afterCalls++; return nil })
 	if failure != "" || err == nil || !paused || received.Load() != 2 || afterCalls != 0 {
-		t.Fatal("preparation did not retain credential bound and stop before provider work", err, paused, received.Load(), afterCalls, failure)
+		t.Fatal("preparation did not keep its stage bound and stop before provider work", err, paused, received.Load(), afterCalls, failure)
 	}
 }

@@ -42,9 +42,12 @@ func TestMaintenancePhasesConsumePreparationStreamBeforeOwnedContinuation(t *tes
 						f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }),
 						func(streamCtx context.Context, wire *hosttransport.MaintenanceSession) error {
 							oldContext = streamCtx
+							// A restart's open stream may outlive its certificate
+							// (owner decision 2026-12-05) but not the 30-minute stage.
 							deadline, ok := streamCtx.Deadline()
-							if !ok || deadline.After(f.access.ExpiresAt) {
-								t.Fatal("preparation transport outlives its credential")
+							if !ok || deadline.After(f.clock().Add(30*time.Minute)) {
+								t.Error("preparation transport is not bounded by the restart stage")
+								return errVMMaintenanceSession
 							}
 							return work(streamCtx, wire)
 						})

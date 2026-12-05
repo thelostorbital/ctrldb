@@ -42,7 +42,13 @@ func (c *ReadClient) restartOwnedOriginalVM(ctx context.Context, o OriginalVMRes
 // credential supplies the preparation credential when the admission takes it.
 // With renew, recovery issues its own credential after the stop/start.
 func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, o OriginalVMRestartOptions, credential *maintenanceHostCredential, renew bool) (*originalVMRestartCompletion, error) {
-	fail := func() (*originalVMRestartCompletion, error) { return nil, errVMMaintenanceSession }
+	var parent *maintenanceControllerSession
+	fail := func() (*originalVMRestartCompletion, error) {
+		if refused := parent.refusalName(); refused != "" {
+			return nil, refusalError{errVMMaintenanceSession, refused}
+		}
+		return nil, errVMMaintenanceSession
+	}
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil ||
 		o.Owned.Owner == nil || credential == nil || o.MaxRecoveryBytes <= 0 || o.MaxRecoveryBytes > 1<<40 {
 		return fail()
@@ -61,7 +67,6 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 	if err != nil || startID == stopID {
 		return fail()
 	}
-	var parent *maintenanceControllerSession
 	var resumed *maintenanceResumeController
 	var verified []byte
 	var finalHealthAt, finalUntil time.Time
@@ -81,7 +86,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 				id = startID
 			}
 			if until.IsZero() || s.changeOriginalPower(c, action, id, until, o.Owned.Admission.RunningForecastJSON, o.Owned.Admission.RetainedForecastJSON) != nil {
-				return s.refuseReceiptCommand()
+				return s.refuseAt("VM " + action)
 			}
 		}
 		phase, err := s.beginRecoveryPhase(o.Owned.Owner)

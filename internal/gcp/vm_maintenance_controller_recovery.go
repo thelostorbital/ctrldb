@@ -158,25 +158,28 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, runn
 	s.mu.Unlock()
 	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
 	if err != nil {
-		return s.refuseReceiptCommand()
+		return s.refuseAt("PITR byte verifier")
 	}
 	pitr, err := verifier.VerifyPITRBytes(s.ctx, input)
 	if err != nil {
-		return s.refuseReceiptCommand()
+		return s.refuseAt("PITR bytes")
 	}
 	if err = s.recordPITRBytes(pitr, until); err != nil {
-		return err
+		return s.refuseAt("PITR bytes exchange")
 	}
 	route, err := c.verifyOriginalVMMaintenanceRouteBytes(s.ctx, h, input, pitr, maxBytes-input.Bridge.Size)
 	if err != nil {
-		return s.refuseReceiptCommand()
+		return s.refuseAt("route bytes", err)
 	}
 	if err = s.recordRouteBytes(route, until); err != nil {
-		return err
+		return s.refuseAt("route bytes exchange")
 	}
 	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
 	if err != nil {
-		return s.refuseReceiptCommand()
+		return s.refuseAt("provider check before host stop")
 	}
-	return s.recordProviderBoundary(boundary, until)
+	if err = s.recordProviderBoundary(boundary, until); err != nil {
+		return s.refuseAt("provider check exchange")
+	}
+	return nil
 }

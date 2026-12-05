@@ -42,21 +42,24 @@ type maintenanceControllerSession struct {
 	clock                                     func() time.Time
 	until, requestUntil, admissionUntil, last time.Time
 	preparationUntil                          time.Time
-	failed, finished                          bool
-	fenceAcknowledged                         bool
-	paused                                    *hostmongo.PBMPITRMaintenanceState
-	drained                                   *hostmongo.PBMPITRDrainObservation
-	bridged                                   *hostoperation.PITRVerificationInput
-	pitrBytes                                 *hostoperation.PITRByteVerification
-	routeBytes                                *vmmaintenance.RouteBytes
-	providerBoundary                          *vmmaintenance.ProviderBoundary
-	pitrRecordedAt, routeRecordedAt           time.Time
-	providerJournalSHA256                     string
-	servicesStopped                           *hostoperation.MaintenanceServicesStopped
-	engineStopped                             *hostoperation.MaintenanceEngineStopped
-	powerStopped, powerStarted                *instancePowerReadback
-	powerStopRequest                          string
-	resumeAttempted                           bool
+	// refusal is the fixed name of the first step that refused, reported by
+	// a failed restart (never provider text).
+	refusal                         string
+	failed, finished                bool
+	fenceAcknowledged               bool
+	paused                          *hostmongo.PBMPITRMaintenanceState
+	drained                         *hostmongo.PBMPITRDrainObservation
+	bridged                         *hostoperation.PITRVerificationInput
+	pitrBytes                       *hostoperation.PITRByteVerification
+	routeBytes                      *vmmaintenance.RouteBytes
+	providerBoundary                *vmmaintenance.ProviderBoundary
+	pitrRecordedAt, routeRecordedAt time.Time
+	providerJournalSHA256           string
+	servicesStopped                 *hostoperation.MaintenanceServicesStopped
+	engineStopped                   *hostoperation.MaintenanceEngineStopped
+	powerStopped, powerStarted      *instancePowerReadback
+	powerStopRequest                string
+	resumeAttempted                 bool
 }
 
 func prepareMaintenanceCommandJournal(directory control.StateDirectory, approval control.DeploymentApproval, signed, admission []byte, at, until time.Time) (*deploymentWriteJournalFiles, error) {

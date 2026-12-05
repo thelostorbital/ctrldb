@@ -50,8 +50,12 @@ func inspectionControllerReleaseCheck(t *testing.T, s *storageFactorySDKState, r
 		checkApplicationRotationInspectionRelease(t, s, held, completed)
 	case "HostInspectionPreparationCompletedV1":
 		var document preparedVMReviewDocument
-		if !canonicalGrowthRecord(completed, &document) || document.InspectionOperationID != held.OperationID || document.InspectionApprovalSHA256 != held.EnvelopeSHA256 || !s.now().Before(document.ValidUntil) {
-			t.Fatal("release without fresh durable inspection", err)
+		// A prepared review may release after its one-minute evidence
+		// (document.ValidUntil) expires, within its five-minute credential
+		// (owner decision 2026-12-05).
+		now := s.now()
+		if !canonicalGrowthRecord(completed, &document) || document.InspectionOperationID != held.OperationID || document.InspectionApprovalSHA256 != held.EnvelopeSHA256 || now.Before(document.CompletedAt) || !now.Before(document.CompletedAt.Add(5*time.Minute)) {
+			t.Fatal("release outside the prepared review's credential window", err)
 		}
 		review, err := provision.ParseVMMaintenanceReview(document.Review)
 		if err != nil || review.OperationID == held.OperationID || review.ServiceEvidenceSHA256 == originalMaintenancePreviewHash {

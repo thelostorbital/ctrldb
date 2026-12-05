@@ -160,32 +160,43 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 	if !h.current(started) || !receipt.Matches(input, started) {
 		return fail()
 	}
+	refuse := func(stage string) (OriginalVMMaintenanceRouteBytes, error) {
+		return OriginalVMMaintenanceRouteBytes{}, refusalError{errVMMaintenanceCurrentBytes, stage}
+	}
 	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
 	if err != nil || len(first.pairs) == 0 {
-		return fail()
+		return refuse("first route read")
 	}
 	proof, err := verifyCurrentMaintenanceRouteBytes(ctx, first, h.review.Account, h.review.Project, maxBytes, c.clock,
 		func(ctx context.Context, target backupObjectReadTarget) (backupObjectDigest, error) {
 			return c.hashBackupObject(ctx, target, c.commandTimeout)
 		})
 	if err != nil || ctx.Err() != nil {
-		return fail()
+		return refuse("object digests")
 	}
 	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
 	now := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || !now.Before(proof.ValidUntil) || !h.current(now) ||
-		!receipt.Matches(input, now) || first.HistorySHA256 != second.HistorySHA256 ||
-		first.InputSHA256 != second.InputSHA256 || first.ByteReceiptSHA256 != second.ByteReceiptSHA256 ||
-		first.HomeSHA256 != second.HomeSHA256 || first.End != second.End || !slices.Equal(first.pairs, second.pairs) ||
-		second.ObservedAt.Before(proof.CompletedAt) || now.Before(second.ObservedAt) || !now.Before(second.ValidUntil) {
-		return fail()
+	switch {
+	case err != nil:
+		return refuse("second route read")
+	case ctx.Err() != nil || !now.Before(proof.ValidUntil):
+		return refuse("route proof expired")
+	case !h.current(now):
+		return refuse("history")
+	case !receipt.Matches(input, now):
+		return refuse("PITR receipt expired")
+	case first.HistorySHA256 != second.HistorySHA256 || first.InputSHA256 != second.InputSHA256 || first.ByteReceiptSHA256 != second.ByteReceiptSHA256 ||
+		first.HomeSHA256 != second.HomeSHA256 || first.End != second.End || !slices.Equal(first.pairs, second.pairs):
+		return refuse("route changed")
+	case second.ObservedAt.Before(proof.CompletedAt) || now.Before(second.ObservedAt) || !now.Before(second.ValidUntil):
+		return refuse("second route expired")
 	}
 	if second.ValidUntil.Before(proof.ValidUntil) {
 		proof.ValidUntil = second.ValidUntil
 	}
 	proof.CompletedAt = now
 	if !proof.ValidAt(now) {
-		return fail()
+		return refuse("route proof window")
 	}
 	return proof, nil
 }

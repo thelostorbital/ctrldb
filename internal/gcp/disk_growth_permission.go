@@ -36,7 +36,7 @@ func observeGrowthPermission(ctx context.Context, a control.DeploymentApproval, 
 	fail := func(stage string) (diskGrowthPermission, error) {
 		return diskGrowthPermission{}, refusalError{errDiskResize, stage}
 	}
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > time.Minute || reads.capacity == nil || reads.permission == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > credentialCheckLifetime || reads.capacity == nil || reads.permission == nil {
 		return fail("inputs")
 	}
 	started := clock().UTC()
@@ -123,8 +123,8 @@ func (c *ReadClient) readDiskGrowthPermission(ctx context.Context, a control.Dep
 		return diskGrowthPermission{}, refusalError{errDiskResize, "client"}
 	}
 	ttl := c.evidenceTTL
-	if ttl > time.Minute {
-		ttl = time.Minute
+	if ttl > credentialCheckLifetime {
+		ttl = credentialCheckLifetime
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 	// Capacity and permission revalidation must both reach the provider, even

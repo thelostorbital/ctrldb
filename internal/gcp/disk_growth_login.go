@@ -34,7 +34,7 @@ type growthLoginReads struct {
 // observation and actAs on that original account; unknown policy is a refusal.
 func observeGrowthLogin(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, clock func() time.Time, ttl time.Duration, read growthLoginReads) (diskGrowthLoginAdmission, error) {
 	fail := func() (diskGrowthLoginAdmission, error) { return diskGrowthLoginAdmission{}, errOSLoginCertificate }
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > time.Minute || read.identity == nil || read.instance == nil || read.permission == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > credentialCheckLifetime || read.identity == nil || read.instance == nil || read.permission == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -125,7 +125,7 @@ func (c *ReadClient) readDiskGrowthLogin(ctx context.Context, b *diskGrowthBasis
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 	// Signing admission must freshly bracket both IAM passes with the
 	// original project identity and full VM configuration, even during reuse.
-	return observeGrowthLogin(withFreshReads(ctx), b, a, c.clock, min(c.evidenceTTL, time.Minute), growthLoginReads{
+	return observeGrowthLogin(withFreshReads(ctx), b, a, c.clock, min(c.evidenceTTL, credentialCheckLifetime), growthLoginReads{
 		identity: func(ctx context.Context) (string, error) {
 			identity, err := c.readSDKIdentity(ctx, common)
 			return identity.projectNumber, err

@@ -96,7 +96,7 @@ func (c *ReadClient) ObserveBootstrapHostKey(ctx context.Context, t BootstrapHos
 	if start.IsZero() || t.CreatedAt.After(start) {
 		return fail()
 	}
-	ttl := min(c.evidenceTTL, time.Minute)
+	ttl := min(c.evidenceTTL, credentialCheckLifetime)
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()

@@ -50,7 +50,7 @@ var hostDiskZonePattern = regexp.MustCompile(`^[a-z]+(?:-[a-z0-9]+)+[0-9]-[a-z]$
 
 // Host identity and attachment observations have a shorter lifetime than
 // general provider evidence. Protection scheduling must use this same cap.
-const hostBindingMaxLifetime = time.Minute
+const hostBindingMaxLifetime = credentialCheckLifetime
 
 func validHostDiskTarget(t HostDiskTarget, now time.Time) bool {
 	if !accountPattern.MatchString(t.Account) || !iamProjectIDPattern.MatchString(t.Project) || !hostDiskZonePattern.MatchString(t.Zone) || now.IsZero() {

@@ -33,7 +33,7 @@ func observeOriginalVMMaintenanceLogin(ctx context.Context, h *originalVMMainten
 	fail := func() (originalVMMaintenanceLoginAdmission, error) {
 		return originalVMMaintenanceLoginAdmission{}, errVMMaintenanceLogin
 	}
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > time.Minute || read.identity == nil || read.instance == nil || read.permission == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > credentialCheckLifetime || read.identity == nil || read.instance == nil || read.permission == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -126,7 +126,7 @@ func (c *ReadClient) readOriginalVMMaintenanceLogin(ctx context.Context, h *orig
 	common := commandContext{account: s.inputs.Account, project: s.inputs.Project, projectNumber: s.number, zone: s.host.Zone}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 	// Both identity and full-instance passes must reach the provider.
-	return observeOriginalVMMaintenanceLogin(withFreshReads(ctx), h, a, c.clock, min(c.evidenceTTL, time.Minute), growthLoginReads{
+	return observeOriginalVMMaintenanceLogin(withFreshReads(ctx), h, a, c.clock, min(c.evidenceTTL, credentialCheckLifetime), growthLoginReads{
 		identity: func(ctx context.Context) (string, error) {
 			// Signing admission must not reuse a snapshot from earlier reads.
 			identity, err := c.readSDKIdentity(withFreshReads(ctx), common)

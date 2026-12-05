@@ -91,7 +91,7 @@ func (c *ReadClient) ObserveOSLoginProfile(ctx context.Context, account, project
 	if start.IsZero() {
 		return fail()
 	}
-	ttl := min(c.evidenceTTL, time.Minute)
+	ttl := min(c.evidenceTTL, credentialCheckLifetime)
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()

@@ -166,7 +166,7 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 		}
 		return OriginalVMMaintenanceRouteBytes{}, refusalError{errVMMaintenanceCurrentBytes, stage}
 	}
-	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
+	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, time.Time{})
 	if err != nil || len(first.pairs) == 0 {
 		return refuse("first route read", err)
 	}
@@ -177,7 +177,9 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 	if err != nil || ctx.Err() != nil {
 		return refuse("object digests")
 	}
-	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
+	// The confirming read judges the host's window evidence when the first
+	// read established the route (owner decision 2026-12-05).
+	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, first.ObservedAt)
 	now := c.clock().UTC()
 	switch {
 	case err != nil:

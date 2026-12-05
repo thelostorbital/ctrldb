@@ -59,8 +59,10 @@ func maintenanceCurrentMetadata(snapshot growthStorageSnapshot, target growthSto
 	return RestoreObject{}, errVMMaintenanceCurrentRouteRead
 }
 
+// established is zero for the read that establishes a route, or that read's
+// start for a confirming re-read (see selectCurrentMaintenanceRoute).
 func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVMMaintenanceHistory, input hostoperation.PITRVerificationInput,
-	receipt hostoperation.PITRByteVerification, clock func() time.Time, ttl time.Duration, read maintenanceCurrentRouteReads) (CurrentVMMaintenanceRouteObservation, error) {
+	receipt hostoperation.PITRByteVerification, established time.Time, clock func() time.Time, ttl time.Duration, read maintenanceCurrentRouteReads) (CurrentVMMaintenanceRouteObservation, error) {
 	// Refusals are numbered in source order ("step N"), fixed text only.
 	fail := func(step int) (CurrentVMMaintenanceRouteObservation, error) {
 		return CurrentVMMaintenanceRouteObservation{}, refusalError{errVMMaintenanceCurrentRouteRead, fmt.Sprintf("step %d", step)}
@@ -70,7 +72,11 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 		return fail(1)
 	}
 	started := clock().UTC()
-	if !h.current(started) || !receipt.Matches(input, started) || input.Bridge.ObservedAt.Before(input.Window.ObservedAt) {
+	evidenceAt := started
+	if !established.IsZero() {
+		evidenceAt = established
+	}
+	if !h.current(started) || !receipt.Matches(input, started) || input.Bridge.ObservedAt.Before(input.Window.ObservedAt) || evidenceAt.After(started) {
 		return fail(2)
 	}
 	s, r := h.basis.source, h.basis.recovery
@@ -128,7 +134,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	}
 	defer clear(homeMetadata)
 	homeRoute, err := selectCurrentMaintenanceRoute(homeBefore, homeTarget, homeMetadata, input, receipt,
-		desired.SHA256(), r.replica, r.review.Source.Member, started)
+		desired.SHA256(), r.replica, r.review.Source.Member, started, evidenceAt)
 	if err != nil || !current() {
 		return fail(11)
 	}
@@ -137,7 +143,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 		return fail(12)
 	}
 	secondHome, err := selectCurrentMaintenanceRoute(homeAfter, homeTarget, homeMetadata, input, receipt,
-		desired.SHA256(), r.replica, r.review.Source.Member, started)
+		desired.SHA256(), r.replica, r.review.Source.Member, started, evidenceAt)
 	if err != nil || !sameGrowthRecord(homeRoute, secondHome) || !current() {
 		return fail(13)
 	}
@@ -168,7 +174,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 		return fail(19)
 	}
 	thirdHome, err := selectCurrentMaintenanceRoute(homeFinal, homeTarget, homeMetadata, input, receipt,
-		desired.SHA256(), r.replica, r.review.Source.Member, started)
+		desired.SHA256(), r.replica, r.review.Source.Member, started, evidenceAt)
 	if err != nil || !sameGrowthRecord(homeRoute, thirdHome) || !current() {
 		return fail(20)
 	}
@@ -197,11 +203,11 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 // that a future authenticated controller exchange must supply. It cannot
 // dispatch a host or cloud maintenance operation.
 func (c *ReadClient) readOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVMMaintenanceHistory,
-	input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification) (CurrentVMMaintenanceRouteObservation, error) {
+	input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification, established time.Time) (CurrentVMMaintenanceRouteObservation, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || h == nil || !h.current(c.clock().UTC()) {
 		return CurrentVMMaintenanceRouteObservation{}, errVMMaintenanceCurrentRouteRead
 	}
-	return observeOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, c.clock, c.evidenceTTL, maintenanceCurrentRouteReads{
+	return observeOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, established, c.clock, c.evidenceTTL, maintenanceCurrentRouteReads{
 		homeStorage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
 			return c.readGrowthStorage(ctx, target)
 		},
@@ -243,5 +249,5 @@ func (c *ReadClient) InspectClaimedOriginalVMMaintenanceRoute(ctx context.Contex
 	if err != nil || h.review.Account != o.Account || h.review.Project != o.Project || !h.current(c.clock().UTC()) {
 		return CurrentVMMaintenanceRouteObservation{}, errVMMaintenanceCurrentRouteRead
 	}
-	return c.readOriginalVMMaintenanceCurrentRoute(ctx, h, o.Input, o.ByteReceipt)
+	return c.readOriginalVMMaintenanceCurrentRoute(ctx, h, o.Input, o.ByteReceipt, time.Time{})
 }

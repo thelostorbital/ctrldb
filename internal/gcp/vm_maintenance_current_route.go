@@ -31,16 +31,20 @@ type maintenanceCurrentRoute struct {
 // and paused PITR index with one provider inventory. It does not download data
 // objects, establish DR availability, rehearse a restore, or authorize a stop.
 // Its caller must bracket the inventory and recheck live host/owner state.
-func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growthStorageTarget, metadata []byte, input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification, configurationSHA, replica, member string, now time.Time) (maintenanceCurrentRoute, error) {
+// evidenceAt is when the host's PITR window and bridge evidence is judged
+// (its 30-second freshness): the route check's own start, or for a
+// confirming re-read, the start of the check that established the route
+// (owner decision 2026-12-05). Everything else is judged at now.
+func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growthStorageTarget, metadata []byte, input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification, configurationSHA, replica, member string, now, evidenceAt time.Time) (maintenanceCurrentRoute, error) {
 	fail := func() (maintenanceCurrentRoute, error) {
 		return maintenanceCurrentRoute{}, errVMMaintenanceCurrentRoute
 	}
 	backup, window, bridge := input.Completed, input.Window, input.Bridge
 	metadataID, idErr := hex.DecodeString(backup.MetadataID)
-	if !target.valid() || !iamValidUTC(now) || !storageSHA256Pattern.MatchString(configurationSHA) || backup.ConfigurationSHA256 != configurationSHA ||
+	if !target.valid() || !iamValidUTC(now) || !iamValidUTC(evidenceAt) || evidenceAt.After(now) || !storageSHA256Pattern.MatchString(configurationSHA) || backup.ConfigurationSHA256 != configurationSHA ||
 		idErr != nil || len(metadataID) != 12 || backup.MetadataID != strings.ToLower(backup.MetadataID) || backup.MetadataID == strings.Repeat("0", 24) ||
-		!storageSHA256Pattern.MatchString(backup.MetadataSHA256) || !window.MatchesBackup(backup, replica, now) || window.Chunks == 0 ||
-		!bridge.MatchesBackup(backup, replica, now) || bridge.ObservedAt.Before(window.ObservedAt) ||
+		!storageSHA256Pattern.MatchString(backup.MetadataSHA256) || !window.MatchesBackup(backup, replica, evidenceAt) || window.Chunks == 0 ||
+		!bridge.MatchesBackup(backup, replica, evidenceAt) || bridge.ObservedAt.Before(window.ObservedAt) ||
 		(retentionPBMTime{window.End.Seconds, window.End.Increment}).before(retentionPBMTime{bridge.End.Seconds, bridge.End.Increment}) ||
 		!receipt.Matches(input, now) || receipt.ObservedAt.Before(bridge.ObservedAt) || receipt.Bucket != target.Bucket || receipt.Object != target.Prefix+bridge.File ||
 		backup.Name != "ctrldb-"+backup.OperationID || backup.Size <= 0 || backup.StartedAt.Location() != time.UTC ||

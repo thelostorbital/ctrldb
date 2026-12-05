@@ -68,7 +68,7 @@ func currentMaintenanceRouteFrom(t *testing.T, r *diskGrowthRecovery, snapshot g
 
 func TestCurrentMaintenanceRouteMatchesScheduledBackupAndPausedPITR(t *testing.T) {
 	snapshot, target, metadata, input, receipt, config, replica, member, now := currentMaintenanceRouteFixture(t)
-	route, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, now)
+	route, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, now, now)
 	if err != nil || route.Home.Bucket.Name != target.Bucket || route.Home.Base != input.Completed.LastWrite || route.End != input.Window.End ||
 		route.Home.MetadataSHA256 != backupHash(metadata) || len(route.Home.Files) != 4 || route.InputSHA256 != input.SHA256() ||
 		!storageSHA256Pattern.MatchString(route.ByteReceiptSHA256) {
@@ -152,7 +152,7 @@ func TestCurrentMaintenanceRouteMatchesScheduledBackupAndPausedPITR(t *testing.T
 			case "byte receipt before bridge":
 				receiptCopy.ObservedAt = now.Add(-1500 * time.Millisecond)
 			}
-			if got, err := selectCurrentMaintenanceRoute(listing, target, body, inputCopy, receiptCopy, configuration, replica, member, at); err == nil || len(got.Home.Files) != 0 {
+			if got, err := selectCurrentMaintenanceRoute(listing, target, body, inputCopy, receiptCopy, configuration, replica, member, at, at); err == nil || len(got.Home.Files) != 0 {
 				t.Fatal("inconsistent backup/PITR route accepted", fault, got)
 			}
 		})
@@ -181,8 +181,20 @@ func TestCurrentMaintenanceRouteRefusesPITRGapAndOverrun(t *testing.T) {
 	input.Bridge.Backup.ObservedAt = input.Bridge.ObservedAt
 	receipt.InputSHA256 = input.SHA256()
 	receipt.ObservedAt, receipt.VerifiedAt, receipt.ValidUntil = at.Add(-500*time.Millisecond), at.Add(-250*time.Millisecond), at.Add(time.Minute)
-	if route, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, at); err != nil || len(route.Home.Files) != 5 || route.End != input.Window.End {
+	if route, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, at, at); err != nil || len(route.Home.Files) != 5 || route.End != input.Window.End {
 		t.Fatal("continuous two-chunk route refused", err)
+	}
+	// A confirming re-read 40 s later judges the host's 30-second window
+	// evidence when the route was established, and refuses it judged at its own
+	// start or at a time after it (owner decision 2026-12-05).
+	later := at.Add(40 * time.Second)
+	if _, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, later, at); err != nil {
+		t.Fatal("confirming re-read refused within the established window", err)
+	}
+	for _, evidenceAt := range []time.Time{later, later.Add(time.Second)} {
+		if _, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, later, evidenceAt); err == nil {
+			t.Fatal("stale window evidence admitted at", evidenceAt)
+		}
 	}
 	for _, fault := range []string{"gap", "overrun", "wrong count", "wrong bytes"} {
 		t.Run(fault, func(t *testing.T) {
@@ -202,7 +214,7 @@ func TestCurrentMaintenanceRouteRefusesPITRGapAndOverrun(t *testing.T) {
 				candidate.Window.Bytes = 701
 				proof.InputSHA256 = candidate.SHA256()
 			}
-			if route, err := selectCurrentMaintenanceRoute(copy, target, metadata, candidate, proof, config, replica, member, at); err == nil || len(route.Home.Files) != 0 {
+			if route, err := selectCurrentMaintenanceRoute(copy, target, metadata, candidate, proof, config, replica, member, at, at); err == nil || len(route.Home.Files) != 0 {
 				t.Fatal("incomplete paused PITR route accepted", fault, route)
 			}
 		})

@@ -126,7 +126,7 @@ func TestOriginalVMMaintenanceCurrentRouteBracketsHomeAndDR(t *testing.T) {
 					return body, nil
 				},
 			}
-			got, err := observeOriginalVMMaintenanceCurrentRoute(ctx, history, candidate, proof, func() time.Time { return at }, time.Minute, reads)
+			got, err := observeOriginalVMMaintenanceCurrentRoute(ctx, history, candidate, proof, time.Time{}, func() time.Time { return at }, time.Minute, reads)
 			if fault == "none" || fault == "old backup observation" {
 				if err != nil || got.HistorySHA256 != h.digest || got.End != candidate.Window.End || got.InputSHA256 != candidate.SHA256() ||
 					!storageSHA256Pattern.MatchString(got.HomeSHA256) || !storageSHA256Pattern.MatchString(got.DRSHA256) ||

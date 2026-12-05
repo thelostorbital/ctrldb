@@ -97,7 +97,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		}
 	}
 	var calls []string
-	provider, err := observeOriginalVMMaintenanceProviderBoundary(context.Background(), h, approval, cost.RunningJSON(), cost.RetainedJSON(), clock, 5*time.Minute, reads(&calls))
+	provider, err := observeOriginalVMMaintenanceProviderBoundary(context.Background(), h, approval, cost.RunningJSON(), cost.RetainedJSON(), clock, 5*time.Minute, false, reads(&calls))
 	providerRaw, marshalErr := json.Marshal(provider)
 	parsedProvider, parseErr := vmmaintenance.ParseProviderBoundary(providerRaw, clock())
 	if err != nil || marshalErr != nil || parseErr != nil || parsedProvider != provider ||
@@ -228,7 +228,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 			if fault == "unsealed history" || fault == "changed history" || fault == "source drift" || fault == "recovery drift" {
 				client, sdk := testReadClient(t, "valid", 30*time.Second)
 				client.clock = candidateClock
-				if result, err := client.inspectOriginalVMMaintenanceProviderBoundary(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON()); err == nil || result != (vmmaintenance.ProviderBoundary{}) || len(commandLog(t, sdk)) != 0 {
+				if result, err := client.inspectOriginalVMMaintenanceProviderBoundary(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON(), false); err == nil || result != (vmmaintenance.ProviderBoundary{}) || len(commandLog(t, sdk)) != 0 {
 					t.Fatal("invalid retained history dispatched provider reads", fault)
 				}
 			}
@@ -252,7 +252,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 					cancel()
 				}
 				stages = nil
-				if result, err := observeOriginalVMMaintenanceProviderBoundary(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON(), candidateClock, 5*time.Minute, candidate); err == nil || result != (vmmaintenance.ProviderBoundary{}) {
+				if result, err := observeOriginalVMMaintenanceProviderBoundary(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON(), candidateClock, 5*time.Minute, false, candidate); err == nil || result != (vmmaintenance.ProviderBoundary{}) {
 					t.Fatal("unsafe provider boundary admitted", fault)
 				}
 				if (fault == "canceled" || fault == "stale approval") && len(stages) != 0 {

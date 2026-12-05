@@ -21,12 +21,15 @@ type OriginalVMMaintenanceProviderBoundaryOptions struct {
 // the retained native maintenance session now owns its gate and fence. The
 // controller must keep ownership across this read and the later authenticated
 // host decision, which independently rechecks paused/drained recovery state.
+// With stopped (the check before a restart's start), the instance is read in
+// its stopped state instead of the running compute and disk binding.
 func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval,
-	running, retained []byte, clock func() time.Time, ttl time.Duration, reads vmMaintenanceAdmissionReads) (vmmaintenance.ProviderBoundary, error) {
+	running, retained []byte, clock func() time.Time, ttl time.Duration, stopped bool, reads vmMaintenanceAdmissionReads) (vmmaintenance.ProviderBoundary, error) {
 	fail := func() (vmmaintenance.ProviderBoundary, error) {
 		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
 	}
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || reads.cost == nil || reads.recovery == nil || reads.compute == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || reads.cost == nil || reads.recovery == nil ||
+		!stopped && reads.compute == nil || stopped && reads.stopped == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -70,22 +73,34 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	if recovery.validUntil.Before(until) {
 		until = recovery.validUntil
 	}
-	compute, err := reads.compute(ctx, h)
-	if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, previous) || !recovery.current(h, previous) {
-		return fail()
+	var compute originalVMMaintenanceCompute
+	computeSHA := ""
+	if stopped {
+		digest, err := reads.stopped(ctx, h)
+		if err != nil || !current() || !recovery.current(h, previous) {
+			return fail()
+		}
+		computeSHA = digest
+	} else {
+		compute, err = reads.compute(ctx, h)
+		if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, previous) || !recovery.current(h, previous) {
+			return fail()
+		}
+		if compute.validUntil.Before(until) {
+			until = compute.validUntil
+		}
+		computeSHA = compute.instanceSHA
 	}
-	if compute.validUntil.Before(until) {
-		until = compute.validUntil
-	}
+	computeCurrent := func() bool { return stopped || compute.current(h, previous) }
 	completed := previous
 	if completed.Add(time.Minute).Before(until) {
 		until = completed.Add(time.Minute)
 	}
 	result := vmmaintenance.ProviderBoundary{Schema: "OriginalVMMaintenanceProviderBoundaryV1", HistorySHA256: h.digest,
 		ApprovalSHA256: approval.Scope().EnvelopeSHA256, RecoverySHA256: recovery.recoverySHA, RecoveryRouteSHA256: recovery.routeSHA,
-		RecoveryProtectionSHA256: recovery.protectionSHA, ComputeSHA256: compute.instanceSHA, CostComparisonSHA256: backupHash(comparison),
+		RecoveryProtectionSHA256: recovery.protectionSHA, ComputeSHA256: computeSHA, CostComparisonSHA256: backupHash(comparison),
 		ObservedAt: started, CompletedAt: completed, ValidUntil: until}
-	if !current() || !result.ValidAt(previous) || !cost.current(h.basis, previous) || !recovery.current(h, previous) || !compute.current(h, previous) {
+	if !current() || !result.ValidAt(previous) || !cost.current(h.basis, previous) || !recovery.current(h, previous) || !computeCurrent() {
 		return fail()
 	}
 	return result, nil
@@ -104,19 +119,19 @@ func (c *ReadClient) InspectOriginalVMMaintenanceProviderBoundary(ctx context.Co
 	if err != nil {
 		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
 	}
-	return c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, o.Approval, o.RunningForecastJSON, o.RetainedForecastJSON)
+	return c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, o.Approval, o.RunningForecastJSON, o.RetainedForecastJSON, false)
 }
 
 // Owned recovery already retains the validated original history. The observer
 // checks its seal, current journal bytes and approval before fresh provider reads
 // and throughout the observation; it does not reuse a previous provider result.
 func (c *ReadClient) inspectOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *originalVMMaintenanceHistory,
-	approval control.DeploymentApproval, running, retained []byte) (vmmaintenance.ProviderBoundary, error) {
+	approval control.DeploymentApproval, running, retained []byte, stopped bool) (vmmaintenance.ProviderBoundary, error) {
 	if c == nil || c.boundary == nil || c.clock == nil {
 		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
 	}
-	return observeOriginalVMMaintenanceProviderBoundary(ctx, h, approval, running, retained, c.clock, c.evidenceTTL,
+	return observeOriginalVMMaintenanceProviderBoundary(ctx, h, approval, running, retained, c.clock, c.evidenceTTL, stopped,
 		vmMaintenanceAdmissionReads{cost: func(ctx context.Context, h *originalVMMaintenanceHistory, workload growthMonthlyWorkload, month time.Time) (originalVMMaintenanceCost, error) {
 			return c.readOriginalVMMaintenanceCost(ctx, h.basis, workload, month)
-		}, recovery: c.readOriginalVMMaintenanceRecovery, compute: c.readOriginalVMMaintenanceCompute})
+		}, recovery: c.readOriginalVMMaintenanceRecovery, compute: c.readOriginalVMMaintenanceCompute, stopped: c.readOriginalVMMaintenanceStoppedInstance})
 }

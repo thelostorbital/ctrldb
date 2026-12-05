@@ -106,7 +106,12 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		if issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, clock().UTC()) {
 			return errVMMaintenanceSession
 		}
-		err = reads.during(callCtx, public, signed, func(sessionCtx context.Context, wire *hosttransport.MaintenanceSession) error {
+		// The stream ends at until: the credential's expiry for a session alone,
+		// the restart's 30-minute limit for a restart, whose open stream may
+		// outlive its login certificate (owner decision 2026-12-05).
+		streamCtx, stopStream := context.WithDeadline(callCtx, until)
+		defer stopStream()
+		err = reads.during(streamCtx, public, signed, func(sessionCtx context.Context, wire *hosttransport.MaintenanceSession) error {
 			if callbacks.Add(1) != 1 || sessionCtx == nil || wire == nil {
 				return errVMMaintenanceSession
 			}
@@ -116,7 +121,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			if err != nil || sessionCtx.Err() != nil || now.Before(started) || !now.Before(admission.ValidUntil) || !h.current(now) || !maintenanceJournalUnchanged(journal) || journal.write("challenge", challenge) != nil {
 				return errVMMaintenanceSession
 			}
-			session = &maintenanceControllerSession{preparationCredential: issuedEvidence, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, preparationUntil: access.ExpiresAt, last: now}
+			session = &maintenanceControllerSession{preparationCredential: issuedEvidence, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, preparationUntil: until, last: now}
 			if issuedEvidence != nil {
 				if !issuedEvidence.admits(h, approval, access, clock().UTC()) || journal.write("credential-admission", struct{ Schema, JournalSHA256 string }{"VMMaintenanceCredentialEvidenceV1", issuedEvidence.digest}) != nil {
 					return errVMMaintenanceSession
@@ -143,7 +148,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		now := clock().UTC()
 		session.mu.Lock()
 		if session.failed || !session.finished || session.ctx.Err() == nil || now.Before(session.last) ||
-			!now.Before(access.ExpiresAt) || !now.Before(until) || !approval.ValidAt(now) || !h.current(now) ||
+			!now.Before(until) || !approval.ValidAt(now) || !h.current(now) ||
 			!maintenanceJournalUnchanged(journal) || !session.credentialEvidenceUnchanged() || session.servicesStopped == nil || session.engineStopped == nil {
 			session.mu.Unlock()
 			return errVMMaintenanceSession

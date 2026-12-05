@@ -80,10 +80,9 @@ func (phase *maintenanceRecoveryPhase) duringRecovery(access hosttransport.Reque
 	phase.consumed = true
 	s.resumeAttempted = true
 	previous := s.request
+	// The recovery stream may outlive its login certificate, which must be
+	// valid when the stream opens (owner decision 2026-12-05).
 	until := s.until
-	if access.ExpiresAt.Before(until) {
-		until = access.ExpiresAt
-	}
 	s.mu.Unlock()
 	signed, err := owner.SignedVMMaintenanceHostRequest(s.ctx, s.approval, s.key, s.history.basis.boot.grant.SessionKeySHA256())
 	var envelope hostoperation.MaintenanceEnvelope

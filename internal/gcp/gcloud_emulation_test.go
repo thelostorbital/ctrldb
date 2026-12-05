@@ -854,6 +854,9 @@ func (e *gcloudEmulation) objectUpload(r *http.Request) (int, any) {
 		e.t.Logf("gcloud emulation: upload %s/%s gen=%d -> err=%v out=%.200s", bucket, metadata.Name, expected, err, out)
 	}
 	if !ok || err != nil {
+		// Always logged: a failed upload is otherwise only "http 503" to the
+		// code under test (live-timings preparation d612029b).
+		e.t.Logf("gcloud emulation: upload %s/%s gen=%d failed: ok=%v exit=%d err=%v", bucket, metadata.Name, expected, ok, fixtureExitCode(err), err)
 		return 503, compositeGoogleError(503, "fixture provider failure")
 	}
 	return 200, json.RawMessage(out)

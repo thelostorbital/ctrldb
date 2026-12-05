@@ -29,10 +29,13 @@ type OriginalVMMaintenanceAdmissionOptions struct {
 }
 
 type vmMaintenanceAdmissionReads struct {
-	cost       func(context.Context, *originalVMMaintenanceHistory, growthMonthlyWorkload, time.Time) (originalVMMaintenanceCost, error)
-	recovery   func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceRecovery, error)
-	host       func(context.Context) error
-	compute    func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error)
+	cost     func(context.Context, *originalVMMaintenanceHistory, growthMonthlyWorkload, time.Time) (originalVMMaintenanceCost, error)
+	recovery func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceRecovery, error)
+	host     func(context.Context) error
+	compute  func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error)
+	// stopped reads the instance between a restart's stop and start (the
+	// provider check before the start); it replaces compute there.
+	stopped    func(context.Context, *originalVMMaintenanceHistory) (string, error)
 	quiescence func(context.Context, *diskGrowthBasis) (originalVMMaintenanceQuiescence, error)
 }
 

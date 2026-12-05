@@ -274,7 +274,7 @@ func TestMaintenanceSSHSessionCompletesBoundSequenceAndSignedFinish(t *testing.T
 			grant, _, key := quiescenceGrantFixture(t)
 			signed := signedMaintenanceTransportFixture(t, grant, key)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, fault)
-			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed)
+			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -323,7 +323,7 @@ func TestMaintenanceSSHSessionRefusesAlteredChallengeOrReplyWithoutRetry(t *test
 		t.Run(fault, func(t *testing.T) {
 			grant, _, key := quiescenceGrantFixture(t)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, fault)
-			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key))
+			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key), access.ExpiresAt)
 			if strings.HasPrefix(fault, "challenge") {
 				if err == nil || session != nil || peer.calls.Load() != 0 {
 					t.Fatal("foreign challenge admitted")
@@ -356,7 +356,7 @@ func TestMaintenanceSSHSessionRejectsInvalidCommandBeforeSending(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			grant, _, key := quiescenceGrantFixture(t)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, "")
-			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key))
+			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key), access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -407,7 +407,7 @@ func TestMaintenanceSSHSessionCloseAndCancellationInterruptExchange(t *testing.T
 		t.Run(fault, func(t *testing.T) {
 			grant, _, key := quiescenceGrantFixture(t)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, "stalled reply")
-			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key))
+			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key), access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -479,7 +479,7 @@ func TestMaintenanceSSHSessionRefreshAndIdleExpiryAreBounded(t *testing.T) {
 			request.ValidUntil = oldUntil
 			signed := signMaintenanceTransportRequest(t, key, request)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, "")
-			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed)
+			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -550,7 +550,7 @@ func TestMaintenanceSSHSessionRefusesForeignAdmissionBeforeSSH(t *testing.T) {
 			case "expired":
 				access.ExpiresAt = time.Now().UTC().Add(-time.Second)
 			}
-			if session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed); err == nil || session != nil || peer.requests.Load() != 0 || peer.calls.Load() != 0 {
+			if session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, access.ExpiresAt); err == nil || session != nil || peer.requests.Load() != 0 || peer.calls.Load() != 0 {
 				t.Fatal("foreign admission dispatched SSH")
 			}
 		})
@@ -560,7 +560,7 @@ func TestMaintenanceSSHSessionRefusesForeignAdmissionBeforeSSH(t *testing.T) {
 func TestMaintenanceSSHSessionCloseCancelsReceiptValidation(t *testing.T) {
 	grant, _, key := quiescenceGrantFixture(t)
 	conn, access, _ := maintenanceSSHFixture(t, grant, key, "")
-	session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key))
+	session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key), access.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +602,7 @@ func TestMaintenanceSSHSessionSnapshotsCallerInputs(t *testing.T) {
 	conn, access, _ := maintenanceSSHFixture(t, grant, key, "")
 	signed := signedMaintenanceTransportFixture(t, grant, key)
 	public := key.Public().(ed25519.PublicKey)
-	session, err := OpenMaintenance(context.Background(), conn, access, grant, public, signed)
+	session, err := OpenMaintenance(context.Background(), conn, access, grant, public, signed, access.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +627,7 @@ func TestMaintenanceSSHSessionRefreshRejectsForeignContinuityAndOldReply(t *test
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, fault)
 			signed := signedMaintenanceTransportFixture(t, grant, key)
 			_, request := maintenanceTransportRequest(t, signed)
-			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed)
+			session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -667,5 +667,24 @@ func TestMaintenanceSSHSessionRefreshRejectsForeignContinuityAndOldReply(t *test
 				t.Fatal("failed refresh revived")
 			}
 		})
+	}
+}
+
+// The stream limit is checked before any connection use: it must be UTC, in
+// the future and at most 30 minutes away; the login certificate itself need
+// only be valid when the stream opens.
+func TestMaintenanceStreamLimitIsBounded(t *testing.T) {
+	grant, _, key := quiescenceGrantFixture(t)
+	signed := signedMaintenanceTransportFixture(t, grant, key)
+	now := time.Now().UTC()
+	for name, until := range map[string]time.Time{
+		"past":        now.Add(-time.Second),
+		"over 30 min": now.Add(31 * time.Minute),
+		"not UTC":     now.Add(time.Minute).In(time.FixedZone("x", 3600)),
+	} {
+		conn, access, _ := maintenanceSSHFixture(t, grant, key, "")
+		if session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, until); err == nil || session != nil {
+			t.Fatal("unbounded maintenance stream admitted:", name)
+		}
 	}
 }

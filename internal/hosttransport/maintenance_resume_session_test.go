@@ -33,7 +33,7 @@ func TestMaintenanceResumeSSHCompletesPendingSequence(t *testing.T) {
 			grant, _, key := quiescenceGrantFixture(t)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, fault, true)
 			session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey),
-				signedMaintenanceTransportFixture(t, grant, key, "restart"))
+				signedMaintenanceTransportFixture(t, grant, key, "restart"), access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestMaintenanceResumeSSHRejectsForeignMessages(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			grant, _, key := quiescenceGrantFixture(t)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, fault, true)
-			session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key, "restart"))
+			session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key, "restart"), access.ExpiresAt)
 			if strings.HasPrefix(fault, "challenge") {
 				if err == nil || session != nil || peer.calls.Load() != 0 {
 					t.Fatal("foreign challenge admitted")
@@ -123,7 +123,7 @@ func TestMaintenanceResumeSSHRejectsForeignMessages(t *testing.T) {
 func TestMaintenanceResumeSSHRejectsStopBeforeDispatch(t *testing.T) {
 	grant, _, key := quiescenceGrantFixture(t)
 	conn, access, peer := maintenanceSSHFixture(t, grant, key, "", true)
-	session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key))
+	session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key), access.ExpiresAt)
 	if err == nil || session != nil || peer.requests.Load() != 0 || peer.calls.Load() != 0 {
 		t.Fatal("stop admission reached SSH execution")
 	}
@@ -134,7 +134,7 @@ func TestMaintenanceResumeSSHPendingReceiptsAndLimit(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			grant, _, key := quiescenceGrantFixture(t)
 			conn, access, peer := maintenanceSSHFixture(t, grant, key, fault, true)
-			session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key, "restart"))
+			session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signedMaintenanceTransportFixture(t, grant, key, "restart"), access.ExpiresAt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -184,7 +184,7 @@ func TestMaintenanceResumeSSHRefreshBindsNewRequest(t *testing.T) {
 	conn, access, peer := maintenanceSSHFixture(t, grant, key, "", true)
 	signed := signedMaintenanceTransportFixture(t, grant, key, "restart")
 	_, request := maintenanceTransportRequest(t, signed)
-	session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed)
+	session, err := OpenMaintenanceResume(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, access.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}

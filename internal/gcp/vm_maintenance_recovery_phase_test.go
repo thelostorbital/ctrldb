@@ -38,10 +38,17 @@ func TestMaintenanceRecoveryPhaseConsumesVerifiedStart(t *testing.T) {
 				case "foreign owner":
 					owner = base.owner
 				case "expired provider":
+					// The preparation's provider check admitted the host stop;
+					// each power step had its own (owner decision 2026-12-05),
+					// so its expiry no longer blocks the recovery handoff.
 					s.providerBoundary.ValidUntil = f.clock()
 				}
 				phase, phaseErr := s.beginRecoveryPhase(owner)
-				if fault == "no start" || fault == "stale start" || fault == "foreign owner" || fault == "expired provider" {
+				if fault == "expired provider" {
+					checked = phaseErr == nil && phase != nil && !s.failed
+					return errVMMaintenanceSession
+				}
+				if fault == "no start" || fault == "stale start" || fault == "foreign owner" {
 					checked = phaseErr != nil && phase == nil && s.failed
 					return errVMMaintenanceSession
 				}

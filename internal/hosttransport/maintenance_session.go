@@ -36,23 +36,28 @@ type maintenanceTransportState struct {
 	failed, finished bool
 	resume           bool
 	probes           int
+	// until ends the stream. The login certificate is checked when the
+	// stream opens; an open, authenticated stream may outlive it (owner
+	// decision 2026-12-05) up to the caller's limit, at most 30 minutes.
+	until time.Time
 }
 
 // OpenMaintenance owns conn even on refusal. It dispatches only the fixed
 // signed agent stream behind the original-VM control-read permission check.
 // Receiving its challenge does not create a maintenance fence or host effect.
-func OpenMaintenance(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte) (*MaintenanceSession, error) {
-	return openMaintenance(parent, conn, access, grant, public, signed, false)
+// access must be valid when the stream opens; the stream ends at until.
+func OpenMaintenance(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte, until time.Time) (*MaintenanceSession, error) {
+	return openMaintenance(parent, conn, access, grant, public, signed, until, false)
 }
 
 // OpenMaintenanceResume opens only the fixed post-restart agent stream.
 // The original enrollment, VM identity and restart review remain mandatory;
 // this transport grants no native recovery or cloud mutation authority.
-func OpenMaintenanceResume(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte) (*MaintenanceSession, error) {
-	return openMaintenance(parent, conn, access, grant, public, signed, true)
+func OpenMaintenanceResume(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte, until time.Time) (*MaintenanceSession, error) {
+	return openMaintenance(parent, conn, access, grant, public, signed, until, true)
 }
 
-func openMaintenance(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte, resume bool) (*MaintenanceSession, error) {
+func openMaintenance(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte, streamUntil time.Time, resume bool) (*MaintenanceSession, error) {
 	if conn == nil {
 		return nil, errMaintenanceAdmission
 	}
@@ -70,12 +75,15 @@ func openMaintenance(parent context.Context, conn net.Conn, access Request, gran
 	if err != nil || !binding.review.PITREnabled || (resume && binding.review.Action != "restart") {
 		return nil, errMaintenanceAdmission
 	}
-	until := binding.access.ExpiresAt
+	if streamUntil.Location() != time.UTC || !started.Before(streamUntil) || streamUntil.After(started.Add(30*time.Minute)) {
+		return nil, errMaintenanceAdmission
+	}
+	until := streamUntil
 	if binding.review.ValidUntil.Before(until) {
 		until = binding.review.ValidUntil
 	}
 	ctx, cancel := context.WithDeadline(parent, until)
-	state := &maintenanceTransportState{ctx: ctx, cancel: cancel, grant: grant, binding: binding, last: started, resume: resume}
+	state := &maintenanceTransportState{ctx: ctx, cancel: cancel, grant: grant, binding: binding, last: started, resume: resume, until: until}
 	result := &MaintenanceSession{state}
 	defer func() {
 		if !good {
@@ -158,7 +166,7 @@ func (s *MaintenanceSession) Challenge() (hostoperation.MaintenanceChallenge, er
 }
 
 func (s *maintenanceTransportState) fresh(now time.Time) bool {
-	if s.failed || s.finished || s.ctx.Err() != nil || now.Before(s.last) || now.Before(s.binding.request.IssuedAt) || !now.Before(s.binding.request.ValidUntil) || !now.Before(s.binding.access.ExpiresAt) {
+	if s.failed || s.finished || s.ctx.Err() != nil || now.Before(s.last) || now.Before(s.binding.request.IssuedAt) || !now.Before(s.binding.request.ValidUntil) || !now.Before(s.until) {
 		return false
 	}
 	s.last = now
@@ -187,7 +195,7 @@ func (s *MaintenanceSession) DraftCommand(kind string, payload []byte, until tim
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := time.Now().UTC()
-	if !st.connected() || !st.fresh(now) || !st.allows(kind) || until.Location() != time.UTC || !now.Before(until) || until.After(st.binding.request.ValidUntil) || until.After(st.binding.access.ExpiresAt) || len(payload) > hostoperation.MaxMaintenanceEnvelopeBytes {
+	if !st.connected() || !st.fresh(now) || !st.allows(kind) || until.Location() != time.UTC || !now.Before(until) || until.After(st.binding.request.ValidUntil) || until.After(st.until) || len(payload) > hostoperation.MaxMaintenanceEnvelopeBytes {
 		return hostoperation.MaintenanceCommand{}, st.refuse()
 	}
 	schema := "HostMaintenanceCommandV1"
@@ -234,7 +242,7 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		verify, resultSchema = hostoperation.VerifyMaintenanceResumeCommand, "HostMaintenanceResumeCommandResultV1"
 	}
 	command, digest, err := verify(signed, st.binding.public, now)
-	if err != nil || command.OperationID != st.binding.review.OperationID || command.RequestSHA256 != st.binding.parsed.SHA256() || command.ChallengeNonce != st.challenge.Nonce || command.PreviousSHA256 != st.previous || command.Sequence != st.sequence+1 || command.IssuedAt.Before(st.challenge.IssuedAt) || command.ValidUntil.After(st.binding.request.ValidUntil) || command.ValidUntil.After(st.binding.access.ExpiresAt) || !st.allows(command.Kind) || (command.Kind == "finish") != finish {
+	if err != nil || command.OperationID != st.binding.review.OperationID || command.RequestSHA256 != st.binding.parsed.SHA256() || command.ChallengeNonce != st.challenge.Nonce || command.PreviousSHA256 != st.previous || command.Sequence != st.sequence+1 || command.IssuedAt.Before(st.challenge.IssuedAt) || command.ValidUntil.After(st.binding.request.ValidUntil) || command.ValidUntil.After(st.until) || !st.allows(command.Kind) || (command.Kind == "finish") != finish {
 		return fail()
 	}
 	var next maintenanceRequestBinding

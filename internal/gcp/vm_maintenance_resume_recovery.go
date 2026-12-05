@@ -136,7 +136,7 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 	if err != nil || !s.current() {
 		return fail()
 	}
-	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, p.approval, running, retained)
+	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, p.approval, running, retained, false)
 	if err != nil || !s.current() {
 		return fail()
 	}

@@ -35,6 +35,13 @@ type vmMaintenanceComputeReads struct {
 }
 
 func originalMaintenanceInstance(raw teardownObservation, h *originalVMMaintenanceHistory) (string, error) {
+	return originalMaintenanceInstanceIn(raw, h, "RUNNING")
+}
+
+// originalMaintenanceInstanceIn checks the original protected instance in the
+// given power state ("RUNNING", or "TERMINATED" between a restart's stop and
+// start) and returns the digest of its canonical fields.
+func originalMaintenanceInstanceIn(raw teardownObservation, h *originalVMMaintenanceHistory, status string) (string, error) {
 	fail := func() (string, error) { return "", errVMMaintenanceCompute }
 	if !raw.Exists || h == nil {
 		return fail()
@@ -56,7 +63,7 @@ func originalMaintenanceInstance(raw teardownObservation, h *originalVMMaintenan
 		json.Unmarshal(fields["selfLink"], &vm.SelfLink) != nil || json.Unmarshal(fields["zone"], &vm.Zone) != nil ||
 		json.Unmarshal(fields["creationTimestamp"], &vm.Created) != nil || json.Unmarshal(fields["status"], &vm.Status) != nil ||
 		json.Unmarshal(fields["machineType"], &vm.MachineType) != nil || json.Unmarshal(fields["deletionProtection"], &vm.DeletionProtection) != nil ||
-		vm.DeletionProtection == nil || !*vm.DeletionProtection || vm.Status != "RUNNING" {
+		vm.DeletionProtection == nil || !*vm.DeletionProtection || vm.Status != status {
 		return fail()
 	}
 	r := h.review
@@ -153,4 +160,33 @@ func (c *ReadClient) readOriginalVMMaintenanceCompute(ctx context.Context, h *or
 		},
 		capacity: c.ObserveHostDiskCapacity,
 	})
+}
+
+// readOriginalVMMaintenanceStoppedInstance reads the original instance twice
+// in the stopped state a restart leaves it in before its start, and returns
+// the digest of the matching observations. It mints no disk binding (that
+// requires a running guest); the start's power precondition separately
+// checks the exact stopped instance and both disks.
+func (c *ReadClient) readOriginalVMMaintenanceStoppedInstance(ctx context.Context, h *originalVMMaintenanceHistory) (string, error) {
+	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || h == nil || !h.current(c.clock().UTC()) || h.review.Action != "restart" {
+		return "", errVMMaintenanceCompute
+	}
+	target := teardownTarget{Account: h.review.Account, Project: h.review.Project, Kind: "compute-instance", Name: h.review.Instance.ID, Scope: h.review.Zone}
+	if !target.validRead() {
+		return "", errVMMaintenanceCompute
+	}
+	read := c.teardownReader(ctx)
+	digest := ""
+	for pass := 0; pass < 2; pass++ {
+		raw, err := read(target)
+		if err != nil || ctx.Err() != nil {
+			return "", errVMMaintenanceCompute
+		}
+		got, err := originalMaintenanceInstanceIn(raw, h, "TERMINATED")
+		if err != nil || pass == 1 && got != digest {
+			return "", errVMMaintenanceCompute
+		}
+		digest = got
+	}
+	return digest, nil
 }

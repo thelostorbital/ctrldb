@@ -163,7 +163,7 @@ func (s *maintenanceControllerSession) changeOriginalPower(c *ReadClient, action
 	}
 	return s.changePower(action, requestID, until, maintenancePowerIO{
 		boundary: func(ctx context.Context) (vmmaintenance.ProviderBoundary, error) {
-			return c.inspectOriginalVMMaintenanceProviderBoundary(ctx, s.history, s.approval, running, retained)
+			return c.inspectOriginalVMMaintenanceProviderBoundary(ctx, s.history, s.approval, running, retained, action == "start")
 		},
 		// The power change uses official clients only; no local SDK is pinned.
 		prepare: func(ctx context.Context) error { return ctx.Err() },

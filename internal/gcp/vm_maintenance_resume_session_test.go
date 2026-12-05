@@ -51,7 +51,7 @@ func TestMaintenanceResumeSessionBindsOriginalProviderIdentity(t *testing.T) {
 			if fault == "long access" {
 				access.ExpiresAt = f.clock().Add(31 * time.Minute).Truncate(time.Second)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			if fault == "canceled" {
 				cancel()
@@ -100,7 +100,9 @@ func TestMaintenanceResumeSessionRejectsStopBeforeProviderReads(t *testing.T) {
 	calls := 0
 	reads := f.reads(func(context.Context) (net.Conn, error) { calls++; return nil, errVMMaintenanceSession })
 	reads.identity = func(context.Context) (string, error) { calls++; return "", errVMMaintenanceSession }
-	err = duringOriginalVMMaintenanceResumeSession(context.Background(), f.h, f.access, f.key.Public().(ed25519.PublicKey), signed, f.clock, reads,
+	stopReviewCtx, stopReview := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer stopReview()
+	err = duringOriginalVMMaintenanceResumeSession(stopReviewCtx, f.h, f.access, f.key.Public().(ed25519.PublicKey), signed, f.clock, reads,
 		func(context.Context, *hosttransport.MaintenanceSession) error { calls++; return nil })
 	if err == nil || calls != 0 {
 		t.Fatal("stop review reached recovery provider/session boundary")

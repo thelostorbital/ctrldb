@@ -49,7 +49,15 @@ func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMain
 	if _, err := hostoperation.ParseMaintenanceRequest(envelope.Request, started); err != nil {
 		return errVMMaintenanceSession
 	}
-	until := access.ExpiresAt
+	// The stream ends with the caller's deadline (the restart stage's 30
+	// minutes, or the credential's expiry for a session alone). The login
+	// certificate must be valid when the stream opens; an open stream may
+	// outlive it (owner decision 2026-12-05).
+	until, bounded := parent.Deadline()
+	if !bounded || !started.Before(until) || until.After(started.Add(30*time.Minute)) {
+		return errVMMaintenanceSession
+	}
+	until = until.UTC()
 	for _, bound := range []time.Time{h.review.ValidUntil, h.basis.recovery.validUntil} {
 		if bound.Before(until) {
 			until = bound
@@ -70,7 +78,7 @@ func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMain
 	last := started
 	current := func() bool {
 		now := clock().UTC()
-		ok := ctx.Err() == nil && !now.Before(last) && now.Before(until) && h.current(now) && originalMaintenanceAccessMatches(h.basis, access, now, 30*time.Minute)
+		ok := ctx.Err() == nil && !now.Before(last) && now.Before(until) && h.current(now)
 		last = now
 		return ok
 	}
@@ -107,7 +115,13 @@ func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMain
 	if resume {
 		open = hosttransport.OpenMaintenanceResume
 	}
-	wire, err := open(ctx, conn, access, h.basis.boot.grant, public, signed)
+	// The certificate authenticates the connection: it must still be valid
+	// when the stream opens.
+	if !originalMaintenanceAccessMatches(h.basis, access, clock().UTC(), 30*time.Minute) {
+		_ = conn.Close()
+		return errVMMaintenanceSession
+	}
+	wire, err := open(ctx, conn, access, h.basis.boot.grant, public, signed, until)
 	if err != nil {
 		return errVMMaintenanceSession
 	}
@@ -148,7 +162,12 @@ func (c *ReadClient) duringOriginalVMMaintenanceStream(ctx context.Context, h *o
 			return c.ObserveBootstrapHostKey(ctx, t)
 		},
 		connect: func(ctx context.Context) (net.Conn, error) {
-			return c.boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.host.Zone, s.host.Instance.Name}, access.ExpiresAt)
+			// The tunnel lives as long as the stream (its context deadline).
+			until, bounded := ctx.Deadline()
+			if !bounded {
+				return nil, errVMMaintenanceSession
+			}
+			return c.boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.host.Zone, s.host.Instance.Name}, until.UTC())
 		},
 	}, work, resume)
 }

@@ -174,7 +174,7 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, runn
 	if err = s.recordRouteBytes(route, until); err != nil {
 		return err
 	}
-	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained)
+	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
 	if err != nil {
 		return s.refuseReceiptCommand()
 	}

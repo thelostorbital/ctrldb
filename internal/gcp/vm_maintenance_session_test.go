@@ -616,7 +616,7 @@ func TestMaintenanceSessionRejectsIdentityDriftBeforeController(t *testing.T) {
 			if fault == "long access" {
 				access.ExpiresAt = f.clock().Add(31 * time.Minute).Truncate(time.Second)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			if fault == "canceled" {
 				cancel()

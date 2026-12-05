@@ -74,6 +74,7 @@ func TestOriginalVMMaintenancePreviewOnlyFinalizesMatchingFreshDraft(t *testing.
 			at := clock()
 			return originalVMMaintenanceRecovery{draft.digest, b.sourceSHA, b.recovery.digest, backupHash([]byte("route")), backupHash([]byte("protection")), at, at.Add(time.Minute)}, nil
 		},
+		host: func(context.Context) error { return nil },
 		compute: func(_ context.Context, draft *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error) {
 			at := clock()
 			return originalVMMaintenanceCompute{draft.digest, backupHash([]byte("instance")), HostDiskCapacityBinding{HostDiskBinding{b.source.host, at, at.Add(time.Minute)}, b.source.boot, b.source.data}, at, at.Add(time.Minute)}, nil

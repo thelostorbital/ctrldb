@@ -339,7 +339,13 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 	previewStarted := time.Now()
 	preview, err := c.ReviewOriginalVMMaintenance(context.Background(), OriginalVMMaintenancePreviewOptions{
 		Directory: b.source.directory, Account: original.Account, Project: original.Project, ApplyOperationID: original.ApplyOperationID,
-		RecoveryOperationID: original.RecoveryOperationID, OperationID: original.OperationID, Action: "restart", WorkloadJSON: input, HostAccess: access})
+		RecoveryOperationID: original.RecoveryOperationID, OperationID: original.OperationID, Action: "restart", WorkloadJSON: input,
+		HostAccess: func(context.Context) (hosttransport.Request, error) {
+			// Issued when the preview reaches its host reads, as production does.
+			issued := access
+			issued.ExpiresAt = time.Now().UTC().Add(4 * time.Minute).Truncate(time.Second)
+			return issued, nil
+		}})
 	t.Log("maintenance preview elapsed:", time.Since(previewStarted))
 	if completed == 0 {
 		if err == nil || len(preview.JSON()) != 0 {

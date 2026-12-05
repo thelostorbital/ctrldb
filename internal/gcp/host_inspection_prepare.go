@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -150,36 +151,65 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 	if now.Before(started) || ctx.Err() != nil || !h.current(now) {
 		return result, errHostInspectionPrepare
 	}
-	until := now.Add(provision.HostInspectionCredentialLifetime)
-	if a.ValidUntil().Before(until) {
-		until = a.ValidUntil()
+	// The stage holds the lock for the whole preview; the administrator
+	// credential is issued inside it only when the preview reaches its host
+	// reads, so the credential's lifetime covers the host work alone.
+	stageUntil := maintenanceEarliestDeadline(now, a.ValidUntil(), now.Add(c.evidenceTTL))
+	if stageUntil.IsZero() {
+		return result, errHostInspectionPrepare
 	}
-	credentialJournal, err := prepareHostInspectionCredentialJournal(o.Directory, h, a, now, until)
-	if err != nil {
-		return result, err
-	}
-	credential, err := c.issueHostInspectionCredential(ctx, credentialJournal, owned.binding)
-	if err != nil {
-		return result, err
-	}
+	var credential hostInspectionCredential
+	var credentialJournal *hostInspectionCredentialJournal
+	// issueErr keeps the issuance failure (for example an uncertain certificate
+	// request that must not be retried) for the operator.
+	var issueErr error
 	var preview OriginalVMMaintenancePreview
-	evidence, err := control.DuringHostInspectionStage(ctx, owned.binding, a, credential.access.ExpiresAt, func(callCtx context.Context) error {
-		if !credential.matches(h, a, c.clock().UTC()) || !journal.unchanged() {
+	evidence, err := control.DuringHostInspectionStage(ctx, owned.binding, a, stageUntil, func(callCtx context.Context) error {
+		if !journal.unchanged() {
 			return errHostInspectionPrepare
 		}
+		issue := func(issueCtx context.Context) (hosttransport.Request, error) {
+			at := c.clock().UTC()
+			until := at.Add(provision.HostInspectionCredentialLifetime)
+			if a.ValidUntil().Before(until) {
+				until = a.ValidUntil()
+			}
+			if credentialJournal != nil || !journal.unchanged() {
+				return hosttransport.Request{}, errHostInspectionPrepare
+			}
+			j, err := prepareHostInspectionCredentialJournal(o.Directory, h, a, at, until)
+			if err != nil {
+				issueErr = err
+				return hosttransport.Request{}, err
+			}
+			credentialJournal = j
+			issued, err := c.issueHostInspectionCredential(issueCtx, j, owned.binding)
+			if err != nil {
+				issueErr = err
+				return hosttransport.Request{}, err
+			}
+			if !issued.matches(h, a, c.clock().UTC()) {
+				return hosttransport.Request{}, errHostInspectionPrepare
+			}
+			credential = issued
+			return issued.access, nil
+		}
 		var readErr error
-		preview, readErr = c.ReviewOriginalVMMaintenance(withFreshReads(callCtx), OriginalVMMaintenancePreviewOptions{Directory: o.Directory, Account: h.review.Account, Project: h.review.Project, ApplyOperationID: h.review.ApplyOperationID, RecoveryOperationID: o.RecoveryOperationID, OperationID: o.OperationID, Action: o.Action, WorkloadJSON: o.WorkloadJSON, HostAccess: credential.access})
+		preview, readErr = c.ReviewOriginalVMMaintenance(withFreshReads(callCtx), OriginalVMMaintenancePreviewOptions{Directory: o.Directory, Account: h.review.Account, Project: h.review.Project, ApplyOperationID: h.review.ApplyOperationID, RecoveryOperationID: o.RecoveryOperationID, OperationID: o.OperationID, Action: o.Action, WorkloadJSON: o.WorkloadJSON, HostAccess: issue})
 		return readErr
 	})
 	now = c.clock().UTC()
-	if err != nil || ctx.Err() != nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() {
+	if issueErr != nil {
+		return result, issueErr
+	}
+	if err != nil || ctx.Err() != nil || credentialJournal == nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() {
 		return result, errHostInspectionPrepare
 	}
 	maintenance, err := readOriginalVMMaintenanceHistory(o.Directory, preview.JSON(), now)
 	if err != nil || !preparedVMPreviewMatches(maintenance, preview, now) || maintenance.review.OperationID != o.OperationID || maintenance.review.RecoveryOperationID != o.RecoveryOperationID || maintenance.review.Action != o.Action {
 		return result, errHostInspectionPrepare
 	}
-	until = maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
+	until := maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
 	if until.IsZero() {
 		return result, errHostInspectionPrepare
 	}

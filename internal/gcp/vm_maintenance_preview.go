@@ -25,7 +25,12 @@ type OriginalVMMaintenancePreviewOptions struct {
 	Account, Project, ApplyOperationID, RecoveryOperationID, OperationID string
 	Action                                                               string
 	WorkloadJSON                                                         []byte
-	HostAccess                                                           hosttransport.Request
+	// HostAccess issues the short-lived host credential. The preview calls it
+	// once, after the slow priced and recovery reads and just before the
+	// compute and authenticated host reads, so the credential's few minutes
+	// cover only the host work (live timings: the provider reads alone took
+	// over five minutes, longer than the credential lives).
+	HostAccess func(context.Context) (hosttransport.Request, error)
 }
 
 // The result is inspectable consent material, not an approval, owner or host
@@ -105,7 +110,9 @@ func (v OriginalVMMaintenancePreview) PrepareApproval(operation, account, approv
 }
 
 type vmMaintenancePreviewReads struct {
-	recovery   func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceRecovery, error)
+	recovery func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceRecovery, error)
+	// host obtains host access after recovery and before compute.
+	host       func(context.Context) error
 	compute    func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error)
 	quiescence func(context.Context, *diskGrowthBasis) (originalVMMaintenanceQuiescence, error)
 }
@@ -115,7 +122,7 @@ func observeOriginalVMMaintenancePreview(ctx context.Context, b *diskGrowthBasis
 		return OriginalVMMaintenancePreview{}, errVMMaintenancePreview
 	}
 	if ctx == nil || ctx.Err() != nil || b == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
-		reads.recovery == nil || reads.compute == nil || reads.quiescence == nil {
+		reads.recovery == nil || reads.host == nil || reads.compute == nil || reads.quiescence == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -143,6 +150,9 @@ func observeOriginalVMMaintenancePreview(ctx context.Context, b *diskGrowthBasis
 	}
 	recovery, err := reads.recovery(ctx, draft)
 	if err != nil || !current() || !recovery.current(draft, last) {
+		return fail()
+	}
+	if err := reads.host(ctx); err != nil || !current() || !recovery.current(draft, last) {
 		return fail()
 	}
 	compute, err := reads.compute(ctx, draft)
@@ -242,7 +252,7 @@ func (c *ReadClient) ReviewOriginalVMMaintenance(ctx context.Context, o Original
 		!b.current(started) || o.OperationID == o.ApplyOperationID || o.OperationID == o.RecoveryOperationID {
 		return fail()
 	}
-	if !originalMaintenanceHostAccessMatches(b, o.HostAccess, started) {
+	if o.HostAccess == nil {
 		return fail()
 	}
 	if _, err := checkGrowthMonthlyWorkload(b.source, input.Workload, input.Month, started); err != nil {
@@ -252,11 +262,24 @@ func (c *ReadClient) ReviewOriginalVMMaintenance(ctx context.Context, o Original
 	if err != nil || ctx.Err() != nil || !cost.current(b, c.clock().UTC()) {
 		return fail()
 	}
+	var access hosttransport.Request
+	issued := false
 	result, err := observeOriginalVMMaintenancePreview(ctx, b, o.OperationID, o.Action, cost, c.clock, c.evidenceTTL, vmMaintenancePreviewReads{
 		recovery: c.readOriginalVMMaintenanceRecovery,
-		compute:  c.readOriginalVMMaintenanceCompute,
+		host: func(ctx context.Context) error {
+			got, err := o.HostAccess(ctx)
+			if err != nil || issued || !originalMaintenanceHostAccessMatches(b, got, c.clock().UTC()) {
+				return errVMMaintenancePreview
+			}
+			access, issued = got, true
+			return nil
+		},
+		compute: c.readOriginalVMMaintenanceCompute,
 		quiescence: func(ctx context.Context, b *diskGrowthBasis) (originalVMMaintenanceQuiescence, error) {
-			return c.readOriginalVMMaintenanceQuiescence(ctx, b, o.HostAccess)
+			if !issued {
+				return originalVMMaintenanceQuiescence{}, errVMMaintenancePreview
+			}
+			return c.readOriginalVMMaintenanceQuiescence(ctx, b, access)
 		},
 	})
 	finished := c.clock().UTC()

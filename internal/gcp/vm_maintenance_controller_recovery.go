@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
@@ -144,9 +145,22 @@ func (s *maintenanceControllerSession) recordProviderBoundary(proof vmmaintenanc
 // host session. Its input is the authenticated bridge already acknowledged by
 // that host. The total byte cap covers the bridge read plus both home/DR copies.
 // It grants no VM mutation and leaves the host fence intact on every failure.
-func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, running, retained []byte, maxBytes int64, until time.Time) error {
-	if s == nil || c == nil || c.clock == nil || c.boundary == nil || maxBytes <= 0 || maxBytes > 1<<40 {
+// The signed host request lives two minutes; these provider reads take
+// several at live provider speed, so it is renewed in the background while
+// each read runs and before each exchange (live restart a97e789b).
+func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owner *control.DeploymentOwnership, running, retained []byte, maxBytes int64) error {
+	if s == nil || c == nil || c.clock == nil || c.boundary == nil || owner == nil || maxBytes <= 0 || maxBytes > 1<<40 {
 		return s.refuseReceiptCommand()
+	}
+	renewed := func(stage string) (time.Time, error) {
+		if err := s.refreshRestartIfNeeded(owner); err != nil {
+			return time.Time{}, s.refuseAt(stage + " > request renewal")
+		}
+		until := s.restartDeadline()
+		if until.IsZero() {
+			return time.Time{}, s.refuseAt(stage + " > deadline")
+		}
+		return until, nil
 	}
 	s.mu.Lock()
 	if !s.current() || s.bridged == nil || s.pitrBytes != nil || s.bridged.Bridge.Size <= 0 || s.bridged.Bridge.Size >= maxBytes {
@@ -160,26 +174,74 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, runn
 	if err != nil {
 		return s.refuseAt("PITR byte verifier")
 	}
-	pitr, err := verifier.VerifyPITRBytes(s.ctx, input)
-	if err != nil {
+	var pitr hostoperation.PITRByteVerification
+	if err := s.whileRenewing(owner, func() (err error) { pitr, err = verifier.VerifyPITRBytes(s.ctx, input); return err }); err != nil {
 		return s.refuseAt("PITR bytes")
+	}
+	until, err := renewed("PITR bytes exchange")
+	if err != nil {
+		return err
 	}
 	if err = s.recordPITRBytes(pitr, until); err != nil {
 		return s.refuseAt("PITR bytes exchange")
 	}
-	route, err := c.verifyOriginalVMMaintenanceRouteBytes(s.ctx, h, input, pitr, maxBytes-input.Bridge.Size)
-	if err != nil {
-		return s.refuseAt("route bytes", err)
+	var route vmmaintenance.RouteBytes
+	var routeErr error
+	if err := s.whileRenewing(owner, func() error {
+		route, routeErr = c.verifyOriginalVMMaintenanceRouteBytes(s.ctx, h, input, pitr, maxBytes-input.Bridge.Size)
+		return routeErr
+	}); err != nil {
+		return s.refuseAt("route bytes", routeErr)
+	}
+	if until, err = renewed("route bytes exchange"); err != nil {
+		return err
 	}
 	if err = s.recordRouteBytes(route, until); err != nil {
 		return s.refuseAt("route bytes exchange")
 	}
-	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
-	if err != nil {
+	var boundary vmmaintenance.ProviderBoundary
+	if err := s.whileRenewing(owner, func() (err error) {
+		boundary, err = c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
+		return err
+	}); err != nil {
 		return s.refuseAt("provider check before host stop")
+	}
+	if until, err = renewed("provider check exchange"); err != nil {
+		return err
 	}
 	if err = s.recordProviderBoundary(boundary, until); err != nil {
 		return s.refuseAt("provider check exchange")
 	}
 	return nil
+}
+
+// whileRenewing runs read while a background loop renews the signed host
+// request before it expires (it is renewed only with under 45 s left). The
+// read uses no host exchange; renewals are host exchanges serialized by the
+// session mutex. A failed renewal consumes the session; read's error wins.
+func (s *maintenanceControllerSession) whileRenewing(owner *control.DeploymentOwnership, read func() error) error {
+	stop := make(chan struct{})
+	renewal := make(chan error, 1)
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				renewal <- nil
+				return
+			case <-ticker.C:
+				if err := s.refreshRestartIfNeeded(owner); err != nil {
+					renewal <- err
+					return
+				}
+			}
+		}
+	}()
+	err := read()
+	close(stop)
+	if renewErr := <-renewal; err == nil && renewErr != nil {
+		return renewErr
+	}
+	return err
 }

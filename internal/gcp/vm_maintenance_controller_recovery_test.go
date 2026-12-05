@@ -82,7 +82,7 @@ func TestMaintenanceRecoveryCommandsBindEvidenceBeforeServiceStop(t *testing.T) 
 				case "canceled":
 					cancel()
 				case "missing provider client":
-					return s.verifyRecoveryForStop(nil, nil, nil, 0, s.requestUntil)
+					return s.verifyRecoveryForStop(nil, nil, nil, nil, 0)
 				}
 				if err := s.recordPITRBytes(pitr, s.requestUntil); err != nil {
 					return err
@@ -151,7 +151,7 @@ func TestMaintenanceJournalAcknowledgementRejectsMalformedEvidence(t *testing.T)
 		t.Fatal("valid acknowledgement rejected")
 	}
 	var missing *maintenanceControllerSession
-	if missing.recordPITRBytes(hostoperation.PITRByteVerification{}, time.Now().UTC()) == nil || missing.recordRouteBytes(vmmaintenance.RouteBytes{}, time.Now().UTC()) == nil || missing.recordProviderBoundary(vmmaintenance.ProviderBoundary{}, time.Now().UTC()) == nil || missing.verifyRecoveryForStop(nil, nil, nil, 0, time.Now().UTC()) == nil {
+	if missing.recordPITRBytes(hostoperation.PITRByteVerification{}, time.Now().UTC()) == nil || missing.recordRouteBytes(vmmaintenance.RouteBytes{}, time.Now().UTC()) == nil || missing.recordProviderBoundary(vmmaintenance.ProviderBoundary{}, time.Now().UTC()) == nil || missing.verifyRecoveryForStop(nil, nil, nil, nil, 0) == nil {
 		t.Fatal("missing session accepted")
 	}
 }

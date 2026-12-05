@@ -275,10 +275,13 @@ func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, own
 	if err := s.refreshRestartIfNeeded(owner); err != nil {
 		return err
 	}
-	if err := s.verifyRecoveryForStop(c, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes, s.restartDeadline()); err != nil {
+	if err := s.verifyRecoveryForStop(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
 		return err
 	}
 	for _, stage := range []func(time.Time) error{s.stopServices, s.stopEngine, s.finishStoppedHost} {
+		if err := s.refreshRestartIfNeeded(owner); err != nil {
+			return err
+		}
 		if err := stage(s.restartDeadline()); err != nil {
 			return err
 		}

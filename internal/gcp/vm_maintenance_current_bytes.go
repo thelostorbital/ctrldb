@@ -160,12 +160,15 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 	if !h.current(started) || !receipt.Matches(input, started) {
 		return fail()
 	}
-	refuse := func(stage string) (OriginalVMMaintenanceRouteBytes, error) {
+	refuse := func(stage string, cause ...error) (OriginalVMMaintenanceRouteBytes, error) {
+		for _, c := range cause {
+			stage = refusalStage(stage, c)
+		}
 		return OriginalVMMaintenanceRouteBytes{}, refusalError{errVMMaintenanceCurrentBytes, stage}
 	}
 	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
 	if err != nil || len(first.pairs) == 0 {
-		return refuse("first route read")
+		return refuse("first route read", err)
 	}
 	proof, err := verifyCurrentMaintenanceRouteBytes(ctx, first, h.review.Account, h.review.Project, maxBytes, c.clock,
 		func(ctx context.Context, target backupObjectReadTarget) (backupObjectDigest, error) {
@@ -178,7 +181,7 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 	now := c.clock().UTC()
 	switch {
 	case err != nil:
-		return refuse("second route read")
+		return refuse("second route read", err)
 	case ctx.Err() != nil || !now.Before(proof.ValidUntil):
 		return refuse("route proof expired")
 	case !h.current(now):

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -60,26 +61,27 @@ func maintenanceCurrentMetadata(snapshot growthStorageSnapshot, target growthSto
 
 func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVMMaintenanceHistory, input hostoperation.PITRVerificationInput,
 	receipt hostoperation.PITRByteVerification, clock func() time.Time, ttl time.Duration, read maintenanceCurrentRouteReads) (CurrentVMMaintenanceRouteObservation, error) {
-	fail := func() (CurrentVMMaintenanceRouteObservation, error) {
-		return CurrentVMMaintenanceRouteObservation{}, errVMMaintenanceCurrentRouteRead
+	// Refusals are numbered in source order ("step N"), fixed text only.
+	fail := func(step int) (CurrentVMMaintenanceRouteObservation, error) {
+		return CurrentVMMaintenanceRouteObservation{}, refusalError{errVMMaintenanceCurrentRouteRead, fmt.Sprintf("step %d", step)}
 	}
 	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
 		read.homeStorage == nil || read.homeMetadata == nil || read.drStorage == nil || read.drMetadata == nil {
-		return fail()
+		return fail(1)
 	}
 	started := clock().UTC()
 	if !h.current(started) || !receipt.Matches(input, started) || input.Bridge.ObservedAt.Before(input.Window.ObservedAt) {
-		return fail()
+		return fail(2)
 	}
 	s, r := h.basis.source, h.basis.recovery
 	desired, err := host.RenderProvisionedPBMStorage(h.basis.protection.Home.Configuration)
 	if err != nil || !h.current(clock().UTC()) {
-		return fail()
+		return fail(3)
 	}
 	homeTarget := r.storageTarget(s)
 	drBucket, err := s.originalBackupBucket("dr-backup")
 	if err != nil || drBucket.Identity.Name == homeTarget.Bucket || drBucket.Identity.Project != s.inputs.Project {
-		return fail()
+		return fail(4)
 	}
 	drTarget := growthStorageTarget{retentionStorageTarget: retentionStorageTarget{Account: s.inputs.Account, Project: s.inputs.Project,
 		ProjectNumber: s.number, Bucket: drBucket.Identity.Name, Generation: strconv.FormatInt(drBucket.Generation, 10),
@@ -87,7 +89,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	if !homeTarget.valid() || !drTarget.valid() || input.Completed.ConfigurationSHA256 != desired.SHA256() ||
 		receipt.Bucket != homeTarget.Bucket || receipt.Object != homeTarget.Prefix+input.Bridge.File ||
 		receipt.ObservedAt.Before(input.Bridge.ObservedAt) {
-		return fail()
+		return fail(5)
 	}
 	until := started.Add(ttl)
 	for _, bound := range []time.Time{h.review.ValidUntil, r.validUntil, receipt.ValidUntil} {
@@ -96,7 +98,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 		}
 	}
 	if !started.Before(until) {
-		return fail()
+		return fail(6)
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
@@ -108,72 +110,72 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 		return ok
 	}
 	if !current() {
-		return fail()
+		return fail(7)
 	}
 	metadataName := strings.TrimSuffix(homeTarget.Prefix, "/") + "/" + input.Completed.Name + ".pbm.json"
 	homeBefore, err := read.homeStorage(ctx, homeTarget)
 	if err != nil || !current() {
-		return fail()
+		return fail(8)
 	}
 	homeObject, err := maintenanceCurrentMetadata(homeBefore, homeTarget, metadataName, clock().UTC())
 	if err != nil || !current() {
-		return fail()
+		return fail(9)
 	}
 	homeMetadata, err := read.homeMetadata(ctx, homeObject)
 	if err != nil || !current() {
 		clear(homeMetadata)
-		return fail()
+		return fail(10)
 	}
 	defer clear(homeMetadata)
 	homeRoute, err := selectCurrentMaintenanceRoute(homeBefore, homeTarget, homeMetadata, input, receipt,
 		desired.SHA256(), r.replica, r.review.Source.Member, started)
 	if err != nil || !current() {
-		return fail()
+		return fail(11)
 	}
 	homeAfter, err := read.homeStorage(ctx, homeTarget)
 	if err != nil || !current() {
-		return fail()
+		return fail(12)
 	}
 	secondHome, err := selectCurrentMaintenanceRoute(homeAfter, homeTarget, homeMetadata, input, receipt,
 		desired.SHA256(), r.replica, r.review.Source.Member, started)
 	if err != nil || !sameGrowthRecord(homeRoute, secondHome) || !current() {
-		return fail()
+		return fail(13)
 	}
 	drBefore, err := read.drStorage(ctx, drTarget)
 	if err != nil || !current() {
-		return fail()
+		return fail(14)
 	}
 	drObject, ok := maintenanceDRRoute(drBefore, drTarget, homeRoute.Home, metadataName, clock().UTC())
 	if !ok || !current() {
-		return fail()
+		return fail(15)
 	}
 	drMetadata, err := read.drMetadata(ctx, drObject)
 	drMatches := len(drMetadata) > 0 && len(drMetadata) <= 1<<20 && backupHash(drMetadata) == homeRoute.Home.MetadataSHA256
 	clear(drMetadata)
 	if err != nil || !drMatches || !current() {
-		return fail()
+		return fail(16)
 	}
 	drAfter, err := read.drStorage(ctx, drTarget)
 	if err != nil || !sameGrowthRecord(drBefore, drAfter) || !current() {
-		return fail()
+		return fail(17)
 	}
 	secondDRObject, ok := maintenanceDRRoute(drAfter, drTarget, homeRoute.Home, metadataName, clock().UTC())
 	if !ok || secondDRObject != drObject || !current() {
-		return fail()
+		return fail(18)
 	}
 	homeFinal, err := read.homeStorage(ctx, homeTarget)
 	if err != nil || !current() {
-		return fail()
+		return fail(19)
 	}
 	thirdHome, err := selectCurrentMaintenanceRoute(homeFinal, homeTarget, homeMetadata, input, receipt,
 		desired.SHA256(), r.replica, r.review.Source.Member, started)
 	if err != nil || !sameGrowthRecord(homeRoute, thirdHome) || !current() {
-		return fail()
+		return fail(20)
 	}
 	homeRaw, homeErr := json.Marshal(homeRoute)
 	drRaw, drErr := json.Marshal(drAfter)
 	if homeErr != nil || drErr != nil || !current() {
-		return fail()
+		return fail(21)
 	}
 	drObjects := make(map[string]RestoreObject, len(drAfter.Objects))
 	for _, object := range drAfter.Objects {
@@ -183,7 +185,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	for _, home := range homeRoute.Home.Files {
 		dr, found := drObjects[home.Name]
 		if !found || home.Name != dr.Name || home.Size != dr.Size || home.CRC32C != dr.CRC32C {
-			return fail()
+			return fail(22)
 		}
 		pairs = append(pairs, maintenanceBytePair{Home: home, DR: dr})
 	}

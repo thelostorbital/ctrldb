@@ -131,7 +131,9 @@ func TestMaintenancePowerDispatchIsOwnedJournaledAndSingleUse(t *testing.T) {
 				source.h.review.Action = "restart"
 			}
 			f := source.forOperation(t, fmt.Sprintf("op-%016x", index+800))
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			// Long enough for the fixture's commands, which run to the signed
+			// request's two-minute deadline; the stream ends with this context.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			var session *maintenanceControllerSession
 			calls, afterCalls := 0, 0

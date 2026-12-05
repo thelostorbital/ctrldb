@@ -54,6 +54,11 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 	// A session alone ends with its credential (bound below once issued); a
 	// restart continues after the preparation stream for up to 30 minutes.
 	until := started.Add(30 * time.Minute)
+	// The session never claims more time than its caller's context allows:
+	// its commands and the host stream end together.
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(until) {
+		until = deadline.UTC()
+	}
 	for _, bound := range []time.Time{approval.ValidUntil(), h.basis.recovery.validUntil} {
 		if bound.Before(until) {
 			until = bound

@@ -215,7 +215,14 @@ func runHostInspectionPreparationSDK(t *testing.T, b *diskGrowthBasis, original 
 		if err != nil || review.OperationID != options.OperationID || review.Action != "restart" {
 			t.Fatal("prepared review", err)
 		}
-		if _, err := result.Preview.PrepareApproval(options.OperationID, original.Account, backupHash(result.Preview.JSON()), original.Environment, c.clock().UTC()); err != nil {
+		// Approve the saved review as the CLI does (provisioning_vm_review.go):
+		// consent does not need the review's one-minute evidence to still be
+		// fresh; execution re-reads everything (owner decision 2026-12-05).
+		digest, err := review.SHA256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := control.PrepareVMMaintenanceApproval(result.Preview.JSON(), options.OperationID, original.Account, digest, original.Environment, c.clock().UTC()); err != nil {
 			t.Fatal("actual review could not be approved", err)
 		}
 	} else if runErr == nil || result.Released {

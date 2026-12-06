@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 func TestOriginalVMMaintenanceCostKeepsAllModeledChargesExceptOriginalCompute(t *testing.T) {
@@ -30,7 +31,7 @@ func TestOriginalVMMaintenanceCostKeepsAllModeledChargesExceptOriginalCompute(t 
 	monthly = bindGrowthCostFixture(t, s, monthly, now, time.Hour)
 	got, err := prepareOriginalVMMaintenanceCost(b, monthly, now)
 	if err != nil || !got.current(b, now) || got.current(b, got.cost.ValidUntil) || got.cost.RunningMonthlyMicros != monthly.baselineMicros ||
-		got.cost.RetainedMonthlyMicros >= got.cost.RunningMonthlyMicros || got.cost.ValidUntil.After(now.Add(30*time.Minute)) {
+		got.cost.RetainedMonthlyMicros >= got.cost.RunningMonthlyMicros || got.cost.ValidUntil.After(now.Add(provision.VMMaintenanceReviewValidity)) {
 		t.Fatal("modeled maintenance cost missing or outlived quote", err)
 	}
 	var retained struct {

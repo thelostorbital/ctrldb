@@ -181,6 +181,13 @@ func runDeploymentVerifySDK(t *testing.T) {
 			provider.mu.Lock()
 			provider.mode = mode
 			provider.mu.Unlock()
+			if mode == "heartbeat-stale" {
+				// A missing fresh heartbeat is pending while the deployment is
+				// new; observe it an hour after completion instead.
+				saved := c.clock
+				c.clock = func() time.Time { return saved().Add(time.Hour) }
+				defer func() { c.clock = saved }()
+			}
 			started := time.Now()
 			v, err := c.VerifyDeployment(context.Background(), options)
 			t.Log(mode, "verify elapsed:", time.Since(started), "dr:", v.DRCopy.State, v.DRCopy.Detail, "heartbeat:", v.Heartbeat.State, "alerts:", v.Alerts.State, v.Alerts.Detail, "err:", err)

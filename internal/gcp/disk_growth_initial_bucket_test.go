@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestDiskGrowthOriginalInitialBucketsBindHistoricalCreation(t *testing.T) {
 			}
 			anchor := growthSourceWrite(t, dir, "anchor.json", struct{ Schema string }{"SyntheticSourceV1"})
 			fresh := func() *diskGrowthSource {
-				return &diskGrowthSource{directory: dir, files: map[string][]byte{"anchor.json": anchor}, approval: approval,
+				return &diskGrowthSource{directory: dir, filesMu: &sync.Mutex{}, files: map[string][]byte{"anchor.json": anchor}, approval: approval,
 					number: "123456789", inputs: provision.HostBootstrapInputs{Project: approval.Scope().Project},
 					completion: DeploymentCompletion{CompletedAt: fixedClock().Add(10 * time.Second)}}
 			}

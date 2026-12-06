@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -28,7 +29,12 @@ var growthOperationPattern = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
 // mutation authority. Execution must separately validate recovery, costs,
 // permissions, prior growth, and the current numeric resource incarnations.
 type diskGrowthSource struct {
-	directory     control.StateDirectory
+	directory control.StateDirectory
+	// filesMu guards files between read (which records each original file)
+	// and unchanged (which the restart's request renewal calls while the
+	// provider reads that call read are still running). It is a pointer so a
+	// copied source (with its own cloned files) stays copyable.
+	filesMu       *sync.Mutex
 	files         map[string][]byte
 	sealedRecords *diskGrowthRecordsSeal
 	approval      control.DeploymentApproval
@@ -57,6 +63,11 @@ func (s *diskGrowthSource) read(name string, destination any) bool {
 	if err != nil || !bytes.Equal(canonical, raw) {
 		return false
 	}
+	if s.filesMu == nil {
+		return false
+	}
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
 	if previous, ok := s.files[name]; ok && !bytes.Equal(previous, raw) {
 		return false
 	}
@@ -65,7 +76,12 @@ func (s *diskGrowthSource) read(name string, destination any) bool {
 }
 
 func (s *diskGrowthSource) unchanged() bool {
-	if s == nil || len(s.files) == 0 {
+	if s == nil || s.filesMu == nil {
+		return false
+	}
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	if len(s.files) == 0 {
 		return false
 	}
 	for name, before := range s.files {
@@ -123,7 +139,7 @@ func readDiskGrowthSource(directory control.StateDirectory, operation string, no
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
 		return fail()
 	}
-	s := &diskGrowthSource{directory: directory, files: map[string][]byte{}, diskEvidence: map[string][]byte{}}
+	s := &diskGrowthSource{directory: directory, filesMu: &sync.Mutex{}, files: map[string][]byte{}, diskEvidence: map[string][]byte{}}
 	name := "deployment-approval-" + operation + ".json"
 	raw, err := directory.ReadRecord(name, control.MaxEnvelopeBytes)
 	if err != nil {

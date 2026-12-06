@@ -12,7 +12,7 @@ import (
 
 func TestDiskGrowthRecordEncodingPreservesCanonicalIdentityAndRejectsDrift(t *testing.T) {
 	newSource := func() *diskGrowthSource {
-		return &diskGrowthSource{files: map[string][]byte{
+		return &diskGrowthSource{filesMu: &sync.Mutex{}, files: map[string][]byte{
 			"record.json": []byte(`{"schema":"FictionalRecordV1"}`),
 			"nil.json":    nil, "empty.json": {}, "escaped<&>.json": {0, 255, 1},
 		}}

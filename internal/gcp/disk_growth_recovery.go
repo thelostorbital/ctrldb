@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -55,7 +56,7 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 	if source == nil || !source.unchanged() || !growthOperationPattern.MatchString(operation) || operation == source.approval.Scope().OperationID || !iamValidUTC(now) {
 		return fail()
 	}
-	records := &diskGrowthSource{directory: source.directory, files: map[string][]byte{}}
+	records := &diskGrowthSource{directory: source.directory, filesMu: &sync.Mutex{}, files: map[string][]byte{}}
 	name := "deployment-approval-" + operation + ".json"
 	raw, err := records.directory.ReadRecord(name, control.MaxEnvelopeBytes)
 	if err != nil {

@@ -133,11 +133,12 @@ func (p *retentionPreviewProvider) RoundTrip(r *http.Request) (*http.Response, e
 // completed deployment through the production Go-client boundary: two
 // completed PBM backups, their data and an oplog chunk in the home bucket, a
 // noncurrent and a soft-deleted generation, and the DR copy.
-func runRetentionPreviewSDK(t *testing.T) {
+func runRetentionPreviewSDK(t *testing.T, count int, fault string) {
 	t.Helper()
 	now := time.Now().UTC()
-	// The deployment completed 40 hours ago: its buckets predate every object.
-	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", now.Add(-40*time.Hour).Format(time.RFC3339Nano))
+	// The deployment completed before its oldest backup (one every 6 hours):
+	// its buckets predate every object.
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", now.Add(-40*time.Hour-time.Duration(count)*6*time.Hour).Format(time.RFC3339Nano))
 	dir, op, _ := retentionRecordsFixture(t)
 	records, err := readRetentionRecords(dir, op, now)
 	if err != nil {
@@ -182,8 +183,8 @@ func runRetentionPreviewSDK(t *testing.T) {
 	}
 	prefix := records.prefix
 	var names []string
-	for i := range 2 {
-		start := now.Add(time.Duration(i-2) * 6 * time.Hour).Truncate(time.Second)
+	for i := range count {
+		start := now.Add(time.Duration(i-count) * 6 * time.Hour).Truncate(time.Second)
 		oid := bson.NewObjectIDFromTimestamp(start)
 		var m retentionPBMMetadata
 		m.Type, m.OPID, m.Name, m.Compression, m.Size, m.Uncompressed = "logical", oid.Hex(), "ctrldb-"+oid.Hex(), "s2", 4096, 8192
@@ -195,6 +196,10 @@ func runRetentionPreviewSDK(t *testing.T) {
 		raw, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if fault == "malformed-middle" && i == count/2 {
+			// Consistent size and checksum, unparseable contents.
+			raw = []byte(`{"name":"` + m.Name + `",`)
 		}
 		data := bytes.Repeat([]byte{byte('a' + i)}, 4096)
 		add(home, prefix+"/"+m.Name+"/"+records.replica+"/metadata.json", data, start.Add(30*time.Second), nil)
@@ -217,13 +222,24 @@ func runRetentionPreviewSDK(t *testing.T) {
 	if len(provider.mutations) != 0 {
 		t.Fatal("retention preview sent a mutation", provider.mutations)
 	}
+	if fault == "malformed-middle" {
+		// The first unparseable metadata refuses the preview and stops
+		// dispatching further reads.
+		if err == nil || !strings.Contains(err.Error(), "retention preview step 5") || provider.reads >= count {
+			t.Fatal("malformed metadata accepted, refusal unnamed or reads not stopped", err, provider.reads)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal("retention preview", err)
+	}
+	if elapsed := time.Since(started); elapsed >= observation.MaxEvidenceLifetime {
+		t.Fatal("preview outside its observation", elapsed)
 	}
 	if !report.FreshAt(time.Now()) || report.DeletionAuthorized || len(report.Buckets) != 2 || report.Buckets[0].Name != home.name || report.Buckets[1].Name != dr.name {
 		t.Fatal("report not fresh or not bound to the original pair", report.Buckets)
 	}
-	if len(report.Preview.Backups) != 2 || len(report.Preview.Chunks) != 1 {
+	if len(report.Preview.Backups) != count || len(report.Preview.Chunks) != 1 {
 		t.Fatal("PBM backups and oplog chunk not classified", len(report.Preview.Backups), len(report.Preview.Chunks), report.UnclassifiedLiveObjects)
 	}
 	for _, b := range report.Preview.Backups {
@@ -246,18 +262,24 @@ func runRetentionPreviewSDK(t *testing.T) {
 			t.Fatal("bucket not observed in two complete passes", b.name, provider.bucketGet[b.name], provider.listings[b.name])
 		}
 	}
-	if provider.reads != 2 || provider.pricing != 2 {
+	if provider.reads != count || provider.pricing != 2 {
 		t.Fatal("metadata or catalog reads", provider.reads, provider.pricing)
 	}
 }
 
 func TestRetentionPreviewThroughSDK(t *testing.T) {
-	runRetentionPreviewSDK(t)
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{{"two-backups", 2}, {"400-backups", 400}, {"malformed-middle", 400}} {
+		t.Run(tc.name, func(t *testing.T) { runRetentionPreviewSDK(t, tc.count, tc.name) })
+	}
 }
 
-// The retention preview at live provider speeds: it must finish inside its
-// own ten-minute observation bound.
+// The retention preview of 400 backups at live provider speeds: it must
+// finish inside its own ten-minute observation bound (one metadata read at a
+// time, about 3 s each, would take about 20 minutes).
 func TestRetentionPreviewWithLiveTimingsThroughSDK(t *testing.T) {
 	withLiveTimings(t)
-	runRetentionPreviewSDK(t)
+	runRetentionPreviewSDK(t, 400, "none")
 }

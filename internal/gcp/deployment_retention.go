@@ -294,7 +294,7 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 		}
 	}
 	at := c.clock().UTC()
-	snapshot, unknown, err := classifyRetentionObjects(snapshots[0], r.prefix, r.replica, r.member, at, func(obj retentionObject) ([]byte, error) {
+	snapshot, unknown, err := classifyRetentionObjects(ctx, snapshots[0], r.prefix, r.replica, r.member, at, func(ctx context.Context, obj retentionObject) ([]byte, error) {
 		created, _ := retentionTime(obj.TimeCreated)
 		return c.readRestoreObject(ctx, scope.Account, scope.Project, r.targets[0].Bucket, r.prefix+"/", RestoreObject{Bucket: r.targets[0].Bucket, Name: obj.Name, Size: obj.Size, CRC32C: obj.CRC32C, Generation: obj.Generation, TimeCreated: created})
 	})

@@ -116,7 +116,9 @@ historical-prefix and provider object holds preserve matching candidates.
 
 Only completed, full, single-member logical backups written by the supported
 PBM 2.15.0/MongoDB 8.0.32 shape with s2 compression are classified. Unsupported,
-failed or malformed recognized metadata refuses the preview. Unknown live objects,
+failed or malformed recognized metadata refuses the preview; backup metadata is
+read at most eight objects at a time, and the first refusal stops further reads.
+Unknown live objects,
 historical prefixes, noncurrent generations and soft-deleted generations remain
 outside overdue candidates. Listing is bounded to 10,000 generations per bucket
 and 32 pages per listing; policy classification permits 1,024 backups. Larger

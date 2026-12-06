@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -57,7 +58,7 @@ func TestRetentionMetadataBindsExactObjectAndSupportedPBMShape(t *testing.T) {
 	unknown := data
 	unknown.Name = "historical/unclassified"
 	s.Objects = append(s.Objects, unknown)
-	snap, rest, err := classifyRetentionObjects(s, "staging", "rs0", m.Replsets[0].Node, now, func(retentionObject) ([]byte, error) { return append([]byte(nil), raw...), nil })
+	snap, rest, err := classifyRetentionObjects(context.Background(), s, "staging", "rs0", m.Replsets[0].Node, now, func(context.Context, retentionObject) ([]byte, error) { return append([]byte(nil), raw...), nil })
 	if err != nil || len(snap.Backups) != 1 || snap.Backups[0].Bytes != int64(len(raw))+100 || len(rest) != 1 || rest[0] != unknown.Name {
 		t.Fatal(snap, rest, err)
 	}

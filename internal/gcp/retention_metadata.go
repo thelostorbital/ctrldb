@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/retention"
@@ -176,47 +178,44 @@ func parseRetentionChunk(o retentionObject, prefix, replica string, now time.Tim
 	return retention.Chunk{Name: o.Name, Start: start.UTC(), StartIncrement: uint32(si), End: end.UTC(), EndIncrement: uint32(ei), Bytes: size, ProviderHold: o.held(now)}, nil
 }
 
+// retentionMetadataReads bounds how many PBM metadata objects a retention
+// preview reads at once (coordinator decision under owner delegation, 6 Dec
+// 2026): at live provider speed one read takes about 3 s, so reading the
+// 1,024 allowed backups one at a time could not finish inside the preview's
+// 10-minute observation. Each read keeps its own timeout and identity check.
+const retentionMetadataReads = 8
+
 // classifyRetentionObjects groups only recognized live objects. Unknown names,
 // noncurrent generations and historical prefixes remain outside candidates.
-func classifyRetentionObjects(s retentionStorage, prefix, replica, member string, now time.Time, read func(retentionObject) ([]byte, error)) (retention.Snapshot, []string, error) {
+// Backup metadata is read retentionMetadataReads at a time; the result is the
+// same as reading it in listing order, and the first failed, unsupported or
+// malformed metadata object refuses the whole classification.
+func classifyRetentionObjects(ctx context.Context, s retentionStorage, prefix, replica, member string, now time.Time, read func(context.Context, retentionObject) ([]byte, error)) (retention.Snapshot, []string, error) {
+	return classifyRetentionObjectsWithin(ctx, retentionMetadataReads, s, prefix, replica, member, now, read)
+}
+
+// classifyRetentionObjectsWithin is classifyRetentionObjects with an explicit
+// read limit (tests compare limit 1, in listing order, with the production
+// limit).
+func classifyRetentionObjectsWithin(ctx context.Context, limit int, s retentionStorage, prefix, replica, member string, now time.Time, read func(context.Context, retentionObject) ([]byte, error)) (retention.Snapshot, []string, error) {
 	snapshot := retention.Snapshot{Prefix: prefix, ObservedAt: now, Backups: []retention.Backup{}, Chunks: []retention.Chunk{}}
+	if ctx == nil || ctx.Err() != nil || limit < 1 || read == nil {
+		return snapshot, nil, errRetention
+	}
 	unknown := []string{}
 	consumed := map[string]bool{}
+	// First, in listing order: recognized metadata objects (at most 1,024
+	// backups) and PITR chunks. No metadata is read yet.
+	var metadata []retentionObject
 	for _, o := range s.Objects {
 		if !o.live() || !strings.HasPrefix(o.Name, prefix+"/") {
 			continue
 		}
 		if restoreMetadataName.MatchString(o.Name) && !strings.Contains(strings.TrimPrefix(o.Name, prefix+"/"), "/") {
-			if len(snapshot.Backups) >= 1024 {
+			if len(metadata) >= 1024 {
 				return snapshot, nil, errRetention
 			}
-			raw, err := read(o)
-			if err != nil {
-				return snapshot, nil, err
-			}
-			b, err := parseRetentionMetadata(raw, o, s.Bucket, prefix, replica, member, now)
-			clear(raw)
-			if err != nil {
-				return snapshot, nil, err
-			}
-			dataObjects := 0
-			for _, data := range s.Objects {
-				if data.live() && strings.HasPrefix(data.Name, prefix+"/"+b.Name+"/") {
-					n, _ := strconv.ParseInt(data.Size, 10, 64)
-					if b.Bytes > math.MaxInt64-n {
-						return snapshot, nil, errRetention
-					}
-					b.Bytes += n
-					b.ProviderHold = b.ProviderHold || data.held(now)
-					consumed[data.Name] = true
-					dataObjects++
-				}
-			}
-			if dataObjects == 0 {
-				return snapshot, nil, errRetention
-			}
-			snapshot.Backups = append(snapshot.Backups, b)
-			consumed[o.Name] = true
+			metadata = append(metadata, o)
 		} else if strings.HasPrefix(o.Name, prefix+"/pbmPitr/") {
 			chunk, err := parseRetentionChunk(o, prefix, replica, now)
 			if err != nil {
@@ -226,12 +225,108 @@ func classifyRetentionObjects(s retentionStorage, prefix, replica, member string
 			consumed[o.Name] = true
 		}
 	}
+	backups, err := readRetentionBackups(ctx, limit, metadata, s.Bucket, prefix, replica, member, now, read)
+	if err != nil {
+		return snapshot, nil, err
+	}
+	// Then, again in listing order, each backup with its data objects.
+	for i, b := range backups {
+		dataObjects := 0
+		for _, data := range s.Objects {
+			if data.live() && strings.HasPrefix(data.Name, prefix+"/"+b.Name+"/") {
+				n, _ := strconv.ParseInt(data.Size, 10, 64)
+				if b.Bytes > math.MaxInt64-n {
+					return snapshot, nil, errRetention
+				}
+				b.Bytes += n
+				b.ProviderHold = b.ProviderHold || data.held(now)
+				consumed[data.Name] = true
+				dataObjects++
+			}
+		}
+		if dataObjects == 0 {
+			return snapshot, nil, errRetention
+		}
+		snapshot.Backups = append(snapshot.Backups, b)
+		consumed[metadata[i].Name] = true
+	}
 	for _, o := range s.Objects {
 		if o.live() && !consumed[o.Name] {
 			unknown = append(unknown, o.Name)
 		}
 	}
 	return snapshot, unknown, nil
+}
+
+// readRetentionBackups reads and parses every metadata object, at most limit
+// at a time, and returns the backups in the objects' order. The first failure
+// cancels the reads in flight and stops further dispatch; no partial result is
+// returned.
+func readRetentionBackups(ctx context.Context, limit int, objects []retentionObject, bucket, prefix, replica, member string, now time.Time, read func(context.Context, retentionObject) ([]byte, error)) ([]retention.Backup, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu      sync.Mutex
+		next    int
+		failure error
+		backups = make([]retention.Backup, len(objects))
+	)
+	// take returns the next object to read, or false once every object was
+	// dispatched or a read failed.
+	take := func() (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if failure != nil || next >= len(objects) || ctx.Err() != nil {
+			return 0, false
+		}
+		next++
+		return next - 1, true
+	}
+	fail := func(err error) {
+		mu.Lock()
+		if failure == nil {
+			failure = err
+		}
+		mu.Unlock()
+		cancel()
+	}
+	var wg sync.WaitGroup
+	for range min(limit, len(objects)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i, ok := take()
+				if !ok {
+					return
+				}
+				raw, err := read(ctx, objects[i])
+				if err != nil {
+					fail(err)
+					return
+				}
+				b, err := parseRetentionMetadata(raw, objects[i], bucket, prefix, replica, member, now)
+				clear(raw)
+				if err != nil {
+					fail(err)
+					return
+				}
+				mu.Lock()
+				backups[i] = b
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	if failure != nil {
+		return nil, failure
+	}
+	if ctx.Err() != nil || next != len(objects) {
+		return nil, errRetention
+	}
+	return backups, nil
 }
 
 func sameRetentionStorage(a, b retentionStorage) bool {

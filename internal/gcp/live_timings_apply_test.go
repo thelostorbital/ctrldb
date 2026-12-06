@@ -28,7 +28,7 @@ func TestApplyApprovedDeploymentHostStagesWithLiveTimingsThroughSDK(t *testing.T
 }
 
 // runApplyWithLiveTimings runs the complete public apply with production
-// evidence lifetimes and Policy Troubleshooter pacing. With liveFrom empty
+// evidence lifetimes (and, at live speed throughout, Troubleshooter pacing). With liveFrom empty
 // every provider call of the apply is at live speed; otherwise calls answer
 // instantly until the stage liveFrom starts.
 func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
@@ -51,9 +51,14 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 			t.Fatal("live timings must use the production evidence lifetimes", f.Client.evidenceTTL, f.Client.pricingTTL)
 		}
 		// Production paces Troubleshooter requests; the composite fake lifts it.
-		unpaced := sharedTroubleshooterPacer
-		sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
-		t.Cleanup(func() { sharedTroubleshooterPacer = unpaced })
+		// Only an apply at live speed throughout keeps the production pacing:
+		// instantly answered stages burst far above any live request rate, and
+		// the shared pacer cannot be swapped while workers read it.
+		if liveFrom == "" {
+			unpaced := sharedTroubleshooterPacer
+			sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
+			t.Cleanup(func() { sharedTroubleshooterPacer = unpaced })
+		}
 		began := time.Now()
 		stageBegan := began
 		if liveFrom == "" {

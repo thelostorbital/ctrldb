@@ -358,8 +358,8 @@ func backupAccessStep(step int, err error) error {
 // stagedStep is stagedError for the named step of a read whose error text
 // callers rely on: a nested name, a deadline, or a read failure's fixed kind
 // and source.
-func stagedStep(read string, step int, err error) error {
-	stage := refusalStage(fmt.Sprintf("%s step %d", read, step), err)
+func stagedStep(name string, step int, err error) error {
+	stage := refusalStage(fmt.Sprintf("%s step %d", name, step), err)
 	var read *ReadError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

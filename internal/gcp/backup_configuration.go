@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -59,52 +61,85 @@ func validateBackupConfiguration(r BackupConfigurationRequest) error {
 }
 
 func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, common commandContext, r BackupDenyRequest, original control.BucketDescriptor, uid string, started time.Time) (backupConfigurationBucket, error) {
+	// Refusals are numbered in source order ("backup bucket step N"). A failed
+	// read stays errBackupDeny; only its fixed kind, source or deadline nests.
 	var result backupConfigurationBucket
+	fail := func(step int, err error) (backupConfigurationBucket, error) {
+		return backupConfigurationBucket{}, stagedStep("backup bucket", step, err)
+	}
+	denied := func(step int, err error) (backupConfigurationBucket, error) {
+		return backupConfigurationBucket{}, backupDenyStep("backup bucket", step, err)
+	}
 	target, err := backupTarget(r)
 	if err != nil {
-		return result, err
+		return fail(1, err)
 	}
 	raw, err := client.readBackupBucketMetadata(ctx, common, target.bucket)
 	if err != nil {
-		return result, errBackupDeny
+		return denied(2, err)
 	}
 	result.Bucket, err = compareBackupBucket(raw, r, original, client.clock().UTC())
 	if err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(3, err)
 	}
 	result.Bucket.ObservedAt = started
 	raw, err = client.readBackupBucketPolicy(ctx, common, target.bucket)
 	if err != nil {
-		return backupConfigurationBucket{}, errBackupDeny
+		return denied(4, err)
 	}
 	result.IAMEtag, result.IAMSHA256, err = compareBackupIAM(raw, r)
 	if err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(5, err)
 	}
 	if err := client.verifyBackupWriterAccount(ctx, common, r.Writer); err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(6, err)
 	}
 	if err := client.verifyBackupWriterKeys(ctx, common, r.Writer.Email); err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(7, err)
 	}
 	tags, err := client.observeBackupTags(ctx, common, r)
 	if err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(8, err)
 	}
 	policy, err := RenderBackupDenyPolicy(r)
 	if err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(9, err)
 	}
 	raw, err = client.readBackupDenyPolicy(ctx, common, r.PolicyID)
 	if err != nil {
-		return backupConfigurationBucket{}, errBackupDeny
+		return denied(10, err)
 	}
 	result.Deny, err = policy.Compare(raw, uid, client.clock().UTC())
 	if err != nil {
-		return backupConfigurationBucket{}, err
+		return fail(11, err)
 	}
 	result.Deny.Tags, result.Deny.ObservedAt = tags, started
 	return result, nil
+}
+
+// backupDenyStep names a refusal whose caller-visible error stays errBackupDeny
+// while the failed read's fixed kind, source or deadline nests in the name.
+func backupDenyStep(name string, step int, cause error) error {
+	named, _ := stagedStep(name, step, cause).(stagedError)
+	return stagedError{errBackupDeny, named.stage}
+}
+
+// backupContextStep names a configuration refusal and, when the observation's
+// context has ended, whether it was its deadline, a cancellation or a lapsed
+// ownership proof (all fixed text set in code).
+func backupContextStep(ctx context.Context, step int, err error) error {
+	named, _ := stagedStep("backup configuration", step, err).(stagedError)
+	stage := named.stage
+	switch {
+	case ctx.Err() == nil:
+	case strings.HasPrefix(context.Cause(ctx).Error(), "ownership proof lapsed"):
+		stage += " > context: ownership proof lapsed"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		stage += " > context: deadline"
+	default:
+		stage += " > context: canceled"
+	}
+	return stagedError{err, stage}
 }
 
 // ObserveBackupConfiguration requires two matching complete observations within
@@ -136,15 +171,15 @@ func (client *ReadClient) ObserveBackupConfiguration(ctx context.Context, accoun
 		snapshot := backupConfigurationSnapshot{ManifestSHA256: c.Revision()}
 		snapshot.Home, err = client.readBackupConfigurationBucket(ctx, common, r.Home, r.HomeBucket, r.HomePolicyUID, started)
 		if err != nil {
-			return BackupConfigurationObservation{}, stagedStep("backup configuration", 4, err)
+			return BackupConfigurationObservation{}, backupContextStep(ctx, 4, err)
 		}
 		snapshot.DR, err = client.readBackupConfigurationBucket(ctx, common, r.DR, r.DRBucket, r.DRPolicyUID, started)
 		if err != nil {
-			return BackupConfigurationObservation{}, stagedStep("backup configuration", 5, err)
+			return BackupConfigurationObservation{}, backupContextStep(ctx, 5, err)
 		}
 		snapshot.AuditSHA256, err = client.readBackupAuditSnapshot(ctx, common)
 		if err != nil {
-			return BackupConfigurationObservation{}, stagedStep("backup configuration", 6, err)
+			return BackupConfigurationObservation{}, backupContextStep(ctx, 6, err)
 		}
 		if i > 0 && snapshot != previous {
 			return BackupConfigurationObservation{}, stagedStep("backup configuration", 7, errBackupDeny)

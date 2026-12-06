@@ -82,33 +82,37 @@ func backupTagDates(fields map[string]string, now time.Time) bool {
 }
 
 func (client *ReadClient) observeBackupTags(ctx context.Context, common commandContext, r BackupDenyRequest) (BackupTagObservation, error) {
+	// Refusals are numbered in source order ("backup tags step N").
+	fail := func(step int, err error) (BackupTagObservation, error) {
+		return BackupTagObservation{}, stagedStep("backup tags", step, err)
+	}
 	target, err := backupTarget(r)
 	if err != nil {
-		return BackupTagObservation{}, err
+		return fail(1, err)
 	}
 	key, err := client.readTagMetadata(ctx, common, googleTagKey, r.TagKeyID)
 	if err != nil {
-		return BackupTagObservation{}, err
+		return fail(2, err)
 	}
 	namespace := common.project + "/" + target.key
 	if key["name"] != r.TagKeyID || (key["parent"] != "projects/"+common.project && key["parent"] != "projects/"+common.projectNumber) || key["shortName"] != target.key || key["namespacedName"] != namespace || (key["purpose"] != "" && key["purpose"] != "PURPOSE_UNSPECIFIED") || key["allowedValuesRegex"] != "" || !backupTagDates(key, client.clock().UTC()) {
-		return BackupTagObservation{}, errBackupDeny
+		return fail(3, errBackupDeny)
 	}
 	value, err := client.readTagMetadata(ctx, common, googleTagValue, r.TagValueID)
 	if err != nil {
-		return BackupTagObservation{}, err
+		return fail(4, err)
 	}
 	if value["name"] != r.TagValueID || value["parent"] != r.TagKeyID || value["shortName"] != r.Class || value["namespacedName"] != namespace+"/"+r.Class || !backupTagDates(value, client.clock().UTC()) {
-		return BackupTagObservation{}, errBackupDeny
+		return fail(5, errBackupDeny)
 	}
 	parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
 	raw, err := client.readTagBindings(ctx, common, target.bucket, target.location)
 	if err != nil {
-		return BackupTagObservation{}, errBackupDeny
+		return BackupTagObservation{}, backupDenyStep("backup tags", 6, err)
 	}
 	var bindings []json.RawMessage
 	if decodeNetworkProviderJSON(raw, &bindings) != nil || bindings == nil {
-		return BackupTagObservation{}, errBackupDeny
+		return fail(7, errBackupDeny)
 	}
 	seen := make(map[string]bool)
 	found := ""
@@ -116,18 +120,18 @@ func (client *ReadClient) observeBackupTags(ctx context.Context, common commandC
 		b, err := backupTagFields(data, "name parent tagValue tagValueNamespacedName")
 		id := b["tagValue"]
 		if err != nil || !backupTagID.MatchString(id) || !strings.HasPrefix(id, "tagValues/") || b["parent"] != parent || b["name"] != "tagBindings/"+url.PathEscape(parent)+"/"+id || seen[id] {
-			return BackupTagObservation{}, errBackupDeny
+			return fail(8, errBackupDeny)
 		}
 		seen[id] = true
 		if id == r.TagValueID {
 			if b["tagValueNamespacedName"] != "" && b["tagValueNamespacedName"] != value["namespacedName"] {
-				return BackupTagObservation{}, errBackupDeny
+				return fail(9, errBackupDeny)
 			}
 			found = b["name"]
 		}
 	}
 	if found == "" {
-		return BackupTagObservation{}, errBackupDeny
+		return fail(10, errBackupDeny)
 	}
 	observation := BackupTagObservation{KeyID: r.TagKeyID, ValueID: r.TagValueID, KeyEtag: key["etag"], ValueEtag: value["etag"], BindingName: found, Parent: parent, Location: target.location}
 	// Include complete projected metadata in the bracket so timestamp or other
@@ -137,7 +141,7 @@ func (client *ReadClient) observeBackupTags(ctx context.Context, common commandC
 		Binding    BackupTagObservation
 	}{key, value, observation})
 	if err != nil {
-		return BackupTagObservation{}, errBackupDeny
+		return fail(11, errBackupDeny)
 	}
 	observation.SHA256 = backupHash(data)
 	return observation, nil

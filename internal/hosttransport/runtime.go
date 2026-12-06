@@ -40,14 +40,13 @@ type RuntimeRecorder interface {
 	RecordRuntimeResult(context.Context, RuntimeReview, hostoperation.RuntimeTransferReceipt) error
 }
 
-// StageRuntime owns conn. It streams a bounded catalog payload to the fixed
+// StageRuntime dials the host only after durable admission. It streams a bounded catalog payload to the fixed
 // installed agent command after durable admission. Failure never retries or
 // removes partial guest files; valid partial completion evidence is retained.
-func StageRuntime(ctx context.Context, conn net.Conn, access Request, r hostoperation.RuntimeTransferRequest, payload RuntimePayload, recorder RuntimeRecorder) (out RuntimeOutcome, err error) {
-	if conn == nil {
+func StageRuntime(ctx context.Context, dial Dial, access Request, r hostoperation.RuntimeTransferRequest, payload RuntimePayload, recorder RuntimeRecorder) (out RuntimeOutcome, err error) {
+	if dial == nil {
 		return out, errRuntimeTransfer
 	}
-	defer func() { _ = conn.Close() }()
 	now := time.Now().UTC()
 	if ctx == nil || ctx.Err() != nil || !runtimeAccess(access, r, now) || payload == nil || recorder == nil {
 		return out, errRuntimeTransfer
@@ -64,6 +63,10 @@ func StageRuntime(ctx context.Context, conn net.Conn, access Request, r hostoper
 	access.SessionKeySHA256 = r.CatalogSHA256
 	command := "/usr/bin/sudo -n -- " + access.Stack + "/.release-" + access.ReleaseSHA256 + "/ctrldb-agent stage-runtime --stack " + access.Stack + " --request-sha256 " + r.SHA256()
 	out.DispatchAttempted = true
+	conn, err := dialHost(ctx, dial, errRuntimeTransfer)
+	if err != nil {
+		return out, err
+	}
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return out, errRuntimeTransfer

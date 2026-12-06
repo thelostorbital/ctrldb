@@ -83,7 +83,7 @@ func TestBootstrapPreservesSafeSetupFailureWithoutSuccessReceipt(t *testing.T) {
 	conn, r, _, _ := bootstrapSSH(t, digest, "success")
 	r.BootstrapSHA256 = bootstrapDigest(program)
 	journal := &bootstrapJournal{}
-	out, err := InstallBootstrap(context.Background(), &failedHandshakeConn{Conn: conn}, r, program, archive, key, journal)
+	out, err := InstallBootstrap(context.Background(), dialed(t, &failedHandshakeConn{Conn: conn}), r, program, archive, key, journal)
 	f := SessionFailure(err)
 	if !errors.Is(err, errBootstrap) || f == nil || f.Stage != "ssh-handshake" || !f.TimedOut || !out.DispatchAttempted || out.Receipt != nil || out.Refusal != nil || journal.results != 0 {
 		t.Fatal("bootstrap lost failure or claimed success", f, out, err)

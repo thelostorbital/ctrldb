@@ -95,11 +95,10 @@ func volumeUnit(r VolumeRequest) []byte {
 // original cloud custody, fresh approval and continuous ownership. EOF or a
 // missing heartbeat interrupts the remote child; incomplete outcomes preserve
 // the create-only intent and never authorize a second formatting attempt.
-func PrepareVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, recorder VolumeRecorder) (outcome VolumeOutcome, err error) {
-	if conn == nil {
+func PrepareVolume(ctx context.Context, dial Dial, access Request, request VolumeRequest, recorder VolumeRecorder) (outcome VolumeOutcome, err error) {
+	if dial == nil {
 		return outcome, errHostVolume
 	}
-	defer func() { _ = conn.Close() }()
 	now := time.Now().UTC()
 	if ctx == nil || ctx.Err() != nil || recorder == nil || !request.valid(now) || !validBootstrapSSH(access, now) || access.Stack != request.Stack || !access.ExpiresAt.Equal(request.ExpiresAt) {
 		return outcome, errHostVolume
@@ -109,6 +108,11 @@ func PrepareVolume(ctx context.Context, conn net.Conn, access Request, request V
 		return outcome, errHostVolume
 	}
 	outcome.DispatchAttempted = true
+	conn, err := dialHost(ctx, dial, errHostVolume)
+	if err != nil {
+		return outcome, err
+	}
+	defer func() { _ = conn.Close() }()
 	receipt, err := runVolume(ctx, conn, access, request, "prepare", "-")
 	if receipt.Schema != "" {
 		outcome.Receipt = &receipt

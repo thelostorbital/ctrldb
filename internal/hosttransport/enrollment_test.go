@@ -151,7 +151,7 @@ func TestEnrollmentTransportBindsExactPayloadAndRecordsAcknowledgement(t *testin
 	raw := enrollmentPayloadFixture(t, &r)
 	original := bytes.Clone(raw)
 	journal := &enrollmentJournal{hook: func() { raw[0] = '!' }}
-	outcome, err := EnrollControllerSession(context.Background(), conn, r, raw, journal)
+	outcome, err := EnrollControllerSession(context.Background(), dialed(t, conn), r, raw, journal)
 	if err != nil || !outcome.DispatchAttempted || outcome.Receipt == nil || journal.before != 1 || journal.results != 1 {
 		t.Fatalf("enrollment outcome: %#v %v", outcome, err)
 	}
@@ -198,7 +198,7 @@ func TestEnrollmentTransportRefusesBeforeDispatch(t *testing.T) {
 			case "canceled during intent":
 				journal.hook = cancel
 			}
-			outcome, err := EnrollControllerSession(ctx, conn, r, raw, journal)
+			outcome, err := EnrollControllerSession(ctx, dialed(t, conn), r, raw, journal)
 			if err == nil || outcome.DispatchAttempted || outcome.Receipt != nil || journal.results != 0 {
 				t.Fatal("invalid enrollment dispatched")
 			}
@@ -230,7 +230,7 @@ func TestEnrollmentTransportPreservesUncertainDispatchWithoutRetry(t *testing.T)
 				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
 				defer cancel()
 			}
-			outcome, err := EnrollControllerSession(ctx, conn, r, raw, journal)
+			outcome, err := EnrollControllerSession(ctx, dialed(t, conn), r, raw, journal)
 			if err == nil || !outcome.DispatchAttempted || journal.before != 1 {
 				t.Fatal("uncertainty lost or enrollment retried")
 			}

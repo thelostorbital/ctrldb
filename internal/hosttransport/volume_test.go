@@ -114,7 +114,7 @@ func TestVolumeTransportBindsIntentAndPreservesUncertainResult(t *testing.T) {
 				ctx, stop = context.WithTimeout(ctx, 150*time.Millisecond)
 				defer stop()
 			}
-			outcome, err := PrepareVolume(ctx, conn, access.SSH, request, journal)
+			outcome, err := PrepareVolume(ctx, dialed(t, conn), access.SSH, request, journal)
 			good := mode == "ok" || mode == "heartbeat"
 			if (err == nil) != good {
 				t.Fatal("unexpected volume result", err)
@@ -174,7 +174,7 @@ func TestVolumeTransportRejectsInvalidScopeBeforeIntent(t *testing.T) {
 				request.Stack = "/opt/ctrldb-other"
 			}
 			journal := &volumeJournal{}
-			outcome, err := PrepareVolume(context.Background(), conn, access.SSH, request, journal)
+			outcome, err := PrepareVolume(context.Background(), dialed(t, conn), access.SSH, request, journal)
 			if err == nil || outcome.DispatchAttempted || journal.before != 0 {
 				t.Fatal("invalid request reached intent or dispatch")
 			}

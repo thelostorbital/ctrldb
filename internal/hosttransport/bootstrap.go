@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -144,17 +143,15 @@ func VerifyBootstrapPayload(ctx context.Context, executable, archive, trustedRel
 	return nil
 }
 
-// InstallBootstrap takes ownership of conn, verifies all payloads locally,
-// persists intent through recorder, then sends one fixed command over pinned
-// SSH. It never retries. The caller must retain original VM custody and the
+// InstallBootstrap verifies all payloads locally, persists intent through
+// recorder, then dials the host and sends one fixed command over pinned SSH. It never retries. The caller must retain original VM custody and the
 // continuous environment lock through result recording and investigation.
 // The release public key and bootstrap digest require independent trusted
 // provenance; reading either from an untrusted archive is not acceptance.
-func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, executable, archive, trustedReleaseKey []byte, recorder BootstrapRecorder) (outcome BootstrapOutcome, err error) {
-	if conn == nil {
+func InstallBootstrap(ctx context.Context, dial Dial, r BootstrapRequest, executable, archive, trustedReleaseKey []byte, recorder BootstrapRecorder) (outcome BootstrapOutcome, err error) {
+	if dial == nil {
 		return outcome, errBootstrap
 	}
-	defer func() { _ = conn.Close() }()
 	now := time.Now().UTC()
 	id, idErr := strconv.ParseUint(r.InstanceID, 10, 64)
 	if ctx == nil || ctx.Err() != nil || recorder == nil || !bootstrapOperation.MatchString(r.OperationID) || !bootstrapProject.MatchString(r.Project) || !bootstrapZone.MatchString(r.Zone) || idErr != nil || id == 0 || strconv.FormatUint(id, 10) != r.InstanceID || !digestPattern.MatchString(r.BootstrapSHA256) || r.SSH.ExpiresAt.Nanosecond() != 0 || r.SSH.ExpiresAt.Location() != time.UTC || !now.Before(r.SSH.ExpiresAt) || r.SSH.ExpiresAt.Sub(now) > 30*time.Minute || len(executable) < 64 || len(executable) > 128<<20 || len(archive) == 0 || len(archive) > 129<<20 {
@@ -182,6 +179,10 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 		return outcome, errBootstrap
 	}
 	outcome.DispatchAttempted = true
+	conn, err := dialHost(ctx, dial, errBootstrap)
+	if err != nil {
+		return outcome, err
+	}
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return outcome, errors.Join(errBootstrap, err)

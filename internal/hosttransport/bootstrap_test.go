@@ -266,7 +266,7 @@ func TestBootstrapTransfersVerifiedBytesAndRecordsExactOutcome(t *testing.T) {
 	conn, r, payload, commands := bootstrapSSH(t, digest, "ok")
 	r.BootstrapSHA256 = bootstrapDigest(program)
 	journal := &bootstrapJournal{}
-	outcome, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+	outcome, err := InstallBootstrap(context.Background(), dialed(t, conn), r, program, archive, key, journal)
 	if err != nil || !outcome.DispatchAttempted || outcome.Receipt == nil || journal.before != 1 || journal.results != 1 {
 		t.Fatal("bootstrap failed", err, outcome, journal)
 	}
@@ -291,7 +291,7 @@ func TestBootstrapFailureNeverClaimsCompletionOrRetries(t *testing.T) {
 			if mode == "wrong-host" {
 				r.SSH.HostKey = signer(t).PublicKey()
 			}
-			result, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+			result, err := InstallBootstrap(context.Background(), dialed(t, conn), r, program, archive, key, journal)
 			if err == nil {
 				t.Fatal("failed bootstrap succeeded")
 			}
@@ -320,8 +320,6 @@ func TestBootstrapRejectsUntrustedInputsBeforeIntentOrSSH(t *testing.T) {
 	for _, fault := range []string{"program", "archive", "key", "operation", "project", "zone", "instance", "stack", "expired", "user"} {
 		t.Run(fault, func(t *testing.T) {
 			program, archive, key, digest := bootstrapPayload(t)
-			conn, peer := net.Pipe()
-			defer func() { _ = peer.Close() }()
 			r := BootstrapRequest{SSH: Request{User: "operator", Stack: "/opt/ctrldb-test", ReleaseSHA256: digest, HostKey: signer(t).PublicKey(), Signer: signer(t), ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second)}, BootstrapSHA256: bootstrapDigest(program), OperationID: "op-0123456789abcdef", Project: "example-project", Zone: "us-central1-a", InstanceID: "12345"}
 			switch fault {
 			case "program":
@@ -346,12 +344,13 @@ func TestBootstrapRejectsUntrustedInputsBeforeIntentOrSSH(t *testing.T) {
 				r.SSH.User = "operator;id"
 			}
 			journal := &bootstrapJournal{}
-			result, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+			dials := 0
+			dial := func(context.Context) (net.Conn, error) { dials++; return nil, errSession }
+			result, err := InstallBootstrap(context.Background(), dial, r, program, archive, key, journal)
 			if err == nil || result.DispatchAttempted || journal.before != 0 {
 				t.Fatal("untrusted upload admitted")
 			}
-			b := make([]byte, 1)
-			if n, err := peer.Read(b); n != 0 || err != io.EOF {
+			if dials != 0 {
 				t.Fatal("invalid input reached SSH")
 			}
 		})
@@ -370,7 +369,8 @@ func TestBootstrapCancellationLeavesDispatchAmbiguous(t *testing.T) {
 		err     error
 	}
 	done := make(chan result, 1)
-	go func() { o, e := InstallBootstrap(ctx, conn, r, program, archive, key, journal); done <- result{o, e} }()
+	dial := dialed(t, conn)
+	go func() { o, e := InstallBootstrap(ctx, dial, r, program, archive, key, journal); done <- result{o, e} }()
 	select {
 	case <-payload:
 	case <-time.After(5 * time.Second):
@@ -431,7 +431,7 @@ func TestBootstrapRevalidatesBytesAfterSuccessfulPreflight(t *testing.T) {
 	conn, request, _, commands := bootstrapSSH(t, digest, "ok")
 	request.BootstrapSHA256 = pin
 	journal := &bootstrapJournal{}
-	outcome, err := InstallBootstrap(context.Background(), conn, request, program, archive, key, journal)
+	outcome, err := InstallBootstrap(context.Background(), dialed(t, conn), request, program, archive, key, journal)
 	if err == nil || outcome.DispatchAttempted || journal.before != 0 {
 		t.Fatal("changed payload reached intent or dispatch")
 	}
@@ -448,7 +448,7 @@ func TestBootstrapPreservesVerifiedRefusalWithoutReportingInstallation(t *testin
 	conn, r, _, commands := bootstrapSSH(t, digest, "refused")
 	r.BootstrapSHA256 = bootstrapDigest(program)
 	journal := &bootstrapJournal{}
-	outcome, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+	outcome, err := InstallBootstrap(context.Background(), dialed(t, conn), r, program, archive, key, journal)
 	if err == nil || !outcome.DispatchAttempted || outcome.Receipt != nil || outcome.Refusal == nil || outcome.Refusal.Reason != "existing-stack" || journal.before != 1 || journal.results != 0 {
 		t.Fatal("refusal conflated with completion or ambiguity", outcome, err)
 	}
@@ -537,7 +537,7 @@ func TestBootstrapCarriesControlReadToPinnedInstaller(t *testing.T) {
 			}
 			r.SSH.ControlRead = &target
 			journal := &bootstrapJournal{}
-			_, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+			_, err := InstallBootstrap(context.Background(), dialed(t, conn), r, program, archive, key, journal)
 			if mode != "ok" {
 				if err == nil || journal.before != 0 {
 					t.Fatal("foreign control target admitted")

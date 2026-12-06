@@ -214,7 +214,7 @@ func TestRuntimeTransferStreamsExactCatalogAndVerifiesReadback(t *testing.T) {
 	if payload.size <= 0 {
 		t.Fatal("compiled catalog has no transfer size")
 	}
-	out, err := StageRuntime(context.Background(), conn, access, r, payload, journal)
+	out, err := StageRuntime(context.Background(), dialed(t, conn), access, r, payload, journal)
 	if err != nil || !out.DispatchAttempted || out.Receipt == nil || journal.before != 1 || journal.results != 1 {
 		t.Fatalf("runtime outcome %#v %v", out, err)
 	}
@@ -271,7 +271,7 @@ func TestRuntimeTransferRefusesBeforeDispatch(t *testing.T) {
 			case "canceled":
 				cancel()
 			}
-			out, err := StageRuntime(ctx, conn, access, r, payload, journal)
+			out, err := StageRuntime(ctx, dialed(t, conn), access, r, payload, journal)
 			if err == nil || out.DispatchAttempted || out.Receipt != nil || journal.results != 0 {
 				t.Fatal("refused runtime transfer dispatched")
 			}
@@ -303,7 +303,7 @@ func TestRuntimeTransferPreservesUncertainDispatchWithoutRetry(t *testing.T) {
 				defer cancel()
 				payload.stall = true
 			}
-			out, err := StageRuntime(ctx, conn, access, r, payload, journal)
+			out, err := StageRuntime(ctx, dialed(t, conn), access, r, payload, journal)
 			if err == nil || !out.DispatchAttempted || journal.before != 1 {
 				t.Fatal("uncertainty lost or transfer retried")
 			}

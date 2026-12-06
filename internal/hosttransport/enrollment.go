@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"slices"
 	"time"
 
@@ -96,11 +95,10 @@ func enrollmentPayload(ctx context.Context, r EnrollmentRequest, raw []byte, now
 // before create-only enrollment. No claim or host initialization is authorized;
 // later signed admission and independent enrollment verification are required.
 // Failure never triggers retry, rollback, file removal or lock release.
-func EnrollControllerSession(ctx context.Context, conn net.Conn, r EnrollmentRequest, raw []byte, recorder EnrollmentRecorder) (outcome EnrollmentOutcome, err error) {
-	if conn == nil {
+func EnrollControllerSession(ctx context.Context, dial Dial, r EnrollmentRequest, raw []byte, recorder EnrollmentRecorder) (outcome EnrollmentOutcome, err error) {
+	if dial == nil {
 		return outcome, errEnrollment
 	}
-	defer func() { _ = conn.Close() }()
 	if len(raw) == 0 || len(raw) > 3<<20 {
 		return outcome, errEnrollment
 	}
@@ -124,10 +122,16 @@ func EnrollControllerSession(ctx context.Context, conn net.Conn, r EnrollmentReq
 	if recorder.BeforeEnrollment(ctx, review) != nil || ctx.Err() != nil || !time.Now().Before(r.SSH.ExpiresAt) {
 		return outcome, errEnrollment
 	}
+	// The connection (with its own provider checks and IAP start) is opened
+	// under the stage deadline too, before the fixed command budget starts.
+	outcome.DispatchAttempted = true
+	conn, err := dialHost(ctx, dial, errEnrollment)
+	if err != nil {
+		return outcome, err
+	}
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	command := "/usr/bin/sudo -n -- " + r.SSH.Stack + "/.release-" + r.SSH.ReleaseSHA256 + "/ctrldb-agent enroll-session --stack " + r.SSH.Stack + " --session-key-sha256 " + r.SSH.SessionKeySHA256
-	outcome.DispatchAttempted = true
 	session, err := openCommand(ctx, conn, r.SSH, command)
 	if err != nil {
 		return outcome, errEnrollment

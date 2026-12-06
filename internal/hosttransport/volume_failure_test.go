@@ -28,7 +28,7 @@ func TestVolumePreservesSafeHandshakeFailure(t *testing.T) {
 		} else {
 			journal := &volumeJournal{}
 			var got VolumeOutcome
-			got, err = PrepareVolume(context.Background(), wire, access.SSH, request, journal)
+			got, err = PrepareVolume(context.Background(), dialed(t, wire), access.SSH, request, journal)
 			if !got.DispatchAttempted || got.Receipt != nil || journal.results != 0 {
 				t.Fatal("failed handshake lost uncertain dispatch or fabricated receipt")
 			}

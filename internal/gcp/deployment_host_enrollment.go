@@ -211,11 +211,8 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 	if err := a.journal.write("inputs", json.RawMessage(s.payload)); err != nil {
 		return err
 	}
-	stream, err = a.connect(ctx)
-	if err != nil {
-		return err
-	}
-	s.outcome, err = hosttransport.EnrollControllerSession(ctx, stream, s.request, s.payload, s)
+	// Connected only after the pre-dispatch record (see InstallBootstrap).
+	s.outcome, err = hosttransport.EnrollControllerSession(ctx, a.connect, s.request, s.payload, s)
 	if writeErr := a.journal.write("outcome", s.outcome); writeErr != nil {
 		return writeErr
 	}

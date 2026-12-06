@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -47,6 +48,26 @@ type Session struct {
 	done   chan struct{}
 	once   sync.Once
 	err    error // published by closing done
+}
+
+// Dial opens the pinned host connection for one dispatch. The dispatch
+// functions call it only after their durable pre-dispatch record and its
+// provider revalidation: at live provider speed that revalidation takes one to
+// two minutes, longer than a host's sshd waits for an unauthenticated
+// connection (LoginGraceTime, 120 s by default), so the connection must not be
+// open while it runs. The caller owns nothing after a successful Dial.
+type Dial func(context.Context) (net.Conn, error)
+
+// dialHost opens the dispatch connection; the error names this step.
+func dialHost(ctx context.Context, dial Dial, base error) (net.Conn, error) {
+	conn, err := dial(ctx)
+	if err != nil || conn == nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return nil, fmt.Errorf("%w (refused at host connection)", base)
+	}
+	return conn, nil
 }
 
 // Open takes ownership of conn even on failure. It requests no PTY, forwarding,

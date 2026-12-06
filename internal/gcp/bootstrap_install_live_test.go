@@ -136,7 +136,7 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 	request.BootstrapSHA256 = build.BootstrapSHA256
 	request.SSH.ReleaseSHA256 = build.BundleSHA256
 	recorder := liveBootstrapRecorder{write: write, expected: request}
-	outcome, err := hosttransport.InstallBootstrap(ctx, stream, request, executable, archive, key, recorder)
+	outcome, err := hosttransport.InstallBootstrap(ctx, func(context.Context) (net.Conn, error) { return stream, nil }, request, executable, archive, key, recorder)
 	write("installer-outcome.json", struct {
 		DispatchAttempted bool
 		Receipt           *hosttransport.BootstrapReceipt
@@ -155,7 +155,7 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 		t.Fatal("original VM unavailable for replay rejection test")
 	}
 	replayRecorder := liveBootstrapRecorder{write: write, expected: request, prefix: "replay-"}
-	repeated, replayErr := hosttransport.InstallBootstrap(ctx, replay, request, executable, archive, key, replayRecorder)
+	repeated, replayErr := hosttransport.InstallBootstrap(ctx, func(context.Context) (net.Conn, error) { return replay, nil }, request, executable, archive, key, replayRecorder)
 	write("replay-outcome.json", struct {
 		Outcome hosttransport.BootstrapOutcome
 		Failed  bool

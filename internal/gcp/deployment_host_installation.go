@@ -144,11 +144,10 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err = s.authorize(ctx); err != nil {
 		return err
 	}
-	stream, err := s.connect(ctx)
-	if err != nil {
-		return err
-	}
-	s.outcome, err = hosttransport.InstallBootstrap(ctx, stream, s.request, executable, archive, key, s)
+	// The host connection is opened only after the pre-dispatch record
+	// (BeforeBootstrap), so its provider revalidation never keeps an
+	// unauthenticated SSH connection waiting on the host.
+	s.outcome, err = hosttransport.InstallBootstrap(ctx, s.connect, s.request, executable, archive, key, s)
 	if writeErr := s.journal.write("outcome", s.outcome); writeErr != nil {
 		return writeErr
 	}
@@ -169,7 +168,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err = s.authorizeFor(ctx, "readback-"); err != nil {
 		return err
 	}
-	stream, err = s.connect(ctx)
+	stream, err := s.connect(ctx)
 	if err != nil {
 		return err
 	}

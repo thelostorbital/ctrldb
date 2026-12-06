@@ -140,11 +140,8 @@ func (s *deploymentHostRuntime) stage(ctx context.Context) error {
 		return err
 	}
 	s.request.ExpiresAt = a.request.SSH.ExpiresAt
-	stream, err := a.connect(ctx)
-	if err != nil {
-		return err
-	}
-	s.outcome, err = hosttransport.StageRuntime(ctx, stream, a.request.SSH, s.request, s.payload, s)
+	// Connected only after the pre-dispatch record (see InstallBootstrap).
+	s.outcome, err = hosttransport.StageRuntime(ctx, a.connect, a.request.SSH, s.request, s.payload, s)
 	if writeErr := a.journal.write("outcome", s.outcome); writeErr != nil {
 		return writeErr
 	}
@@ -162,7 +159,7 @@ func (s *deploymentHostRuntime) stage(ctx context.Context) error {
 	if err = a.authorizeFor(ctx, "readback-"); err != nil {
 		return err
 	}
-	stream, err = a.connect(ctx)
+	stream, err := a.connect(ctx)
 	if err != nil {
 		return err
 	}

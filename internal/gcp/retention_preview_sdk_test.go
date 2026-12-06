@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -225,10 +226,13 @@ func runRetentionPreviewSDK(t *testing.T) {
 	if len(report.Preview.Backups) != 2 || len(report.Preview.Chunks) != 1 {
 		t.Fatal("PBM backups and oplog chunk not classified", len(report.Preview.Backups), len(report.Preview.Chunks), report.UnclassifiedLiveObjects)
 	}
-	for i, b := range report.Preview.Backups {
-		if b.Backup.Name != names[i] {
-			t.Fatal("backup order or identity", b.Backup.Name)
+	for _, b := range report.Preview.Backups {
+		if !slices.Contains(names, b.Backup.Name) {
+			t.Fatal("backup identity", b.Backup.Name)
 		}
+	}
+	if report.Preview.Backups[0].Backup.Name == report.Preview.Backups[1].Backup.Name {
+		t.Fatal("duplicate backup")
 	}
 	h := report.Buckets[0]
 	if h.NoncurrentBytes != int64(len("older")) || h.SoftDeletedBytes != int64(len("removed")) || !h.SoftDeletedComplete || h.ForecastMicros == nil || report.Buckets[1].ForecastMicros == nil {

@@ -135,7 +135,8 @@ func (p *retentionPreviewProvider) RoundTrip(r *http.Request) (*http.Response, e
 func runRetentionPreviewSDK(t *testing.T) {
 	t.Helper()
 	now := time.Now().UTC()
-	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", now.Add(-20*time.Minute).Format(time.RFC3339Nano))
+	// The deployment completed 40 hours ago: its buckets predate every object.
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", now.Add(-40*time.Hour).Format(time.RFC3339Nano))
 	dir, op, _ := retentionRecordsFixture(t)
 	records, err := readRetentionRecords(dir, op, now)
 	if err != nil {

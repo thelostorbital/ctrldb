@@ -109,7 +109,9 @@ func (p *maintenanceSDKRestartPeer) respond(t *testing.T, f maintenanceSessionFi
 			Paused: drained, RecoveryInput: input, RecordedAt: now,
 			Health: hostoperation.DatabaseHealthObservation{Schema: "HostDatabaseHealthV1", AuthorizationSHA256: p.begun.AuthorizationSHA256,
 				PrimaryAvailable: true, PBMAgentAvailable: true, PBMStorageReachable: true, PBMStorageConfigured: true,
-				ObservedAt: now, EffectiveTLSExpiresAt: f.access.ExpiresAt}}
+				ObservedAt: now, EffectiveTLSExpiresAt: now.Add(90 * 24 * time.Hour)}}
+		// The database TLS certificate lasts months, unlike the short login
+		// certificate, which at live speed has expired by the time the VM is back.
 		return p.health, nil
 	case "resume-pitr":
 		var proof hostoperation.MaintenanceResumeRecovery

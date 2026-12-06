@@ -70,8 +70,14 @@ func TestHeldHostReaderMatchesProductionWriterAndRenewal(t *testing.T) {
 	}
 	// A restart's resume: sealed while the prior lease was live, renewed after
 	// that lease ended while the VM was down (owner decision 6 Dec 2026).
+	// The controller renews on time throughout (a renewal after the lease
+	// ended is refused by the writer), so chain two renewals.
+	middle, err := control.RenewLockRecordV2(r, at.Add(4*time.Minute), "v0.0.1-test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	late := at.Add(7 * time.Minute)
-	resumed, err := control.RenewLockRecordV2(r, late, "v0.0.1-test")
+	resumed, err := control.RenewLockRecordV2(middle, late, "v0.0.1-test")
 	if err != nil {
 		t.Fatal(err)
 	}

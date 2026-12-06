@@ -15,9 +15,25 @@ import (
 // lifetime. Every live attempt 96-100 failed inside this flow on a time window
 // that instantly answering fixtures never exercised.
 func TestApplyApprovedDeploymentWithLiveTimingsThroughSDK(t *testing.T) {
+	runApplyWithLiveTimings(t, "")
+}
+
+// The same complete apply, answered instantly until the signed host
+// installation starts and at live provider speeds from there to closure, so
+// the host stages, the host session, monitoring, DR and closure are reached
+// at live speed inside the cloud plan's one-hour bound even if the whole
+// apply at live speed takes longer.
+func TestApplyApprovedDeploymentHostStagesWithLiveTimingsThroughSDK(t *testing.T) {
+	runApplyWithLiveTimings(t, "signed host installation")
+}
+
+// runApplyWithLiveTimings runs the complete public apply with production
+// evidence lifetimes and Policy Troubleshooter pacing. With liveFrom empty
+// every provider call is at live speed; otherwise calls answer instantly
+// until the stage liveFrom starts.
+func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	withLiveTimings(t)
-	// The apply takes most of an hour at about 1.5 s per provider call; the
-	// guard leaves the plan's remaining budget for the failure diagnostics.
+	// The guard leaves the plan's remaining hour for the failure diagnostics.
 	saved := publicApplyHangGuard
 	publicApplyHangGuard = 55 * time.Minute
 	t.Cleanup(func() { publicApplyHangGuard = saved })
@@ -26,10 +42,32 @@ func TestApplyApprovedDeploymentWithLiveTimingsThroughSDK(t *testing.T) {
 		if f.Client.evidenceTTL != observation.MaxEvidenceLifetime || f.Client.pricingTTL != observation.MaxPricingEvidenceLifetime {
 			t.Fatal("live timings must use the production evidence lifetimes", f.Client.evidenceTTL, f.Client.pricingTTL)
 		}
+		// Production paces Troubleshooter requests; the composite fake lifts it.
+		unpaced := sharedTroubleshooterPacer
+		sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
+		t.Cleanup(func() { sharedTroubleshooterPacer = unpaced })
 		began := time.Now()
+		stageBegan := began
+		if liveFrom != "" {
+			providerLatencyNanos.Store(0)
+			liveEmulationLatencyNanos.Store(0)
+		}
+		publicApplyStageHook = func(stage string) {
+			now := time.Now()
+			t.Logf("live-timings stage %q starts at %.1fs (previous stage took %.1fs)", stage, now.Sub(began).Seconds(), now.Sub(stageBegan).Seconds())
+			stageBegan = now
+			if stage == liveFrom {
+				providerLatencyNanos.Store(int64(liveCallLatency))
+				liveEmulationLatencyNanos.Store(int64(liveCallLatency))
+			}
+		}
+		t.Cleanup(func() { publicApplyStageHook = nil })
 		result, reached, err := runPublicApplyHostFixture(t, f, applyActivatedPeer(f.State.SDK), func() { seedApplyEscrowReadiness(t, f); seedApplyCompletion(t, f) })
-		t.Logf("live-timings apply took %s; reached %d stages", time.Since(began).Round(time.Second), len(reached))
+		t.Logf("live-timings apply took %s; reached %d stages; last stage took %.1fs", time.Since(began).Round(time.Second), len(reached), time.Since(stageBegan).Seconds())
 		want := []string{"control storage", "environment ownership", "network, router, address and identities", "administrative firewall", "boot and data disks", "private VM", "host resource access", "signed host installation", "data volume", "host runtime", "credential escrow", "protected backup storage", "host metric grant", "controller enrollment", "initialization, protection and activation", "host metrics and alert policies", "independent DR copy", "application firewall", "closure and lock release"}
+		if liveFrom != "" && !slices.Contains(want, liveFrom) {
+			t.Fatal("unknown live-timings stage", liveFrom)
+		}
 		if err != nil || !slices.Equal(result.Completed, want) || !slices.Equal(reached, want) || result.Completion == nil || result.Monitoring == nil || result.DRTransfer == nil || result.ApplicationFirewall == nil {
 			t.Fatal("public completion", reached, result.Completed, err)
 		}

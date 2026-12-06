@@ -50,6 +50,10 @@ func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) 
 // hang guard only; a live-timings test raises it to its plan's budget.
 var publicApplyHangGuard = raceSlowdown * 12 * time.Minute
 
+// publicApplyStageHook, when set, sees each apply stage as it starts (a
+// live-timings test switches provider speed there).
+var publicApplyStageHook func(stage string)
+
 type deploymentApplySessionPeer func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error
 
 func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer deploymentApplySessionPeer, beforeSession func()) (DeploymentApplyResult, []string, error) {
@@ -94,6 +98,9 @@ func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer d
 	f.Options.Progress = func(stage string) {
 		reached = append(reached, stage)
 		t.Log(stage)
+		if publicApplyStageHook != nil {
+			publicApplyStageHook(stage)
+		}
 		if stage == "initialization, protection and activation" && beforeSession != nil {
 			beforeSession()
 		}

@@ -353,7 +353,7 @@ func (s *maintenanceResumeController) recoverOriginalRestart(c *ReadClient, owne
 	if err := s.refreshRestartIfNeeded(owner); err != nil {
 		return err
 	}
-	if err := s.verifyRecovery(c, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
+	if err := s.verifyRecovery(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
 		return err
 	}
 	if err := s.resumePITR(s.restartDeadline()); err != nil {
@@ -385,7 +385,7 @@ func (s *maintenanceResumeController) recoverOriginalRestart(c *ReadClient, owne
 	if err := s.refreshRestartIfNeeded(owner); err != nil {
 		return err
 	}
-	if err := s.verifyCompletionRecovery(c, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
+	if err := s.verifyCompletionRecovery(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
 		return err
 	}
 	for _, stage := range []func(time.Time) error{s.observeCompletionHealth, s.completeBoot, s.complete, s.finish} {

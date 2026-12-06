@@ -221,6 +221,13 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owne
 // read uses no host exchange; renewals are host exchanges serialized by the
 // session mutex. A failed renewal consumes the session; read's error wins.
 func (s *maintenanceControllerSession) whileRenewing(owner *control.DeploymentOwnership, read func() error) error {
+	return whileRenewingRequest(func() error { return s.refreshRestartIfNeeded(owner) }, read)
+}
+
+// whileRenewingRequest runs read while a background loop calls refresh every
+// ten seconds; refresh renews the signed host request only when it nears
+// expiry. Used by the preparation and the post-restart resume sessions.
+func whileRenewingRequest(refresh func() error, read func() error) error {
 	stop := make(chan struct{})
 	renewal := make(chan error, 1)
 	go func() {
@@ -232,7 +239,7 @@ func (s *maintenanceControllerSession) whileRenewing(owner *control.DeploymentOw
 				renewal <- nil
 				return
 			case <-ticker.C:
-				if err := s.refreshRestartIfNeeded(owner); err != nil {
+				if err := refresh(); err != nil {
 					renewal <- err
 					return
 				}

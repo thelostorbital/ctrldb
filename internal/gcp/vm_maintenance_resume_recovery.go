@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
@@ -22,7 +23,7 @@ func validMaintenanceResumeRecovery(r hostoperation.MaintenanceResumeRecovery, h
 	raw, err := json.Marshal(health)
 	pitr, route := r.PITR, r.Route
 	if err != nil || !iamValidUTC(now) || !iamValidUTC(health.RecordedAt) ||
-		now.Before(health.RecordedAt) || now.Sub(health.RecordedAt) > hostoperation.MaintenanceRequestLifetime ||
+		now.Before(health.RecordedAt) || now.Sub(health.RecordedAt) > hostoperation.MaintenanceResumeEvidenceLifetime ||
 		r.Schema != "HostMaintenanceResumeRecoveryV1" || r.OperationID != health.OperationID || r.BootID != health.BootID ||
 		r.RequestSHA256 != b.request || !maintenanceNonzeroHash(b.request) || r.HealthSHA256 != backupHash(raw) ||
 		!validMaintenanceRecoveryEvidence(r.PITR, r.Route, r.Boundary, health.RecoveryInput, health.RecordedAt, b, now) {
@@ -66,12 +67,11 @@ func (s *maintenanceResumeController) validRecovery(r hostoperation.MaintenanceR
 
 // This method performs the concrete reads itself. A caller cannot install a
 // detached proof as recovery authority. The live owner remains held throughout.
-func (s *maintenanceResumeController) verifyRecovery(c *ReadClient, running, retained []byte, maxBytes int64) error {
+func (s *maintenanceResumeController) verifyRecovery(c *ReadClient, owner *control.DeploymentOwnership, running, retained []byte, maxBytes int64) error {
 	if s == nil {
 		return errVMMaintenanceSession
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// fail runs with the mutex held.
 	fail := func() error {
 		s.failed = true
 		if s.wire != nil {
@@ -79,16 +79,26 @@ func (s *maintenanceResumeController) verifyRecovery(c *ReadClient, running, ret
 		}
 		return errVMMaintenanceSession
 	}
-	if c == nil || c.clock == nil || c.boundary == nil || !s.current() || s.health == nil ||
+	s.mu.Lock()
+	if owner == nil || c == nil || c.clock == nil || c.boundary == nil || !s.current() || s.health == nil ||
 		s.recovery != nil || s.pitr != nil || maxBytes <= 0 || maxBytes > 1<<40 {
+		defer s.mu.Unlock()
 		return fail()
 	}
 	p, input := s.parent, s.health.RecoveryInput
 	if input.Bridge.Size <= 0 || input.Bridge.Size >= maxBytes || p.pitrBytes == nil || p.routeBytes == nil {
+		defer s.mu.Unlock()
 		return fail()
 	}
-	evidence, err := s.readRecoveryEvidence(c, input, running, retained, maxBytes)
-	if err != nil {
+	s.mu.Unlock()
+	var evidence maintenanceResumeEvidence
+	err := whileRenewingRequest(func() error { return s.refreshRestartIfNeeded(owner) }, func() (err error) {
+		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes)
+		return err
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil || s.recovery != nil || s.pitr != nil {
 		return fail()
 	}
 	raw, err := json.Marshal(s.health)
@@ -108,20 +118,27 @@ type maintenanceResumeEvidence struct {
 	boundary vmmaintenance.ProviderBoundary
 }
 
-// Caller holds the mutex and consumes the session on error. Both recovery
-// stages use the same concrete SDK reads, each with its own authenticated input.
+// The caller must not hold the mutex: the signed host request is renewed by
+// host exchanges while these provider reads run (they take minutes at provider
+// speed), so the reads are bounded by the session limit, not by one request.
+// The caller consumes the session on error. Both recovery stages use the same
+// concrete SDK reads, each with its own authenticated input.
 func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input hostoperation.PITRVerificationInput,
 	running, retained []byte, maxBytes int64) (maintenanceResumeEvidence, error) {
 	fail := func() (maintenanceResumeEvidence, error) { return maintenanceResumeEvidence{}, errVMMaintenanceSession }
-	if c == nil || c.clock == nil || c.boundary == nil || !s.current() ||
+	current := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.current()
+	}
+	if c == nil || c.clock == nil || c.boundary == nil || !current() ||
 		maxBytes <= 0 || maxBytes > 1<<40 || input.Bridge.Size <= 0 || input.Bridge.Size >= maxBytes {
 		return fail()
 	}
-	until := s.requestUntil
-	if s.until.Before(until) {
-		until = s.until
-	}
-	ctx, cancel := context.WithDeadline(s.ctx, until)
+	s.mu.Lock()
+	parent, until := s.ctx, s.until
+	s.mu.Unlock()
+	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()
 	p, h := s.parent, s.parent.history
 	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
@@ -129,15 +146,15 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 		return fail()
 	}
 	pitr, err := verifier.VerifyPITRBytes(ctx, input)
-	if err != nil || !s.current() {
+	if err != nil || !current() {
 		return fail()
 	}
 	route, err := c.verifyOriginalVMMaintenanceRouteBytes(ctx, h, input, pitr, maxBytes-input.Bridge.Size)
-	if err != nil || !s.current() {
+	if err != nil || !current() {
 		return fail()
 	}
 	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, p.approval, running, retained, false)
-	if err != nil || !s.current() {
+	if err != nil || !current() {
 		return fail()
 	}
 	return maintenanceResumeEvidence{pitr, route, boundary}, nil

@@ -23,6 +23,15 @@ var ErrMaintenanceRequest = errors.New("VM maintenance request unavailable, expi
 
 const MaintenanceRequestLifetime = 2 * time.Minute
 
+// MaintenanceResumeEvidenceLifetime bounds how long after the resumed host's
+// health receipt the controller's recovery proof (PITR bytes, both route reads
+// and a fresh provider check) may be presented. At measured provider speed the
+// proof takes about 3.5 minutes, longer than one request lifetime; it uses the
+// same 10-minute lifetime as the backup byte proofs (owner decision 6 Dec 2026;
+// applied here as a coordinator decision under owner delegation, 6 Dec 2026).
+// The health receipt's own freshness checks are unchanged.
+const MaintenanceResumeEvidenceLifetime = 10 * time.Minute
+
 // MaintenanceRequest carries the approved review and the controller's latest
 // verified acquisition read. Transport must authenticate the controller. Imported
 // bytes are never provider evidence or authority to pause/stop/start anything.

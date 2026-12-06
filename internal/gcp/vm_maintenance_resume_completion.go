@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
@@ -59,12 +60,11 @@ func (s *maintenanceResumeController) refuse() error {
 	return errVMMaintenanceSession
 }
 
-func (s *maintenanceResumeController) verifyCompletionRecovery(c *ReadClient, running, retained []byte, maxBytes int64) error {
+func (s *maintenanceResumeController) verifyCompletionRecovery(c *ReadClient, owner *control.DeploymentOwnership, running, retained []byte, maxBytes int64) error {
 	if s == nil {
 		return errVMMaintenanceSession
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// fail runs with the mutex held.
 	fail := func() error {
 		s.failed = true
 		if s.wire != nil {
@@ -72,12 +72,23 @@ func (s *maintenanceResumeController) verifyCompletionRecovery(c *ReadClient, ru
 		}
 		return errVMMaintenanceSession
 	}
-	if !s.current() || s.recovered == nil || s.health == nil || s.pitr == nil || s.completionRecovery != nil {
+	s.mu.Lock()
+	if owner == nil || !s.current() || s.recovered == nil || s.health == nil || s.pitr == nil || s.completionRecovery != nil {
+		defer s.mu.Unlock()
 		return fail()
 	}
 	input := hostoperation.PITRVerificationInput{Completed: s.health.RecoveryInput.Completed, Window: s.recovered.Window, Bridge: s.recovered.Bridge}
-	evidence, err := s.readRecoveryEvidence(c, input, running, retained, maxBytes)
-	if err != nil {
+	recovered := s.recovered
+	s.mu.Unlock()
+	// The signed host request is renewed while the provider reads run.
+	var evidence maintenanceResumeEvidence
+	err := whileRenewingRequest(func() error { return s.refreshRestartIfNeeded(owner) }, func() (err error) {
+		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes)
+		return err
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil || s.recovered != recovered || s.completionRecovery != nil {
 		return fail()
 	}
 	raw, err := json.Marshal(s.recovered)

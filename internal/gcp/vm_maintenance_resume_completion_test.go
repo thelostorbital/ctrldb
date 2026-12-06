@@ -249,7 +249,7 @@ func TestMaintenanceCompletedBootAndSealBindRetainedReceipts(t *testing.T) {
 func TestMaintenanceCompletionRequiresLiveCustody(t *testing.T) {
 	for _, s := range []*maintenanceResumeController{nil, {}} {
 		now := time.Now().UTC()
-		if s.verifyCompletionRecovery(nil, nil, nil, 100) == nil || s.observeCompletionHealth(now) == nil ||
+		if s.verifyCompletionRecovery(nil, nil, nil, nil, 100) == nil || s.observeCompletionHealth(now) == nil ||
 			s.completeBoot(now) == nil || s.complete(now) == nil || s.finish(now) == nil || s.refresh(nil, now) == nil ||
 			(s != nil && (!s.failed || s.controllerCompleted || s.terminalValidated)) {
 			t.Fatal("completion accepted without custody")

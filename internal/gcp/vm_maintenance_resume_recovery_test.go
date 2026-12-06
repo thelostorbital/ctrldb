@@ -97,7 +97,7 @@ func TestMaintenanceResumeRecoveryPinsOriginalGenerations(t *testing.T) {
 			case "expired":
 				at = boundary.ValidUntil
 			case "old health":
-				h.RecordedAt = now.Add(-hostoperation.MaintenanceRequestLifetime - time.Nanosecond)
+				h.RecordedAt = now.Add(-hostoperation.MaintenanceResumeEvidenceLifetime - time.Nanosecond)
 				raw, _ := json.Marshal(h)
 				r.HealthSHA256 = backupHash(raw)
 			}
@@ -157,7 +157,7 @@ func TestMaintenancePITRResumedRequiresNewEpochAndDocument(t *testing.T) {
 
 func TestMaintenanceRecoveryWithoutCustodyCannotEnablePITR(t *testing.T) {
 	for _, s := range []*maintenanceResumeController{nil, {}} {
-		if s.verifyRecovery(nil, nil, nil, 100) == nil || s.resumePITR(time.Now().UTC()) == nil ||
+		if s.verifyRecovery(nil, nil, nil, nil, 100) == nil || s.resumePITR(time.Now().UTC()) == nil ||
 			(s != nil && (!s.failed || s.pitr != nil || s.recovery != nil)) {
 			t.Fatal("missing custody accepted")
 		}

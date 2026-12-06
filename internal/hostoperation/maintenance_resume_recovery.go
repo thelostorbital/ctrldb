@@ -39,7 +39,7 @@ func (s *maintenanceResumeSession) validResumeRecovery(r maintenanceResumeRecove
 		h.Health.AuthorizationSHA256 != s.history.stopped.intent.AuthorizationSHA256 ||
 		!h.Health.PrimaryAvailable || !h.Health.PBMAgentAvailable || !h.Health.PBMStorageReachable || !h.Health.PBMStorageConfigured ||
 		h.Paused.Paused.Enabled || s.history.stopped.stopSealFile == nil || h.StopSealSHA256 != maintenanceDigest(s.history.stopped.stopSealFile.data) ||
-		h.RecordedAt.IsZero() || h.RecordedAt.After(now) || now.Sub(h.RecordedAt) > MaintenanceRequestLifetime {
+		h.RecordedAt.IsZero() || h.RecordedAt.After(now) || now.Sub(h.RecordedAt) > MaintenanceResumeEvidenceLifetime {
 		return false
 	}
 	var recorded maintenanceResumeRecord

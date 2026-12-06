@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -25,17 +26,18 @@ type OriginalVMMaintenanceProviderBoundaryOptions struct {
 // its stopped state instead of the running compute and disk binding.
 func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval,
 	running, retained []byte, clock func() time.Time, ttl time.Duration, stopped bool, reads vmMaintenanceAdmissionReads) (vmmaintenance.ProviderBoundary, error) {
-	fail := func() (vmmaintenance.ProviderBoundary, error) {
-		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
+	// Refusals are numbered in source order ("provider check step N").
+	fail := func(step int) (vmmaintenance.ProviderBoundary, error) {
+		return vmmaintenance.ProviderBoundary{}, refusalError{errVMMaintenanceAdmission, fmt.Sprintf("provider check step %d", step)}
 	}
 	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || reads.cost == nil || reads.recovery == nil ||
 		!stopped && reads.compute == nil || stopped && reads.stopped == nil {
-		return fail()
+		return fail(1)
 	}
 	started := clock().UTC()
 	approved, err := originalMaintenanceApprovedWorkload(h, approval, running, retained, started)
 	if err != nil {
-		return fail()
+		return fail(2)
 	}
 	until := started.Add(ttl)
 	for _, bound := range []time.Time{approval.ValidUntil(), h.basis.recovery.validUntil} {
@@ -44,7 +46,7 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 		}
 	}
 	if !started.Before(until) {
-		return fail()
+		return fail(3)
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
@@ -57,18 +59,18 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	}
 	cost, err := reads.cost(ctx, h, approved.workload, approved.running.Month)
 	if err != nil || !current() || !cost.current(h.basis, previous) {
-		return fail()
+		return fail(4)
 	}
 	comparison, err := compareOriginalVMMaintenanceApprovedCost(h, approval, running, retained, cost, previous)
 	if err != nil || !current() {
-		return fail()
+		return fail(5)
 	}
 	if cost.cost.ValidUntil.Before(until) {
 		until = cost.cost.ValidUntil
 	}
 	recovery, err := reads.recovery(ctx, h)
 	if err != nil || !current() || recovery.observedAt.Before(started) || !recovery.current(h, previous) {
-		return fail()
+		return fail(6)
 	}
 	if recovery.validUntil.Before(until) {
 		until = recovery.validUntil
@@ -78,13 +80,13 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	if stopped {
 		digest, err := reads.stopped(ctx, h)
 		if err != nil || !current() || !recovery.current(h, previous) {
-			return fail()
+			return fail(7)
 		}
 		computeSHA = digest
 	} else {
 		compute, err = reads.compute(ctx, h)
 		if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, previous) || !recovery.current(h, previous) {
-			return fail()
+			return fail(8)
 		}
 		if compute.validUntil.Before(until) {
 			until = compute.validUntil
@@ -96,12 +98,18 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	if completed.Add(time.Minute).Before(until) {
 		until = completed.Add(time.Minute)
 	}
+	// A provider check lives at most five minutes from its start
+	// (vmmaintenance.ProviderBoundary.ValidAt). At live provider speed its
+	// reads take about four, so one minute after completion can pass that.
+	if started.Add(5 * time.Minute).Before(until) {
+		until = started.Add(5 * time.Minute)
+	}
 	result := vmmaintenance.ProviderBoundary{Schema: "OriginalVMMaintenanceProviderBoundaryV1", HistorySHA256: h.digest,
 		ApprovalSHA256: approval.Scope().EnvelopeSHA256, RecoverySHA256: recovery.recoverySHA, RecoveryRouteSHA256: recovery.routeSHA,
 		RecoveryProtectionSHA256: recovery.protectionSHA, ComputeSHA256: computeSHA, CostComparisonSHA256: backupHash(comparison),
 		ObservedAt: started, CompletedAt: completed, ValidUntil: until}
 	if !current() || !result.ValidAt(previous) || !cost.current(h.basis, previous) || !recovery.current(h, previous) || !computeCurrent() {
-		return fail()
+		return fail(9)
 	}
 	return result, nil
 }

@@ -200,11 +200,12 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owne
 		return s.refuseAt("route bytes exchange")
 	}
 	var boundary vmmaintenance.ProviderBoundary
-	if err := s.whileRenewing(owner, func() (err error) {
-		boundary, err = c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
-		return err
+	var boundaryErr error
+	if err := s.whileRenewing(owner, func() error {
+		boundary, boundaryErr = c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
+		return boundaryErr
 	}); err != nil {
-		return s.refuseAt("provider check before host stop")
+		return s.refuseAt("provider check before host stop", boundaryErr)
 	}
 	if until, err = renewed("provider check exchange"); err != nil {
 		return err

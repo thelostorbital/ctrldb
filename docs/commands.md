@@ -603,7 +603,12 @@ failed dispatch or unconfirmed absence stops with the lock held and every
 record kept. The lock is released only after the teardown's terminal intent
 is recorded.
 
-**Verification status:** exercised against the fixture provider only.
+**Verification status:** exercised against the fixture provider only. The
+complete deletion run (control storage, lock, every reviewed deletion through
+the official Google Cloud clients, release) passes on that provider both at
+full speed and at emulated live latency (about 1.5 seconds per call; it took
+about 11 minutes). `teardown-review` has no such end-to-end test yet, and
+neither has run against Google Cloud.
 
 ## Rehearse a restore
 

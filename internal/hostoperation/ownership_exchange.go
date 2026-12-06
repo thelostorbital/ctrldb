@@ -165,6 +165,15 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		}
 		refreshDuration := time.Since(refreshStarted)
 		previous, until = proof.ObservedAt, proof.ValidUntil
+		if c.activated {
+			// The host's activation result arrived while this refresh waited
+			// for its acknowledgement (refresh observes every host frame).
+			// Without this the session kept renewing until its deadline and
+			// then failed (live-timings run ea6722d9: activation at 29:53,
+			// session failed at its 45-minute end). Quiescence, cleanup and
+			// lock release remain the caller's, as after a host-frame result.
+			return nil
+		}
 		stage = "protection-or-activation-dispatch"
 		if dispatchErr := c.dispatchNextProtection(ctx, authority, until); dispatchErr != nil {
 			return ownershipFailureDiagnostic{OwnershipFailureStage(dispatchErr)}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -351,5 +352,16 @@ func runBackupAccessProbes(ctx context.Context, count int, read func(context.Con
 // observation refused (fixed text), nesting a named cause. The error's text
 // and identity are unchanged; only refusalStage reads the name.
 func backupAccessStep(step int, err error) error {
-	return stagedError{err, refusalStage(fmt.Sprintf("backup access step %d", step), err)}
+	stage := refusalStage(fmt.Sprintf("backup access step %d", step), err)
+	var read *ReadError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		stage += " > deadline"
+	case errors.Is(err, context.Canceled):
+		stage += " > canceled"
+	case errors.As(err, &read):
+		// Kind and source are fixed text set in code, never provider text.
+		stage += fmt.Sprintf(" > %s read: %s", read.kind, read.source)
+	}
+	return stagedError{err, stage}
 }

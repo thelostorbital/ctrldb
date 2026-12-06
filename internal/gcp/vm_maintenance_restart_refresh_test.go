@@ -51,7 +51,7 @@ func TestRestartRecoveryRetainsLiveRequestAtApprovalDeadline(t *testing.T) {
 				}), work)
 		}, func(child *maintenanceResumeController) error {
 			stage = "recovery work"
-			if !child.requestUntil.Equal(f.approval.ValidUntil()) || child.requestUntil.Sub(f.clock()) >= 45*time.Second {
+			if !child.requestUntil.Equal(f.approval.ValidUntil()) || child.requestUntil.Sub(f.clock()) >= restartRequestRenewalMargin {
 				failure = "fixture did not reach the approval-capped refresh window"
 				return errVMMaintenanceSession
 			}
@@ -120,7 +120,7 @@ func TestRestartPreparationRefreshRespectsApprovalLimit(t *testing.T) {
 					}
 					before, beforeUntil := s.request.SHA256(), s.requestUntil
 					remaining := s.requestUntil.Sub(f.clock())
-					if remaining <= 0 || (remaining < 45*time.Second) != capped {
+					if remaining <= 0 || (remaining < restartRequestRenewalMargin) != capped {
 						failure = "fixture did not enter expected refresh window"
 						return errVMMaintenanceSession
 					}

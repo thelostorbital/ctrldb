@@ -238,12 +238,10 @@ func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.Dep
 	}
 	// A request already at the approval limit cannot gain time from refresh.
 	// Retain it while current; every command still enforces the same expiry.
-	needed := s.requestUntil.Sub(s.last) < 45*time.Second && s.requestUntil.Before(s.approval.ValidUntil())
-	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
-	if !s.fenceAcknowledged {
-		bounds = append(bounds, s.admissionUntil)
-	}
-	until := maintenanceEarliestDeadline(s.last, bounds...)
+	// Renew with most of the request's ~110 s still left: signing reads the
+	// lock owner, which at live provider speed can take tens of seconds, and
+	// the old request must still be current when the refresh is sent.
+	needed := s.requestUntil.Sub(s.last) < restartRequestRenewalMargin && s.requestUntil.Before(s.approval.ValidUntil())
 	s.mu.Unlock()
 	if !needed {
 		return nil
@@ -252,6 +250,15 @@ func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.Dep
 	if err != nil {
 		return s.refuseAt("request renewal > signing", err)
 	}
+	// The refresh's deadline is taken after signing, from the still-current
+	// request and session bounds.
+	s.mu.Lock()
+	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
+	if !s.fenceAcknowledged {
+		bounds = append(bounds, s.admissionUntil)
+	}
+	until := maintenanceEarliestDeadline(s.clock().UTC(), bounds...)
+	s.mu.Unlock()
 	if until.IsZero() {
 		return s.refuseAt("request renewal > deadline")
 	}
@@ -315,7 +322,7 @@ func (s *maintenanceResumeController) refreshRestartIfNeeded(owner *control.Depl
 	}
 	// Refresh cannot extend the approval. A capped live request remains usable
 	// until its existing deadline, which current and every exchange enforce.
-	needed := s.requestUntil.Sub(s.last) < 45*time.Second && s.requestUntil.Before(s.parent.approval.ValidUntil())
+	needed := s.requestUntil.Sub(s.last) < restartRequestRenewalMargin && s.requestUntil.Before(s.parent.approval.ValidUntil())
 	until := maintenanceEarliestDeadline(s.last, s.until, s.requestUntil)
 	s.mu.Unlock()
 	if !needed {
@@ -410,3 +417,7 @@ func waitMaintenanceRecoveryProbe(ctx context.Context, clock func() time.Time, u
 		return nil
 	}
 }
+
+// restartRequestRenewalMargin is how much of the signed host request's
+// lifetime may remain when the restart renews it.
+const restartRequestRenewalMargin = 80 * time.Second

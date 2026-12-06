@@ -150,7 +150,14 @@ type compositeMedia struct {
 	generation string
 }
 
+// compositeRequestHook observes each composite-fake request before it is
+// answered (as emulationRequestHook does for the gcloud emulation).
+var compositeRequestHook func(*http.Request)
+
 func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error) {
+	if hook := compositeRequestHook; hook != nil {
+		hook(r)
+	}
 	// Latency tests delay every official-client request like the live
 	// provider; production sends no provider call through a process. Live
 	// identity checks (userinfo) took about a sixth of other calls (attempt 96:

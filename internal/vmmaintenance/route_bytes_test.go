@@ -32,7 +32,11 @@ func TestRouteBytesRequiresCanonicalFreshCompleteBinding(t *testing.T) {
 		func() RouteBytes { x := v; x.DownloadedBytes = 7; return x }(),
 		func() RouteBytes { x := v; x.VerifiedPairsSHA256 = "bad"; return x }(),
 		func() RouteBytes { x := v; x.CompletedAt = v.ObservedAt.Add(-time.Second); return x }(),
-		func() RouteBytes { x := v; x.ValidUntil = v.ObservedAt.Add(6 * time.Minute); return x }(),
+		func() RouteBytes {
+			x := v
+			x.ValidUntil = v.ObservedAt.Add(MaxRouteBytesLifetime + time.Second)
+			return x
+		}(),
 	} {
 		candidate, err := json.Marshal(bad)
 		if err != nil {

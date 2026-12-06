@@ -40,7 +40,7 @@ func (v RouteBytes) ValidAt(now time.Time) bool {
 		v.ObservedAt.IsZero() || v.ObservedAt.Location() != time.UTC ||
 		v.CompletedAt.IsZero() || v.CompletedAt.Location() != time.UTC ||
 		v.ValidUntil.IsZero() || v.ValidUntil.Location() != time.UTC ||
-		v.CompletedAt.Before(v.ObservedAt) || v.ValidUntil.After(v.ObservedAt.Add(5*time.Minute)) ||
+		v.CompletedAt.Before(v.ObservedAt) || v.ValidUntil.After(v.ObservedAt.Add(MaxRouteBytesLifetime)) ||
 		v.ValidUntil.Before(v.CompletedAt) || now.Before(v.CompletedAt) || !now.Before(v.ValidUntil) {
 		return false
 	}
@@ -73,3 +73,9 @@ func ParseRouteBytes(raw []byte, now time.Time) (RouteBytes, error) {
 	}
 	return v, nil
 }
+
+// MaxRouteBytesLifetime bounds a route-bytes proof's validity from its
+// observation (owner decision 2026-12-06; was five minutes), on the
+// controller and the host: the fresh provider check that must follow it
+// takes about four minutes at live provider speed.
+const MaxRouteBytesLifetime = 10 * time.Minute

@@ -64,7 +64,7 @@ func (r PITRByteVerification) Matches(in PITRVerificationInput, now time.Time) b
 		}
 	}
 	crc, err := base64.StdEncoding.DecodeString(r.CRC32C)
-	return r.Schema == "PITRByteVerificationV1" && hashPattern.MatchString(r.InputSHA256) && r.InputSHA256 == in.SHA256() && in.Bridge.Found && in.Window.Chunks > 0 && r.Size > 0 && r.Size == in.Bridge.Size && r.Bucket != "" && r.Object != "" && hashPattern.MatchString(r.BucketDescriptorSHA256) && hashPattern.MatchString(r.BucketSettingsSHA256) && hashPattern.MatchString(r.SHA256) && err == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == r.CRC32C && !now.IsZero() && now.Location() == time.UTC && r.ObservedAt.Location() == time.UTC && r.VerifiedAt.Location() == time.UTC && r.ValidUntil.Location() == time.UTC && !r.ObservedAt.Before(in.Window.ObservedAt) && !r.VerifiedAt.Before(r.ObservedAt) && !r.VerifiedAt.After(now) && now.Before(r.ValidUntil) && !r.ValidUntil.After(r.ObservedAt.Add(2*time.Minute))
+	return r.Schema == "PITRByteVerificationV1" && hashPattern.MatchString(r.InputSHA256) && r.InputSHA256 == in.SHA256() && in.Bridge.Found && in.Window.Chunks > 0 && r.Size > 0 && r.Size == in.Bridge.Size && r.Bucket != "" && r.Object != "" && hashPattern.MatchString(r.BucketDescriptorSHA256) && hashPattern.MatchString(r.BucketSettingsSHA256) && hashPattern.MatchString(r.SHA256) && err == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == r.CRC32C && !now.IsZero() && now.Location() == time.UTC && r.ObservedAt.Location() == time.UTC && r.VerifiedAt.Location() == time.UTC && r.ValidUntil.Location() == time.UTC && !r.ObservedAt.Before(in.Window.ObservedAt) && !r.VerifiedAt.Before(r.ObservedAt) && !r.VerifiedAt.After(now) && now.Before(r.ValidUntil) && !r.ValidUntil.After(r.ObservedAt.Add(MaxPITRByteProofLifetime))
 }
 
 // PITRByteVerifier must perform a bounded read, honor cancellation, and return
@@ -147,3 +147,9 @@ func (c *controllerContinuity) recordPITRBytes(parent context.Context, w *pitrVe
 	c.pitrRecorded = true
 	return nil
 }
+
+// MaxPITRByteProofLifetime bounds a PITR byte verification's validity from
+// its observation (owner decision 2026-12-06; was two minutes): a restart
+// verifies the backup route and a fresh provider check after it, about six
+// minutes at live provider speed, before the host stops services.
+const MaxPITRByteProofLifetime = 10 * time.Minute

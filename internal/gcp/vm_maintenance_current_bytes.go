@@ -52,7 +52,7 @@ func verifyCurrentMaintenanceRouteBytes(ctx context.Context, route CurrentVMMain
 		started.Before(route.ObservedAt) || !started.Before(route.ValidUntil) || route.ValidUntil.After(route.ObservedAt.Add(observation.MaxEvidenceLifetime)) {
 		return fail()
 	}
-	until := started.Add(5 * time.Minute)
+	until := started.Add(vmmaintenance.MaxRouteBytesLifetime)
 	if route.ValidUntil.Before(until) {
 		until = route.ValidUntil
 	}

@@ -191,7 +191,9 @@ func TestPITRByteReceiptRefusesUnboundOrStaleEvidence(t *testing.T) {
 		"before-window":    func(p *PITRByteVerification) { p.ObservedAt = in.Window.ObservedAt.Add(-time.Nanosecond) },
 		"clock-regression": func(p *PITRByteVerification) { p.VerifiedAt = p.ObservedAt.Add(-time.Nanosecond) },
 		"expired":          func(p *PITRByteVerification) { p.ValidUntil = now },
-		"extended":         func(p *PITRByteVerification) { p.ValidUntil = p.ObservedAt.Add(2*time.Minute + time.Nanosecond) },
+		"extended": func(p *PITRByteVerification) {
+			p.ValidUntil = p.ObservedAt.Add(MaxPITRByteProofLifetime + time.Nanosecond)
+		},
 	}
 	for name, change := range faults {
 		t.Run(name, func(t *testing.T) {

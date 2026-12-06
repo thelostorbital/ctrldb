@@ -49,8 +49,8 @@ func (v *pitrByteVerifier) VerifyPITRBytes(ctx context.Context, input hostoperat
 		return fail()
 	}
 	ttl := v.client.evidenceTTL
-	if ttl > 2*time.Minute {
-		ttl = 2 * time.Minute
+	if ttl > hostoperation.MaxPITRByteProofLifetime {
+		ttl = hostoperation.MaxPITRByteProofLifetime
 	}
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()

@@ -53,7 +53,9 @@ func (p *restoreReviewProvider) RoundTrip(r *http.Request) (*http.Response, erro
 	billing := r.URL.Host == "cloudbilling.googleapis.com"
 	storage := r.URL.Host == "storage.googleapis.com" && (r.URL.Path == objects || strings.HasPrefix(r.URL.Path, objects+"/"))
 	if !billing && !storage {
-		if r.Method != http.MethodGet && !(r.URL.Host == "oauth2.googleapis.com" && r.URL.Path == "/token") && !strings.HasSuffix(r.URL.Path, ":getIamPolicy") {
+		// Reads: GET, IAM policy, permission and effective org-policy reads, and
+		// the token exchange.
+		if r.Method != http.MethodGet && !(r.URL.Host == "oauth2.googleapis.com" && r.URL.Path == "/token") && !strings.HasSuffix(r.URL.Path, ":getIamPolicy") && !strings.HasSuffix(r.URL.Path, ":testIamPermissions") && !strings.HasSuffix(r.URL.Path, "iam:troubleshoot") && !strings.HasSuffix(r.URL.Path, ":getEffectiveOrgPolicy") {
 			p.mu.Lock()
 			p.mutations = append(p.mutations, r.Method+" "+r.URL.Host+r.URL.Path)
 			p.mu.Unlock()
@@ -386,7 +388,6 @@ func runRestoreReviewSDK(t *testing.T, fault string) {
 	if err != nil || digest != summary.ReviewSHA256 {
 		t.Fatal("summary digest", err)
 	}
-	minimum := time.Now().Add(restoreMinimumValidity)
 	if review.Backup.Name != strings.TrimSuffix(filepath.Base(f.chosen.Name), ".pbm.json") || review.Backup.MetadataObject != f.chosen.Name || review.Backup.MetadataGeneration != f.chosen.Generation || review.Backup.LastWriteSeconds != f.lastWrite {
 		t.Fatal("review did not choose the newest completed backup", review.Backup)
 	}
@@ -396,7 +397,7 @@ func runRestoreReviewSDK(t *testing.T, fault string) {
 	if review.Source.Bucket != f.provider.bucket || review.Source.BucketGeneration != "1790000000000001" || review.OperationID != f.operation || review.ApplyOperationID != f.approval.Scope().OperationID || !review.DisableTargetDeletionProtection {
 		t.Fatal("review lost the source or operation binding", review.Source)
 	}
-	if summary.Instance != f.target.Instance || summary.Bucket != f.target.Bucket || summary.Subtotal <= 0 || review.SubtotalMicros != summary.Subtotal || review.ValidUntil.Before(minimum) {
+	if summary.Instance != f.target.Instance || summary.Bucket != f.target.Bucket || summary.Subtotal <= 0 || review.SubtotalMicros != summary.Subtotal || review.ValidUntil.Sub(review.CreatedAt) < restoreMinimumValidity {
 		t.Fatal("review target, cost or validity", summary)
 	}
 	if _, _, err := review.Target(); err != nil {

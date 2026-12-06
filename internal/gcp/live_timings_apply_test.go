@@ -33,11 +33,13 @@ func TestApplyApprovedDeploymentHostStagesWithLiveTimingsThroughSDK(t *testing.T
 // instantly until the stage liveFrom starts.
 func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	withLiveTimings(t)
-	// Build the plan, approval and provider fixture at once: in production
-	// they are earlier commands, and at live speed their thousands of fixture
-	// calls would age the approval's fixture time before the apply starts.
-	// Provider speed is switched to live where the apply (or liveFrom) begins.
-	providerLatencyNanos.Store(0)
+	// Build the plan, approval and provider fixture almost at once: in
+	// production they are earlier commands, and at live speed their fixture
+	// calls would age the approval's fixture time before the apply starts. A
+	// nanosecond latency still selects the live CLI's lifetimes (10-minute
+	// evidence, 60-minute price quotes) in the fixture builders. Provider
+	// speed is switched to live where the apply (or liveFrom) begins.
+	providerLatencyNanos.Store(1)
 	liveEmulationLatencyNanos.Store(0)
 	// The guard leaves the plan's remaining hour for the failure diagnostics.
 	saved := publicApplyHangGuard
@@ -45,10 +47,9 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	t.Cleanup(func() { publicApplyHangGuard = saved })
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
-		// The live CLI's evidence and price-quote lifetimes (the fixture picks
-		// them only when provider latency is on while it is built).
-		f.Client.evidenceTTL = observation.MaxEvidenceLifetime
-		f.Client.pricingTTL = observation.MaxPricingEvidenceLifetime
+		if f.Client.evidenceTTL != observation.MaxEvidenceLifetime || f.Client.pricingTTL != observation.MaxPricingEvidenceLifetime {
+			t.Fatal("live timings must use the production evidence lifetimes", f.Client.evidenceTTL, f.Client.pricingTTL)
+		}
 		// Production paces Troubleshooter requests; the composite fake lifts it.
 		unpaced := sharedTroubleshooterPacer
 		sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
@@ -58,6 +59,8 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 		if liveFrom == "" {
 			providerLatencyNanos.Store(int64(liveCallLatency))
 			liveEmulationLatencyNanos.Store(int64(liveCallLatency))
+		} else {
+			providerLatencyNanos.Store(0)
 		}
 		publicApplyStageHook = func(stage string) {
 			now := time.Now()

@@ -205,7 +205,7 @@ func runRetentionPreviewSDK(t *testing.T, count int, fault string) {
 		data := bytes.Repeat([]byte{byte('a' + i)}, 4096)
 		add(home, prefix+"/"+m.Name+"/"+records.replica+"/metadata.json", data, start.Add(30*time.Second), nil)
 		add(home, prefix+"/"+m.Name+".pbm.json", raw, start.Add(2*time.Minute), nil)
-		add(dr, prefix+"/"+m.Name+".pbm.json", raw, start.Add(time.Hour), nil)
+		add(dr, prefix+"/"+m.Name+".pbm.json", raw, start.Add(3*time.Minute), nil)
 		names = append(names, m.Name)
 	}
 	chunk := now.Add(-3 * time.Hour).Truncate(time.Second)

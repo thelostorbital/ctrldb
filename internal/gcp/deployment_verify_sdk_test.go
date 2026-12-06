@@ -158,16 +158,21 @@ func (p *verifyFollowUpProvider) writes() []string {
 // unreadable record or provider answer refuses with a named step. Verify
 // never writes to the provider.
 func TestDeploymentVerifyAfterCompletedApplyThroughSDK(t *testing.T) {
-	runDeploymentVerifySDK(t)
+	runDeploymentVerifySDK(t, nil)
 }
 
-func runDeploymentVerifySDK(t *testing.T) {
+// runDeploymentVerifySDK completes an apply, then calls speed (if any) before
+// the verify cases, so only verify runs at the speed it sets.
+func runDeploymentVerifySDK(t *testing.T, speed func(*testing.T)) {
 	t.Helper()
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
 		result, _, err := runPublicApplyHostFixture(t, f, applyActivatedPeer(f.State.SDK), func() { seedApplyEscrowReadiness(t, f); seedApplyCompletion(t, f) })
 		if err != nil || result.Completion == nil {
 			t.Fatal("completed apply", err)
+		}
+		if speed != nil {
+			speed(t)
 		}
 		c := f.Client
 		provider := &verifyFollowUpProvider{base: c.googleIdentity.base, now: func() time.Time { return c.clock() }}

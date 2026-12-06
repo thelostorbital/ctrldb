@@ -5,8 +5,14 @@ package gcp
 import "testing"
 
 // provision verify after a completed apply (healthy, drift and refusal cases)
-// at live provider speeds.
+// at live provider speeds. The apply itself runs at fixture speed: its own
+// live-speed behaviour is a separate test, and only verify is measured here.
 func TestDeploymentVerifyWithLiveTimingsThroughSDK(t *testing.T) {
-	withLiveTimings(t)
-	runDeploymentVerifySDK(t)
+	if !selectedAlone(t) {
+		t.Skip("live timings: run alone (cloud-test/plans/sprint-teardown-verify-live.json)")
+	}
+	runDeploymentVerifySDK(t, func(t *testing.T) {
+		setProviderLatency(t, liveCallLatency)
+		withIdentityReuse(t)
+	})
 }

@@ -173,8 +173,17 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 		Succeeded                   bool
 		RecordedAt                  time.Time
 	}{"VMMaintenanceHostCommandOutcomeV1", backupHash(s.journal.records[prefix+"-intent"].data), exchangeErr == nil, s.clock().UTC()})
-	if recordErr != nil || exchangeErr != nil || !s.current() {
+	switch {
+	case recordErr != nil:
 		return fail(8)
+	case exchangeErr != nil:
+		return fail(11)
+	}
+	if lapsed := s.lapsed(); lapsed != "" {
+		if s.refusal == "" {
+			s.refusal = fmt.Sprintf("%s exchange > after reply > %s", kind, lapsed)
+		}
+		return fail(12)
 	}
 	if kind == "refresh" {
 		var envelope hostoperation.MaintenanceEnvelope
@@ -197,13 +206,47 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 }
 
 func (s *maintenanceControllerSession) current() bool {
-	if s == nil || s.failed || s.finished || s.ctx == nil || s.ctx.Err() != nil || s.wire == nil || s.clock == nil || s.journal == nil || s.key == nil || len(s.public) != ed25519.PublicKeySize {
-		return false
+	return s.lapsed() == ""
+}
+
+// lapsed names, in fixed text, the first session check that fails ("" when
+// the session is current). It advances s.last like current always did.
+func (s *maintenanceControllerSession) lapsed() string {
+	if s == nil {
+		return "session"
+	}
+	switch {
+	case s.failed:
+		return "failed"
+	case s.finished:
+		return "finished"
+	case s.ctx == nil || s.ctx.Err() != nil:
+		return "context ended"
+	case s.wire == nil:
+		return "no stream"
+	case s.clock == nil || s.journal == nil || s.key == nil || len(s.public) != ed25519.PublicKeySize:
+		return "incomplete"
 	}
 	now := s.clock().UTC()
-	ok := !now.Before(s.last) && now.Before(s.until) && now.Before(s.requestUntil) && s.approval.ValidAt(now) && s.history != nil && s.history.current(now) && s.credentialEvidenceUnchanged() && maintenanceJournalUnchanged(s.journal)
+	reason := ""
+	switch {
+	case now.Before(s.last):
+		reason = "clock reversed"
+	case !now.Before(s.until):
+		reason = "session deadline"
+	case !now.Before(s.requestUntil):
+		reason = "request expired"
+	case !s.approval.ValidAt(now):
+		reason = "approval"
+	case s.history == nil || !s.history.current(now):
+		reason = "history"
+	case !s.credentialEvidenceUnchanged():
+		reason = "credential evidence"
+	case !maintenanceJournalUnchanged(s.journal):
+		reason = "journal changed"
+	}
 	s.last = now
-	return ok
+	return reason
 }
 
 func maintenanceJournalUnchanged(j *deploymentWriteJournalFiles) bool {

@@ -535,7 +535,7 @@ func writeTeardownApplyRecords(t *testing.T, s *diskGrowthSource) {
 		if id == "transfer-identity" {
 			email = "ctrldb-transfer@" + project + ".iam.gserviceaccount.com"
 		}
-		verified(id, map[string]any{"Identity": map[string]any{"email": email, "uniqueId": "10400000000000000000" + strconv.Itoa(i+1)}})
+		verified(id, map[string]any{"Identity": map[string]any{"Identity": map[string]any{"email": email, "uniqueId": "10400000000000000000" + strconv.Itoa(i+1)}, "Keys": []any{}, "Policy": map[string]any{}}})
 	}
 	compute := func(id, name string, regional bool) map[string]any {
 		v := map[string]any{"id": id, "name": name, "creationTimestamp": stamp}

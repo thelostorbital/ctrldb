@@ -202,8 +202,13 @@ func readTeardownRecords(directory control.StateDirectory, operation string) ([]
 		}
 	}
 	for _, id := range []string{"host-identity", "transfer-identity"} {
-		var result struct{ Identity provisionedIdentityWire }
-		if !proof(step(id), &result) || !iamUniqueIDPattern.MatchString(result.Identity.UniqueID) || !add("service-account", id, result.Identity.Email, result.Identity.UniqueID, "") {
+		// The proof's Identity is the verified readback: the account with its
+		// keys and policy (DeploymentIdentityVerifiedV1).
+		var result struct {
+			Identity struct{ Identity provisionedIdentityWire }
+		}
+		account := &result.Identity.Identity
+		if !proof(step(id), &result) || !iamUniqueIDPattern.MatchString(account.UniqueID) || !add("service-account", id, account.Email, account.UniqueID, "") {
 			return fail(id)
 		}
 	}

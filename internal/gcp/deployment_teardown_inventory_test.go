@@ -91,7 +91,8 @@ func writeTeardownRecords(t *testing.T) (control.StateDirectory, string) {
 		verified(id+"-binding", map[string]any{"Result": map[string]any{}})
 	}
 	for i, id := range []string{"host-identity", "transfer-identity"} {
-		verified(id, map[string]any{"Identity": map[string]any{"email": id + "@example-project.iam.gserviceaccount.com", "uniqueId": "10400000000000000000" + string(rune('1'+i))}})
+		// The verified proof wraps the account readback with its keys and policy.
+		verified(id, map[string]any{"Identity": map[string]any{"Identity": map[string]any{"email": id + "@example-project.iam.gserviceaccount.com", "uniqueId": "10400000000000000000" + string(rune('1'+i))}, "Keys": []any{}, "Policy": map[string]any{}}})
 	}
 	verified("admin-firewall", map[string]any{"Readback": map[string]any{"Firewall": compute("4001", "ctrldb-staging-iap", "", ""), "Dependencies": map[string]any{}}})
 	verified("address", map[string]any{"Readback": map[string]any{"Address": compute("4002", "ctrldb-staging-ip", "", "asia-south1"), "Dependencies": map[string]any{}}})
@@ -156,6 +157,11 @@ func TestTeardownInventoryRefusesIncompleteOrUnsuccessfulRecords(t *testing.T) {
 		},
 		"replaced subnet": func(local string) {
 			replaceJSON(t, filepath.Join(local, "deployment-subnet-"+tdOperation+"-subnet.verified.json"), `"subnetId":"3001"`, `"subnetId":"3999"`)
+		},
+		// An account outside the verified readback is not the recorded identity.
+		"unwrapped identity": func(local string) {
+			raw, _ := json.Marshal(map[string]any{"Schema": "DeploymentIdentityVerifiedV1", "Proof": map[string]any{"Identity": map[string]any{"email": "host-identity@example-project.iam.gserviceaccount.com", "uniqueId": "104000000000000000001"}}})
+			_ = os.WriteFile(filepath.Join(local, "deployment-host-identity-"+tdOperation+"-host-identity.verified.json"), raw, 0600)
 		},
 		"wide record": func(local string) {
 			_ = os.Chmod(filepath.Join(local, "deployment-router-"+tdOperation+"-router.verified.json"), 0644)

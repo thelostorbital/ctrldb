@@ -68,6 +68,27 @@ func TestHeldHostReaderMatchesProductionWriterAndRenewal(t *testing.T) {
 	if !original.Continues(original, at) || original.Fresh(at.Add(-time.Nanosecond)) || original.Fresh(*r.LeaseUntil) {
 		t.Fatal("freshness boundary")
 	}
+	// A restart's resume: sealed while the prior lease was live, renewed after
+	// that lease ended while the VM was down (owner decision 6 Dec 2026).
+	late := at.Add(7 * time.Minute)
+	resumed, err := control.RenewLockRecordV2(r, late, "v0.0.1-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resumedRaw, err := control.SealLockRecordV2(resumed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := parseHeld(t, resumedRaw, late)
+	sealed := at.Add(time.Minute)
+	if after.Continues(original, late) || !after.ContinuesAcrossSeal(original, sealed, late) {
+		t.Fatal("renewal across the stopped gap")
+	}
+	if after.ContinuesAcrossSeal(original, *r.LeaseUntil, late) || after.ContinuesAcrossSeal(original, at.Add(-time.Second), late) ||
+		after.ContinuesAcrossSeal(original, late.Add(time.Second), late) || original.ContinuesAcrossSeal(after, sealed, late) ||
+		after.ContinuesAcrossSeal(original, sealed, *resumed.LeaseUntil) {
+		t.Fatal("resume continuity boundary")
+	}
 	raw[0] ^= 1
 	if original.SHA256() != hex.EncodeToString(sum[:]) {
 		t.Fatal("input alias")

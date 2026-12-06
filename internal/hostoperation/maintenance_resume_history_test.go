@@ -113,8 +113,49 @@ func TestMaintenanceResumeHistoryPinsFilesAfterReading(t *testing.T) {
 	}
 }
 
+// renewedAfterLeaseGap renews the sealed acquisition after its pre-stop lease
+// ended, as a restart's controller does while the VM is down.
+func renewedAfterLeaseGap(t *testing.T, s *maintenanceSession) (ParsedMaintenanceRequest, time.Time) {
+	t.Helper()
+	now := s.request.prior.ValidUntil().Add(time.Second)
+	wire := s.request.request
+	replace := func(name, value string) {
+		pattern := regexp.MustCompile(`"` + name + `":"[^"]*"`)
+		encoded, _ := json.Marshal(value)
+		wire.Lock = pattern.ReplaceAll(wire.Lock, append([]byte(`"`+name+`":`), encoded...))
+	}
+	replace("heartbeatAt", now.Format(time.RFC3339Nano))
+	replace("leaseUntil", now.Add(300*time.Second).Format(time.RFC3339Nano))
+	wire.Lock = regexp.MustCompile(`"heartbeatSequence":[0-9]+`).ReplaceAll(wire.Lock, []byte(`"heartbeatSequence":2`))
+	replace("recordSha256", "")
+	replace("recordSha256", maintenanceDigest(wire.Lock))
+	wire.LockGeneration = "1000"
+	wire.IssuedAt, wire.ValidUntil = now, now.Add(time.Minute)
+	next, err := ParseMaintenanceRequest(marshalMaintenance(t, wire), now)
+	if err != nil || !next.fresh(now) || next.binding != s.request.binding || s.request.prior.Fresh(now) {
+		t.Fatal("lease gap fixture did not isolate expired predecessor", err)
+	}
+	return next, now
+}
+
+// The VM is down longer than one lease at real provider speed. The controller's
+// lock watcher, which cancels the restart on its first missed renewal, covers
+// that gap, so a renewal of the same acquisition resumes even though the sealed
+// observation's own lease has ended (owner decision 6 Dec 2026).
+func TestMaintenanceResumeHistoryAcceptsRenewalAcrossTheStoppedGap(t *testing.T) {
+	s, root, _, seal, _, _ := resumeHistoryFixture(t, "restart")
+	next, now := renewedAfterLeaseGap(t, s)
+	history, err := readMaintenanceResumeHistory(context.Background(), root, next, s.intent.AuthorizationSHA256, nextBootID, maintenanceResumeInputs{s.engineFiles, *s.services, s.backupBucket, s.backupPrefix}, now)
+	if err != nil || !history.current(context.Background(), next, nextBootID, now) || !s.request.CanResume(next, seal.RecordedAt, now) {
+		t.Fatal("renewal of the sealed acquisition across the stopped gap refused", err)
+	}
+	if s.request.CanResume(next, s.request.prior.ValidUntil(), now) {
+		t.Fatal("predecessor not live at the seal accepted")
+	}
+}
+
 func TestMaintenanceResumeHistoryRejectsWrongScopeAndStaleAuthority(t *testing.T) {
-	for _, fault := range []string{"stop plan", "same boot", "invalid boot", "zero boot", "authorization", "backup bucket", "backup prefix", "expired", "clock reversal", "stale lease", "renewed after lease gap", "old request", "generation changed", "new acquisition", "canceled", "nil context"} {
+	for _, fault := range []string{"stop plan", "same boot", "invalid boot", "zero boot", "authorization", "backup bucket", "backup prefix", "expired", "clock reversal", "stale lease", "old request", "generation changed", "new acquisition", "canceled", "nil context"} {
 		t.Run(fault, func(t *testing.T) {
 			action := "restart"
 			if fault == "stop plan" {
@@ -143,26 +184,6 @@ func TestMaintenanceResumeHistoryRejectsWrongScopeAndStaleAuthority(t *testing.T
 				now = seal.RecordedAt.Add(-time.Second)
 			case "stale lease":
 				now = s.request.prior.ValidUntil()
-			case "renewed after lease gap":
-				now = s.request.prior.ValidUntil().Add(time.Second)
-				wire := s.request.request
-				replace := func(name, value string) {
-					pattern := regexp.MustCompile(`"` + name + `":"[^"]*"`)
-					encoded, _ := json.Marshal(value)
-					wire.Lock = pattern.ReplaceAll(wire.Lock, append([]byte(`"`+name+`":`), encoded...))
-				}
-				replace("heartbeatAt", now.Format(time.RFC3339Nano))
-				replace("leaseUntil", now.Add(300*time.Second).Format(time.RFC3339Nano))
-				wire.Lock = regexp.MustCompile(`"heartbeatSequence":[0-9]+`).ReplaceAll(wire.Lock, []byte(`"heartbeatSequence":2`))
-				replace("recordSha256", "")
-				replace("recordSha256", maintenanceDigest(wire.Lock))
-				wire.LockGeneration = "1000"
-				wire.IssuedAt, wire.ValidUntil = now, now.Add(time.Minute)
-				var err error
-				next, err = ParseMaintenanceRequest(marshalMaintenance(t, wire), now)
-				if err != nil || !next.fresh(now) || next.binding != s.request.binding || s.request.prior.Fresh(now) {
-					t.Fatal("lease gap fixture did not isolate expired predecessor", err)
-				}
 			case "old request":
 				next = s.request
 				now = seal.RecordedAt

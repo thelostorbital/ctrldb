@@ -109,6 +109,23 @@ func (h Held) Continues(previous Held, now time.Time) bool {
 	return h.wire.Client.HeartbeatSequence > previous.wire.Client.HeartbeatSequence && h.wire.HeartbeatAt.After(*previous.wire.HeartbeatAt)
 }
 
+// ContinuesAcrossSeal is Continues for a VM restart's resume. The VM was
+// sealed (about to stop) holding previous, so previous need only have been
+// live at sealedAt: while the VM is down the controller's lock watcher, which
+// cancels the restart on its first missed renewal, proves the lease never
+// lapsed (owner decision 6 Dec 2026). The new observation must still be this
+// exact acquisition, live now and renewed after previous; a different holder
+// or a later acquisition is refused as before.
+func (h Held) ContinuesAcrossSeal(previous Held, sealedAt, now time.Time) bool {
+	if !h.Fresh(now) || !previous.Fresh(sealedAt) || sealedAt.After(now) || h.acquisition != previous.acquisition || h.observedAt.Before(previous.observedAt) {
+		return false
+	}
+	if h.wire.Client.HeartbeatSequence == previous.wire.Client.HeartbeatSequence {
+		return h.digest == previous.digest
+	}
+	return h.wire.Client.HeartbeatSequence > previous.wire.Client.HeartbeatSequence && h.wire.HeartbeatAt.After(*previous.wire.HeartbeatAt)
+}
+
 func ParseHeld(raw []byte, project, environment string, now time.Time) (Held, error) {
 	fail := func() (Held, error) { return Held{}, ErrHeldUnavailable }
 	if len(raw) == 0 || len(raw) > 64<<10 || !heldProject.MatchString(project) || !environmentPattern.MatchString(environment) || now.IsZero() || now.Location() != time.UTC {

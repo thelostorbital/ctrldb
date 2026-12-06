@@ -40,7 +40,7 @@ func validMaintenanceResumeRequest(previous, next ParsedMaintenanceRequest, seal
 		previous.request.AcquisitionSHA256 == next.request.AcquisitionSHA256 &&
 		next.request.IssuedAt.After(sealedAt) && next.request.IssuedAt.After(previous.request.IssuedAt) &&
 		(previous.prior.SHA256() == next.prior.SHA256()) == (previous.request.LockGeneration == next.request.LockGeneration) &&
-		next.prior.Continues(previous.prior, now)
+		next.prior.ContinuesAcrossSeal(previous.prior, sealedAt, now)
 }
 
 // CanResume checks detached request continuity only. The controller must retain

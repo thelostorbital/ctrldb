@@ -139,9 +139,30 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 	submission, parseErr := parseInstancePowerSubmission(raw, target, dispatched, received)
 	var observed instancePowerReadback
 	succeeded := false
-	if dispatchErr == nil && parseErr == nil && s.providerCurrent() && ctx.Err() == nil {
+	// outcome names, in fixed text, why the power change did not succeed.
+	outcome := ""
+	switch {
+	case dispatchErr != nil:
+		outcome = "dispatch"
+	case parseErr != nil:
+		outcome = "operation response"
+	case !s.providerCurrent() || ctx.Err() != nil:
+		outcome = "custody before readback"
+	default:
 		observed, err = io.after(ctx, submission, expected, h.review.ProjectNumber, until)
-		succeeded = err == nil && s.providerCurrent() && ctx.Err() == nil && observed.current(expected, action, s.last)
+		switch {
+		case err != nil:
+			outcome = refusalStage("readback", err)
+		case !s.providerCurrent() || ctx.Err() != nil:
+			outcome = "custody after readback"
+		case !observed.current(expected, action, s.last):
+			outcome = "readback state"
+		default:
+			succeeded = true
+		}
+	}
+	if outcome != "" && s.refusal == "" {
+		s.refusal = fmt.Sprintf("VM %s > %s", action, outcome)
 	}
 	if s.journal.write(prefix+"-outcome", struct {
 		Schema, IntentSHA256, ResponseSHA256 string

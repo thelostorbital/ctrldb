@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -14,25 +15,26 @@ import (
 // it does not prove instance state, attached disk identity, or guest recovery.
 // The caller must retain the submission and perform those separate readbacks.
 func (c *ReadClient) waitOriginalInstancePowerOperation(ctx context.Context, submission instancePowerSubmission, projectNumber string, until time.Time, interval time.Duration) ([]byte, error) {
-	fail := func() ([]byte, error) {
-		return nil, &ReadError{kind: ReadFailureIdentity, source: "original numeric VM power operation"}
+	// Refusals are numbered in source order; the read error still matches.
+	fail := func(step int) ([]byte, error) {
+		return nil, refusalError{&ReadError{kind: ReadFailureIdentity, source: "original numeric VM power operation"}, fmt.Sprintf("power operation step %d", step)}
 	}
 	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil ||
 		interval <= 0 || interval > time.Second || !validNetworkID(projectNumber) ||
 		until.After(submission.receivedAt.Add(15*time.Minute)) {
-		return fail()
+		return fail(1)
 	}
 	original, err := parseInstancePowerSubmission(submission.response, submission.target, submission.dispatchedAt, submission.receivedAt)
 	if err != nil || original.operationID != submission.operationID || original.operationName != submission.operationName {
-		return fail()
+		return fail(2)
 	}
 	var last instanceSubmissionWire
 	if json.Unmarshal(submission.response, &last) != nil {
-		return fail()
+		return fail(3)
 	}
 	previous := c.clock().UTC()
 	if previous.Before(submission.receivedAt) || !previous.Before(until) {
-		return fail()
+		return fail(4)
 	}
 	// The identity lookup and each operation read share the caller's bounded
 	// observation window, even when a provider call stalls.
@@ -40,17 +42,17 @@ func (c *ReadClient) waitOriginalInstancePowerOperation(ctx context.Context, sub
 	defer cancel()
 	common, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project, zone: submission.target.Zone})
 	if err != nil || common.projectNumber != projectNumber {
-		return fail()
+		return fail(5)
 	}
 	for {
 		now := c.clock().UTC()
 		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
-			return fail()
+			return fail(6)
 		}
 		previous = now
 		raw, err := c.readSubmittedInstanceOperation(ctx, common, submission.operationName)
 		if err != nil || ctx.Err() != nil {
-			return fail()
+			return fail(7)
 		}
 		now = c.clock().UTC()
 		current, err := parseInstancePowerSubmission(raw, submission.target, submission.dispatchedAt, now)
@@ -64,7 +66,7 @@ func (c *ReadClient) waitOriginalInstancePowerOperation(ctx context.Context, sub
 			(last.Status == "RUNNING" && observed.Status == "PENDING") ||
 			(last.Status == "DONE" && observed.Status != "DONE") ||
 			now.Before(previous) || !now.Before(until) {
-			return fail()
+			return fail(8)
 		}
 		previous, last = now, observed
 		if observed.Status == "DONE" {
@@ -78,7 +80,7 @@ func (c *ReadClient) waitOriginalInstancePowerOperation(ctx context.Context, sub
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return fail()
+			return fail(9)
 		case <-timer.C:
 		}
 	}

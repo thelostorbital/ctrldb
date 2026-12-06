@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -91,13 +92,14 @@ func parseInstancePowerReadback(raw []byte, expected instancePowerExpectation, s
 // The caller must separately journal all evidence and verify guest recovery.
 func (c *ReadClient) observeOriginalInstancePower(ctx context.Context, submission instancePowerSubmission, expected instancePowerExpectation, projectNumber string, until time.Time, interval time.Duration) (instancePowerReadback, error) {
 	var result instancePowerReadback
-	fail := func() (instancePowerReadback, error) {
-		return result, &ReadError{kind: ReadFailureIdentity, source: "original numeric VM power readback"}
+	// Refusals are numbered in source order; the read error still matches.
+	fail := func(step int) (instancePowerReadback, error) {
+		return result, refusalError{&ReadError{kind: ReadFailureIdentity, source: "original numeric VM power readback"}, fmt.Sprintf("power readback step %d", step)}
 	}
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 ||
 		ctx == nil || ctx.Err() != nil || !validNetworkID(projectNumber) ||
 		interval <= 0 || interval > time.Second {
-		return fail()
+		return fail(1)
 	}
 	started := c.clock().UTC()
 	target := expected.host
@@ -105,7 +107,7 @@ func (c *ReadClient) observeOriginalInstancePower(ctx context.Context, submissio
 		started.Before(submission.receivedAt) || until.After(submission.receivedAt.Add(15*time.Minute)) ||
 		submission.target.Account != target.Account || submission.target.Project != target.Project ||
 		submission.target.Zone != target.Zone || submission.target.InstanceID != target.Instance.ID {
-		return fail()
+		return fail(2)
 	}
 	// Bound the complete observation, including identity discovery and all
 	// post-operation reads, rather than only the operation poll loop.
@@ -113,12 +115,12 @@ func (c *ReadClient) observeOriginalInstancePower(ctx context.Context, submissio
 	defer cancel()
 	completed, err := c.waitOriginalInstancePowerOperation(ctx, submission, projectNumber, until, interval)
 	if err != nil || ctx.Err() != nil {
-		return fail()
+		return result, refusalError{&ReadError{kind: ReadFailureIdentity, source: "original numeric VM power readback"}, refusalStage("power readback step 3", err)}
 	}
 	result.operation = bytes.Clone(completed)
 	readStarted := c.clock().UTC()
 	if readStarted.Before(started) || !readStarted.Before(until) {
-		return fail()
+		return fail(4)
 	}
 	state := "TERMINATED"
 	if submission.target.Action == "start" {
@@ -126,7 +128,7 @@ func (c *ReadClient) observeOriginalInstancePower(ctx context.Context, submissio
 	}
 	result.instancePowerState, err = c.observeOriginalInstancePowerState(ctx, expected, projectNumber, state, readStarted, until)
 	if err != nil {
-		return fail()
+		return fail(5)
 	}
 	result.action = submission.target.Action
 	return result, nil

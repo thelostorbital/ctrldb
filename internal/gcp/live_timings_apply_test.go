@@ -3,7 +3,12 @@
 package gcp
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +98,9 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 		t.Cleanup(func() { publicApplyStageHook = nil })
 		result, reached, err := runPublicApplyHostFixture(t, f, applyActivatedPeer(f.State.SDK), func() { seedApplyEscrowReadiness(t, f); seedApplyCompletion(t, f) })
 		t.Logf("live-timings apply took %s; reached %d stages; last stage took %.1fs", time.Since(began).Round(time.Second), len(reached), time.Since(stageBegan).Seconds())
+		if err != nil {
+			logLiveJournalTimes(t, f.Options.Directory.Path(), began)
+		}
 		want := []string{"control storage", "environment ownership", "network, router, address and identities", "administrative firewall", "boot and data disks", "private VM", "host resource access", "signed host installation", "data volume", "host runtime", "credential escrow", "protected backup storage", "host metric grant", "controller enrollment", "initialization, protection and activation", "host metrics and alert policies", "independent DR copy", "application firewall", "closure and lock release"}
 		if liveFrom != "" && !slices.Contains(want, liveFrom) {
 			t.Fatal("unknown live-timings stage", liveFrom)
@@ -103,4 +111,34 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 		verifyApplyActivationRecords(t, f)
 		verifyApplyCompletion(t, f, result)
 	})
+}
+
+// logLiveJournalTimes logs when each durable record of the failed apply was
+// last written (seconds since the apply began), to show where a live-speed
+// stage spent its time. Record names are fixed kinds and operation IDs.
+func logLiveJournalTimes(t *testing.T, directory string, began time.Time) {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Log("live-timings journal listing", err)
+		return
+	}
+	type record struct {
+		at   time.Duration
+		name string
+	}
+	var records []record
+	for _, entry := range entries {
+		info, err := os.Lstat(filepath.Join(directory, entry.Name()))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		records = append(records, record{info.ModTime().Sub(began), entry.Name()})
+	}
+	sort.Slice(records, func(i, j int) bool { return records[i].at < records[j].at })
+	lines := make([]string, 0, len(records))
+	for _, r := range records {
+		lines = append(lines, fmt.Sprintf("%8.1fs %s", r.at.Seconds(), r.name))
+	}
+	t.Logf("live-timings journal records (seconds since the apply began):\n%s", strings.Join(lines, "\n"))
 }

@@ -96,11 +96,15 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 			}
 		}
 		t.Cleanup(func() { publicApplyStageHook = nil })
+		// Registered before the run: the shared fixture fails the test itself
+		// (host peer, apply boundary) before control returns here.
+		t.Cleanup(func() {
+			if t.Failed() {
+				logLiveJournalTimes(t, f.Options.Directory.Path(), began)
+			}
+		})
 		result, reached, err := runPublicApplyHostFixture(t, f, applyActivatedPeer(f.State.SDK), func() { seedApplyEscrowReadiness(t, f); seedApplyCompletion(t, f) })
 		t.Logf("live-timings apply took %s; reached %d stages; last stage took %.1fs", time.Since(began).Round(time.Second), len(reached), time.Since(stageBegan).Seconds())
-		if err != nil {
-			logLiveJournalTimes(t, f.Options.Directory.Path(), began)
-		}
 		want := []string{"control storage", "environment ownership", "network, router, address and identities", "administrative firewall", "boot and data disks", "private VM", "host resource access", "signed host installation", "data volume", "host runtime", "credential escrow", "protected backup storage", "host metric grant", "controller enrollment", "initialization, protection and activation", "host metrics and alert policies", "independent DR copy", "application firewall", "closure and lock release"}
 		if liveFrom != "" && !slices.Contains(want, liveFrom) {
 			t.Fatal("unknown live-timings stage", liveFrom)

@@ -352,7 +352,14 @@ func runBackupAccessProbes(ctx context.Context, count int, read func(context.Con
 // observation refused (fixed text), nesting a named cause. The error's text
 // and identity are unchanged; only refusalStage reads the name.
 func backupAccessStep(step int, err error) error {
-	stage := refusalStage(fmt.Sprintf("backup access step %d", step), err)
+	return stagedStep("backup access", step, err)
+}
+
+// stagedStep is stagedError for the named step of a read whose error text
+// callers rely on: a nested name, a deadline, or a read failure's fixed kind
+// and source.
+func stagedStep(read string, step int, err error) error {
+	stage := refusalStage(fmt.Sprintf("%s step %d", read, step), err)
 	var read *ReadError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

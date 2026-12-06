@@ -113,46 +113,51 @@ func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, com
 // This is not an atomic provider snapshot or a replacement for live probes.
 func (client *ReadClient) ObserveBackupConfiguration(ctx context.Context, account string, r BackupConfigurationRequest) (BackupConfigurationObservation, error) {
 	if client == nil || client.boundary == nil || client.clock == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) || validateBackupConfiguration(r) != nil {
-		return BackupConfigurationObservation{}, errBackupDeny
+		return BackupConfigurationObservation{}, stagedStep("backup configuration", 1, errBackupDeny)
 	}
 	started := client.clock().UTC()
 	if started.IsZero() {
-		return BackupConfigurationObservation{}, errBackupDeny
+		return BackupConfigurationObservation{}, stagedStep("backup configuration", 2, errBackupDeny)
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
 	c := r.Home.Configuration
 	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
-	if err != nil || common.projectNumber != r.Home.ProjectNumber {
-		return BackupConfigurationObservation{}, errBackupDeny
+	if err != nil {
+		// The caller-visible error stays errBackupDeny; only the name nests.
+		named, _ := stagedStep("backup configuration", 3, err).(stagedError)
+		return BackupConfigurationObservation{}, stagedError{errBackupDeny, named.stage}
+	}
+	if common.projectNumber != r.Home.ProjectNumber {
+		return BackupConfigurationObservation{}, stagedStep("backup configuration", 10, errBackupDeny)
 	}
 	var previous backupConfigurationSnapshot
 	for i := 0; i < 2; i++ {
 		snapshot := backupConfigurationSnapshot{ManifestSHA256: c.Revision()}
 		snapshot.Home, err = client.readBackupConfigurationBucket(ctx, common, r.Home, r.HomeBucket, r.HomePolicyUID, started)
 		if err != nil {
-			return BackupConfigurationObservation{}, err
+			return BackupConfigurationObservation{}, stagedStep("backup configuration", 4, err)
 		}
 		snapshot.DR, err = client.readBackupConfigurationBucket(ctx, common, r.DR, r.DRBucket, r.DRPolicyUID, started)
 		if err != nil {
-			return BackupConfigurationObservation{}, err
+			return BackupConfigurationObservation{}, stagedStep("backup configuration", 5, err)
 		}
 		snapshot.AuditSHA256, err = client.readBackupAuditSnapshot(ctx, common)
 		if err != nil {
-			return BackupConfigurationObservation{}, err
+			return BackupConfigurationObservation{}, stagedStep("backup configuration", 6, err)
 		}
 		if i > 0 && snapshot != previous {
-			return BackupConfigurationObservation{}, errBackupDeny
+			return BackupConfigurationObservation{}, stagedStep("backup configuration", 7, errBackupDeny)
 		}
 		previous = snapshot
 	}
 	finished := client.clock().UTC()
 	if ctx.Err() != nil || finished.Before(started) || !finished.Before(started.Add(client.evidenceTTL)) {
-		return BackupConfigurationObservation{}, errBackupDeny
+		return BackupConfigurationObservation{}, stagedStep("backup configuration", 8, errBackupDeny)
 	}
 	data, err := json.Marshal(previous)
 	if err != nil {
-		return BackupConfigurationObservation{}, errBackupDeny
+		return BackupConfigurationObservation{}, stagedStep("backup configuration", 9, errBackupDeny)
 	}
 	return BackupConfigurationObservation{data, backupHash(data), started}, nil
 }

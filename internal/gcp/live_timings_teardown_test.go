@@ -12,3 +12,11 @@ func TestDeploymentTeardownWithLiveTimingsThroughSDK(t *testing.T) {
 	withLiveTimings(t)
 	runTeardownCompleteSDK(t)
 }
+
+// A failed disposable apply closed and then torn down (close review, verified
+// lock release, closure record, teardown of the verified resources, release)
+// at live provider speeds.
+func TestFailedDisposableApplyCloseWithLiveTimingsThroughSDK(t *testing.T) {
+	withLiveTimings(t)
+	runFailedApplyCloseSDK(t)
+}

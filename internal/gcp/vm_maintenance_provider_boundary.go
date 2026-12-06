@@ -69,7 +69,10 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 		until = cost.cost.ValidUntil
 	}
 	recovery, err := reads.recovery(ctx, h)
-	if err != nil || !current() || recovery.observedAt.Before(started) || !recovery.current(h, previous) {
+	if err != nil {
+		return vmmaintenance.ProviderBoundary{}, refusalError{errVMMaintenanceAdmission, refusalStage("provider check step 6", err)}
+	}
+	if !current() || recovery.observedAt.Before(started) || !recovery.current(h, previous) {
 		return fail(6)
 	}
 	if recovery.validUntil.Before(until) {

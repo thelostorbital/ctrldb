@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -73,15 +74,16 @@ func maintenanceDRRoute(snapshot growthStorageSnapshot, target growthStorageTarg
 }
 
 func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMaintenanceHistory, clock func() time.Time, ttl time.Duration, read vmMaintenanceRecoveryReads) (originalVMMaintenanceRecovery, error) {
-	fail := func() (originalVMMaintenanceRecovery, error) {
-		return originalVMMaintenanceRecovery{}, errVMMaintenanceRecovery
+	// Refusals are numbered in source order ("recovery read step N").
+	fail := func(step int) (originalVMMaintenanceRecovery, error) {
+		return originalVMMaintenanceRecovery{}, refusalError{errVMMaintenanceRecovery, fmt.Sprintf("recovery read step %d", step)}
 	}
 	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.protection == nil || read.availability == nil || read.drStorage == nil || read.drMetadata == nil {
-		return fail()
+		return fail(1)
 	}
 	started := clock().UTC()
 	if !h.current(started) {
-		return fail()
+		return fail(2)
 	}
 	until := started.Add(ttl)
 	for _, bound := range []time.Time{h.review.ValidUntil, h.basis.recovery.validUntil} {
@@ -90,7 +92,7 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 		}
 	}
 	if !started.Before(until) {
-		return fail()
+		return fail(3)
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
@@ -104,7 +106,7 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 	b, s, r := h.basis, h.basis.source, h.basis.recovery
 	protection, err := read.protection(ctx)
 	if err != nil || !current() || protection.ObservedAt.Before(started) || protection.ObservedAt.After(clock().UTC()) {
-		return fail()
+		return fail(4)
 	}
 	if protection.ValidUntil.Before(until) {
 		until = protection.ValidUntil
@@ -113,11 +115,11 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 	if err != nil || !current() || protection.SourceSHA256 != b.sourceSHA || protection.RequestSHA256 != binding ||
 		protection.ValidUntil.After(protection.Access.ValidUntil()) || protection.Access.ObservedAt().Before(protection.ObservedAt) ||
 		!protection.Access.MatchesConfiguration(b.protection, s.inputs.Account, clock().UTC()) {
-		return fail()
+		return fail(5)
 	}
 	availability, err := read.availability(ctx)
 	if err != nil || !current() || availability.ObservedAt.Before(started) || availability.ObservedAt.After(clock().UTC()) {
-		return fail()
+		return fail(6)
 	}
 	if availability.ValidUntil.Before(until) {
 		until = availability.ValidUntil
@@ -132,50 +134,50 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 		bucket.Name != r.bucket.Identity.Name || bucket.ProjectNumber != s.number ||
 		bucket.Generation != strconv.FormatInt(r.bucket.Generation, 10) || !created.Equal(r.bucket.TimeCreated) ||
 		!protection.Access.MatchesConfiguration(b.protection, s.inputs.Account, now) {
-		return fail()
+		return fail(7)
 	}
 	drBucket, err := s.originalBackupBucket("dr-backup")
 	if err != nil || drBucket.Identity.Name == bucket.Name || drBucket.Identity.Project != s.inputs.Project || !current() {
-		return fail()
+		return fail(8)
 	}
 	drTarget := growthStorageTarget{retentionStorageTarget: retentionStorageTarget{Account: s.inputs.Account, Project: s.inputs.Project,
 		ProjectNumber: s.number, Bucket: drBucket.Identity.Name, Generation: strconv.FormatInt(drBucket.Generation, 10),
 		CreatedAt: drBucket.TimeCreated.Format(time.RFC3339Nano)}, Prefix: strings.TrimSuffix(r.review.Source.Prefix, "/") + "/"}
 	if !drTarget.valid() {
-		return fail()
+		return fail(9)
 	}
 	drBefore, err := read.drStorage(ctx, drTarget)
 	if err != nil || !current() {
-		return fail()
+		return fail(10)
 	}
 	metadata, ok := maintenanceDRRoute(drBefore, drTarget, availability.Route, r.review.Backup.MetadataObject, clock().UTC())
 	if !ok {
-		return fail()
+		return fail(11)
 	}
 	drRaw, err := read.drMetadata(ctx, metadata)
 	drMetadataMatches := len(drRaw) > 0 && len(drRaw) <= 1<<20 && backupHash(drRaw) == availability.Route.MetadataSHA256
 	clear(drRaw)
 	if err != nil || !drMetadataMatches || !current() {
-		return fail()
+		return fail(12)
 	}
 	drAfter, err := read.drStorage(ctx, drTarget)
 	if err != nil || !current() || !sameGrowthRecord(drBefore, drAfter) {
-		return fail()
+		return fail(13)
 	}
 	secondMetadata, ok := maintenanceDRRoute(drAfter, drTarget, availability.Route, r.review.Backup.MetadataObject, clock().UTC())
 	if !ok || secondMetadata != metadata {
-		return fail()
+		return fail(14)
 	}
 	routeRaw, err := json.Marshal(struct {
 		Home growthRecoveryRoute
 		DR   growthStorageSnapshot
 	}{availability.Route, drAfter})
 	if err != nil || !current() {
-		return fail()
+		return fail(15)
 	}
 	result := originalVMMaintenanceRecovery{h.digest, b.sourceSHA, r.digest, backupHash(routeRaw), protection.Access.SHA256(), started, until}
 	if !result.current(h, clock().UTC()) {
-		return fail()
+		return fail(16)
 	}
 	return result, nil
 }

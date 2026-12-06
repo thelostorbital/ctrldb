@@ -27,6 +27,17 @@ func TestApplyApprovedDeploymentHostStagesWithLiveTimingsThroughSDK(t *testing.T
 	runApplyWithLiveTimings(t, "signed host installation")
 }
 
+// The same complete apply, answered instantly until the host session starts
+// (initialization, protection and activation) and at live provider speeds
+// from there through monitoring, DR, the application firewall and closure.
+// With TestApplyApprovedDeploymentHostStagesWithLiveTimingsThroughSDK (live
+// from the signed host installation) and the fully live test (which reaches
+// the host stages within its hour) every stage runs at live speed in one of
+// the three, each inside the cloud plan's one-hour bound.
+func TestApplyApprovedDeploymentSessionStagesWithLiveTimingsThroughSDK(t *testing.T) {
+	runApplyWithLiveTimings(t, "initialization, protection and activation")
+}
+
 // runApplyWithLiveTimings runs the complete public apply with production
 // evidence lifetimes (and, at live speed throughout, Troubleshooter pacing). With liveFrom empty
 // every provider call of the apply is at live speed; otherwise calls answer
@@ -42,9 +53,12 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	providerLatencyNanos.Store(1)
 	liveEmulationLatencyNanos.Store(0)
 	// The guard leaves the plan's remaining hour for the failure diagnostics.
-	saved := publicApplyHangGuard
+	saved, savedSession := publicApplyHangGuard, hostSessionFixtureLimit
 	publicApplyHangGuard = 55 * time.Minute
-	t.Cleanup(func() { publicApplyHangGuard = saved })
+	// The fixture host keeps its session connection as long as a real host
+	// keeps the session request (30 minutes), not the fast fixtures' 4.
+	hostSessionFixtureLimit = 30 * time.Minute
+	t.Cleanup(func() { publicApplyHangGuard, hostSessionFixtureLimit = saved, savedSession })
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
 		if f.Client.evidenceTTL != observation.MaxEvidenceLifetime || f.Client.pricingTTL != observation.MaxPricingEvidenceLifetime {

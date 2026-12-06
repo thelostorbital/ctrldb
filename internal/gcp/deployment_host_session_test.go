@@ -95,9 +95,14 @@ func serveHostSessionWithInitialization(raw net.Conn, config *ssh.ServerConfig, 
 	})
 }
 
+// hostSessionFixtureLimit bounds one fixture host session's connection. A
+// real host session lives until its request expires (at most 30 minutes); a
+// live-timings test raises the limit to that.
+var hostSessionFixtureLimit = 4 * time.Minute
+
 func servePreparedHostSession(raw net.Conn, config *ssh.ServerConfig, runner []byte, public ed25519.PublicKey, exchange func(io.ReadWriter, hostoperation.ValidatedRunnerInput, hostoperation.Request, string) error) error {
 	defer func() { _ = raw.Close() }()
-	_ = raw.SetDeadline(time.Now().Add(4 * time.Minute))
+	_ = raw.SetDeadline(time.Now().Add(hostSessionFixtureLimit))
 	conn, channels, requests, err := ssh.NewServerConn(raw, config)
 	if err != nil {
 		return err

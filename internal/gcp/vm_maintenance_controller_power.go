@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
@@ -53,13 +54,17 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fail := func() error {
+	// Refusals are numbered in source order; the first refusal name wins.
+	fail := func(step int) error {
 		s.failed = true
+		if s.refusal == "" {
+			s.refusal = fmt.Sprintf("VM %s > step %d", action, step)
+		}
 		return errVMMaintenanceSession
 	}
 	if !s.providerCurrent() || io.boundary == nil || io.prepare == nil || io.before == nil || io.dispatch == nil || io.after == nil ||
 		(action != "stop" && action != "start") {
-		return fail()
+		return fail(1)
 	}
 	entered := s.last
 	h := s.history
@@ -68,42 +73,45 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		InstanceID: h.review.Instance.ID, RequestID: requestID, Action: action}
 	if !target.valid() || !expected.valid(s.last) || !s.last.Before(until) ||
 		until.After(s.until) || until.After(s.last.Add(15*time.Minute)) || s.powerStarted != nil {
-		return fail()
+		return fail(2)
 	}
 	if action == "stop" {
 		if s.powerStopped != nil {
-			return fail()
+			return fail(3)
 		}
 	} else if h.review.Action != "restart" || s.powerStopped == nil || requestID == s.powerStopRequest ||
 		!s.powerStopped.current(expected, "stop", s.last) {
-		return fail()
+		return fail(4)
 	}
 	prefix := "provider-" + action
 	if _, exists := s.journal.records[prefix+"-intent"]; exists {
-		return fail()
+		return fail(5)
 	}
 	if _, exists := s.journal.records[prefix+"-boundary"]; exists {
-		return fail()
+		return fail(6)
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, until.Sub(s.last))
 	defer cancel()
 	// The dispatch must happen inside this check; the operation and its
 	// readback are then bounded by until, the session and the live owner.
 	boundary, err := io.boundary(ctx)
+	if err != nil && s.refusal == "" {
+		s.refusal = refusalStage(fmt.Sprintf("VM %s > provider check", action), err)
+	}
 	if err != nil || !s.providerCurrent() || ctx.Err() != nil || boundary.ObservedAt.Before(entered) ||
 		!boundary.Matches(h.digest, s.approval.Scope().EnvelopeSHA256, h.review.RecoverySHA256, s.last) ||
 		s.journal.write(prefix+"-boundary", boundary) != nil || !s.providerCurrent() {
-		return fail()
+		return fail(7)
 	}
 	admitted := func() bool {
 		return boundary.Matches(h.digest, s.approval.Scope().EnvelopeSHA256, h.review.RecoverySHA256, s.last)
 	}
 	if io.prepare(ctx) != nil || !s.providerCurrent() || ctx.Err() != nil || !admitted() {
-		return fail()
+		return fail(8)
 	}
 	before, err := io.before(ctx, target, expected, h.review.ProjectNumber, until)
 	if err != nil || !s.providerCurrent() || ctx.Err() != nil || !admitted() || !before.current(target, expected, s.last) {
-		return fail()
+		return fail(9)
 	}
 	if s.journal.write(prefix+"-intent", struct {
 		Schema, ApprovalSHA256, ReviewSHA256, HostIntentSHA256 string
@@ -114,7 +122,7 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 	}{"OriginalVMMaintenancePowerIntentV1", s.approval.Scope().EnvelopeSHA256, h.digest,
 		backupHash(s.journal.records["intent"].data), target, before.instances, before.disks, before.observedAt, before.validUntil}) != nil ||
 		!s.providerCurrent() || ctx.Err() != nil || !admitted() || !before.current(target, expected, s.last) {
-		return fail()
+		return fail(10)
 	}
 	dispatched := s.last
 	raw, dispatchErr := io.dispatch(ctx, target)
@@ -126,7 +134,7 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		TransportSucceeded       bool
 		DispatchedAt, ReceivedAt time.Time
 	}{"OriginalVMMaintenancePowerResponseV1", backupHash(s.journal.records[prefix+"-intent"].data), raw, dispatchErr == nil, dispatched, received}) != nil {
-		return fail()
+		return fail(11)
 	}
 	submission, parseErr := parseInstancePowerSubmission(raw, target, dispatched, received)
 	var observed instancePowerReadback
@@ -146,7 +154,7 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		backupHash(s.journal.records[prefix+"-response"].data), succeeded, observed.operation,
 		observed.instances, observed.disks, observed.observedAt, observed.validUntil, s.clock().UTC()}) != nil ||
 		!succeeded || !s.providerCurrent() || ctx.Err() != nil || !observed.current(expected, action, s.last) {
-		return fail()
+		return fail(12)
 	}
 	if action == "stop" {
 		s.powerStopped = &observed

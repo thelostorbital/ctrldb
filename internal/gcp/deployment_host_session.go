@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,24 +36,26 @@ type deploymentHostSession struct {
 	journalMu        sync.Mutex
 	failed           bool
 	admissionFailure string
-	storageFailure   string
-	until            time.Time
-	request          *hostoperation.Request
-	preparation      *hostoperation.PreparedInitializationReview
-	escrow           *EscrowReadinessObservation
-	escrowWrite      *escrowWriteCheck
-	escrowStep       int
-	escrowChecks     []escrowWriteCheck
-	storageStep      int
-	storage          *PBMProtectionObservation
-	custody          *backupCustodyCheck
-	granted          *accessCustodyCheck
-	readback         *accessCustodyCheck
-	receipt          *hostoperation.PBMStorageReceipt
-	budget           string
-	issued           map[string][]byte
-	verified         map[string][]byte
-	wake             chan struct{}
+	// protectionFailure names the latest failed protection observation
+	// (storage, access or backup custody), cleared when that kind succeeds.
+	protectionFailure string
+	until             time.Time
+	request           *hostoperation.Request
+	preparation       *hostoperation.PreparedInitializationReview
+	escrow            *EscrowReadinessObservation
+	escrowWrite       *escrowWriteCheck
+	escrowStep        int
+	escrowChecks      []escrowWriteCheck
+	storageStep       int
+	storage           *PBMProtectionObservation
+	custody           *backupCustodyCheck
+	granted           *accessCustodyCheck
+	readback          *accessCustodyCheck
+	receipt           *hostoperation.PBMStorageReceipt
+	budget            string
+	issued            map[string][]byte
+	verified          map[string][]byte
+	wake              chan struct{}
 }
 
 func (s *deploymentHostSession) priorUnchanged() bool {
@@ -178,7 +181,7 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	<-collected
 	if err != nil {
 		progress.ProviderAdmissionFailure = s.admissionFailure
-		progress.ProtectionObservationFailure = s.storageFailure
+		progress.ProtectionObservationFailure = s.protectionFailure
 	}
 	outcomeErr := a.journal.write("outcome", struct {
 		Schema   string
@@ -377,6 +380,7 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 			}
 			check, err := s.observeAccess(ctx, accessReceipt)
 			s.mu.Lock()
+			s.recordProtectionObservation(ctx, "access", err)
 			if needGrant {
 				s.granted = nil
 				if err == nil {
@@ -397,10 +401,10 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 				s.storage = nil
 				if err == nil {
 					s.storage = &observation
-					s.storageFailure = ""
+					s.clearProtectionFailure("storage")
 				} else if ctx.Err() == nil {
 					// Final cancellation must not replace an earlier failed read.
-					s.storageFailure = "storage-" + pbmObservationFailureStage(err)
+					s.protectionFailure = "storage-" + pbmObservationFailureStage(err)
 				}
 			}
 			s.mu.Unlock()
@@ -412,6 +416,7 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 		if needCustody {
 			check, err := s.observeCustody(ctx)
 			s.mu.Lock()
+			s.recordProtectionObservation(ctx, "custody", err)
 			s.custody = nil
 			if err == nil {
 				s.custody = &check
@@ -450,6 +455,25 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 	}
 }
 
+// recordProtectionObservation keeps the fixed name of a failed access or
+// custody check (its step, and a deadline or read kind) for the session
+// outcome; s.mu is held. Final cancellation keeps an earlier failure.
+func (s *deploymentHostSession) recordProtectionObservation(ctx context.Context, kind string, err error) {
+	if err == nil {
+		s.clearProtectionFailure(kind)
+		return
+	}
+	if ctx.Err() == nil {
+		s.protectionFailure = refusalStage(kind, err)
+	}
+}
+
+func (s *deploymentHostSession) clearProtectionFailure(kind string) {
+	if strings.HasPrefix(s.protectionFailure, kind+"-") || strings.HasPrefix(s.protectionFailure, kind+" ") {
+		s.protectionFailure = ""
+	}
+}
+
 func (s *deploymentHostSession) pause(ctx context.Context, d time.Duration) {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -476,42 +500,43 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 	// waiting for an admission refresh must not use up the 20-second window.
 	started := c.clock().UTC()
 	if p.backup == nil || len(p.backup.deny) != 2 {
-		return backupCustodyCheck{}, errDeploymentHostSession
+		return backupCustodyCheck{}, stagedStep("custody", 1, errDeploymentHostSession)
 	}
 	common := commandContext{account: s.access.inputs.Account, project: s.access.inputs.Project, projectNumber: p.backup.number, zone: s.access.inputs.Zone}
 	var parts []json.RawMessage
 	for _, class := range []string{BackupHome, BackupDR} {
+		name := "custody " + class
 		settings, err := p.readOriginalBackupBucket(ctx, common, class)
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 2, err)
 		}
 		request, err := p.denyRequest(class, "")
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 3, err)
 		}
 		raw, err := c.readBackupBucketPolicy(ctx, common, p.backup.buckets[class].Identity.Name)
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 4, err)
 		}
 		etag, digest, err := compareBackupIAM(raw, request)
 		if err != nil || etag != p.backup.iam[class] {
-			return backupCustodyCheck{}, errDeploymentHostSession
+			return backupCustodyCheck{}, stagedStep(name, 5, errDeploymentHostSession)
 		}
 		policy, err := RenderBackupDenyPolicy(request)
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 6, err)
 		}
 		raw, err = c.readCustodyDenyPolicy(ctx, common, request.PolicyID)
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 7, err)
 		}
 		deny, err := policy.Compare(raw, p.backup.deny[class], c.clock().UTC())
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 8, err)
 		}
 		tags, err := c.observeBackupTags(ctx, common, request)
 		if err != nil {
-			return backupCustodyCheck{}, err
+			return backupCustodyCheck{}, stagedStep(name, 9, err)
 		}
 		part, _ := json.Marshal(struct {
 			Class, IAM, Deny, Tags string
@@ -520,8 +545,11 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		parts = append(parts, part)
 	}
 	raw, _ := json.Marshal(parts)
-	if ctx.Err() != nil || !c.clock().UTC().Before(started.Add(20*time.Second)) {
-		return backupCustodyCheck{}, errDeploymentHostSession
+	if ctx.Err() != nil {
+		return backupCustodyCheck{}, stagedStep("custody", 10, ctx.Err())
+	}
+	if !c.clock().UTC().Before(started.Add(20 * time.Second)) {
+		return backupCustodyCheck{}, refusalError{errDeploymentHostSession, "custody step 11 (20-second window)"}
 	}
 	return backupCustodyCheck{digest: backupHash(raw), observedAt: started}, nil
 }

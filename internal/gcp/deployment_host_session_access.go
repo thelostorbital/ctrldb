@@ -36,16 +36,16 @@ func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *host
 	// waiting for an admission refresh must not use up the 20-second window.
 	started := c.clock().UTC()
 	if p.escrow == nil {
-		return accessCustodyCheck{}, errDeploymentHostSession
+		return accessCustodyCheck{}, stagedStep("access", 1, errDeploymentHostSession)
 	}
 	sinks := p.escrow.AccessSinks()
 	if len(sinks) == 0 || len(sinks) != len(p.escrow.access.Profiles())+1 {
-		return accessCustodyCheck{}, errDeploymentHostSession
+		return accessCustodyCheck{}, stagedStep("access", 2, errDeploymentHostSession)
 	}
 	expected := map[string]string{}
 	if receipt != nil {
 		if len(receipt.Profiles) != len(sinks)-1 || !receipt.Complete {
-			return accessCustodyCheck{}, errDeploymentHostSession
+			return accessCustodyCheck{}, stagedStep("access", 3, errDeploymentHostSession)
 		}
 		expected["access-ca"] = receipt.CA.Version
 		for _, r := range receipt.Profiles {
@@ -57,33 +57,36 @@ func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *host
 	for _, sink := range sinks {
 		metadata, err := p.readOriginalEscrowSecret(ctx, common, sink.Key)
 		if err != nil {
-			return accessCustodyCheck{}, err
+			return accessCustodyCheck{}, stagedStep("access", 4, err)
 		}
 		id := strings.TrimPrefix(sink.Name, "projects/"+common.project+"/secrets/")
 		raw, err := c.readEscrowSecretPolicy(ctx, common, id)
 		if err != nil {
-			return accessCustodyCheck{}, err
+			return accessCustodyCheck{}, stagedStep("access", 5, err)
 		}
 		policy, err := iamParsePolicy(raw)
 		recorded, known := p.escrow.policies[sink.Key]
 		if err != nil || !known {
-			return accessCustodyCheck{}, errDeploymentHostSession
+			return accessCustodyCheck{}, stagedStep("access", 6, errDeploymentHostSession)
 		}
 		original, err := iamParsePolicy(recorded)
 		if err != nil || policy.Etag != original.Etag || !iamEqualPolicyBindings(policy, original) {
-			return accessCustodyCheck{}, errDeploymentHostSession
+			return accessCustodyCheck{}, stagedStep("access", 7, errDeploymentHostSession)
 		}
 		// The full escrow listing; only each version's name and state matter here.
 		raw, err = c.readEscrowVersions(ctx, common, id)
 		var rows []secretVersionRow
-		if err != nil || json.Unmarshal(raw, &rows) != nil || rows == nil {
-			return accessCustodyCheck{}, errDeploymentHostSession
+		if err != nil {
+			return accessCustodyCheck{}, stagedStep("access", 8, err)
+		}
+		if json.Unmarshal(raw, &rows) != nil || rows == nil {
+			return accessCustodyCheck{}, stagedStep("access", 9, errDeploymentHostSession)
 		}
 		if receipt == nil && len(rows) != 0 {
-			return accessCustodyCheck{}, errDeploymentHostSession
+			return accessCustodyCheck{}, stagedStep("access", 10, errDeploymentHostSession)
 		}
 		if receipt != nil && (len(rows) != 1 || rows[0].State != "ENABLED" || rows[0].Name != expected[sink.Key]) {
-			return accessCustodyCheck{}, errDeploymentHostSession
+			return accessCustodyCheck{}, stagedStep("access", 11, errDeploymentHostSession)
 		}
 		part, _ := json.Marshal(struct {
 			Key      string
@@ -94,8 +97,11 @@ func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *host
 		parts = append(parts, part)
 	}
 	raw, _ := json.Marshal(parts)
-	if ctx.Err() != nil || !c.clock().UTC().Before(started.Add(20*time.Second)) {
-		return accessCustodyCheck{}, errDeploymentHostSession
+	if ctx.Err() != nil {
+		return accessCustodyCheck{}, stagedStep("access", 12, ctx.Err())
+	}
+	if !c.clock().UTC().Before(started.Add(20 * time.Second)) {
+		return accessCustodyCheck{}, refusalError{errDeploymentHostSession, "access step 13 (20-second window)"}
 	}
 	return accessCustodyCheck{digest: backupHash(raw), observedAt: started}, nil
 }

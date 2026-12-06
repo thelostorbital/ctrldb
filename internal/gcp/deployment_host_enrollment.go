@@ -20,6 +20,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
@@ -115,7 +116,7 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context, key cr
 	if approval.ValidUntil().Before(a.deadline) {
 		a.deadline = approval.ValidUntil()
 	}
-	s.expires = c.clock().UTC().Add(30 * time.Minute).Truncate(time.Second)
+	s.expires = c.clock().UTC().Add(hostsession.MaxDuration).Truncate(time.Second)
 	if approval.ValidUntil().Before(s.expires) {
 		s.expires = approval.ValidUntil().Truncate(time.Second)
 	}

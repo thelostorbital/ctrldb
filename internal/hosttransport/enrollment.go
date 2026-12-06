@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -72,7 +73,7 @@ func enrollmentPayload(ctx context.Context, r EnrollmentRequest, raw []byte, now
 	fail := func() (hostoperation.SessionEnrollmentInput, hostoperation.RunnerInput, error) {
 		return hostoperation.SessionEnrollmentInput{}, hostoperation.RunnerInput{}, errEnrollment
 	}
-	if ctx == nil || ctx.Err() != nil || len(raw) == 0 || len(raw) > 3<<20 || !validBootstrapSSH(r.SSH, now) || !digestPattern.MatchString(r.SSH.SessionKeySHA256) || r.SSH.ExpiresAt.Location() != time.UTC || r.SSH.ExpiresAt.Sub(now) > 30*time.Minute || json.Unmarshal(raw, &enrollment) != nil {
+	if ctx == nil || ctx.Err() != nil || len(raw) == 0 || len(raw) > 3<<20 || !validBootstrapSSH(r.SSH, now) || !digestPattern.MatchString(r.SSH.SessionKeySHA256) || r.SSH.ExpiresAt.Location() != time.UTC || r.SSH.ExpiresAt.Sub(now) > hostsession.MaxDuration || json.Unmarshal(raw, &enrollment) != nil {
 		return fail()
 	}
 	canonical, err := json.Marshal(enrollment)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 // MongoServiceRequest contains only claim bindings. Secrets remain in verified
@@ -36,7 +37,7 @@ func (s MongoService) Request() MongoServiceRequest { return s.request }
 // returned full container ID before start. Both image VOLUME destinations are
 // covered explicitly to avoid implicit persistent-volume allocation.
 func RenderMongoService(r MongoServiceRequest, now time.Time) (MongoService, error) {
-	if !r.Layout.Valid() || !fullID.MatchString(r.ClaimSHA256) || !fullID.MatchString(r.BundleSHA256) || !operationName.MatchString(r.OperationID) || now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > 30*time.Minute {
+	if !r.Layout.Valid() || !fullID.MatchString(r.ClaimSHA256) || !fullID.MatchString(r.BundleSHA256) || !operationName.MatchString(r.OperationID) || now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > hostsession.MaxDuration {
 		return MongoService{}, errEngine
 	}
 	root := r.Layout.StackDirectory()

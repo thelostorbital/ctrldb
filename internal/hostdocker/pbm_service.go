@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 // This public registry configuration was verified through the pinned manifest.
@@ -34,7 +35,7 @@ func (s PBMService) SHA256() string             { return s.digest }
 func (s PBMService) Request() PBMServiceRequest { return s.request }
 
 func RenderPBMService(r PBMServiceRequest, now time.Time) (PBMService, error) {
-	if !r.Layout.Valid() || !fullID.MatchString(r.ClaimSHA256) || !fullID.MatchString(r.BundleSHA256) || !operationName.MatchString(r.OperationID) || now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > 30*time.Minute {
+	if !r.Layout.Valid() || !fullID.MatchString(r.ClaimSHA256) || !fullID.MatchString(r.BundleSHA256) || !operationName.MatchString(r.OperationID) || now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > hostsession.MaxDuration {
 		return PBMService{}, errEngine
 	}
 	digest := sha256.Sum256(pbmImageConfig)

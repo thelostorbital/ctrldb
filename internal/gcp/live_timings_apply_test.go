@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
@@ -59,10 +60,10 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	liveEmulationLatencyNanos.Store(0)
 	// The guard leaves the plan's remaining hour for the failure diagnostics.
 	saved, savedSession := publicApplyHangGuard, hostSessionFixtureLimit
-	publicApplyHangGuard = 55 * time.Minute
+	publicApplyHangGuard = 57 * time.Minute
 	// The fixture host keeps its session connection as long as a real host
-	// keeps the session request (30 minutes), not the fast fixtures' 4.
-	hostSessionFixtureLimit = 30 * time.Minute
+	// keeps the session request, not the fast fixtures' 4 minutes.
+	hostSessionFixtureLimit = hostsession.MaxDuration
 	t.Cleanup(func() { publicApplyHangGuard, hostSessionFixtureLimit = saved, savedSession })
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {

@@ -16,6 +16,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostcatalog"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 // JobRequest contains only non-secret approved identities. Paths are derived
@@ -52,7 +53,7 @@ var dnsLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 // and prove termination and cleanup before advancing the durable host claim.
 func RenderJob(r JobRequest, now time.Time) (Job, error) {
 	script, err := hostcatalog.Lookup(r.ScriptID)
-	if err != nil || !r.Layout.Valid() || !fullID.MatchString(r.BundleSHA256) || !fullID.MatchString(r.ClaimSHA256) || !operationName.MatchString(r.OperationID) || !replicaSetName.MatchString(r.ReplicaSet) || !validDNS(r.MemberDNS) || now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > 30*time.Minute {
+	if err != nil || !r.Layout.Valid() || !fullID.MatchString(r.BundleSHA256) || !fullID.MatchString(r.ClaimSHA256) || !operationName.MatchString(r.OperationID) || !replicaSetName.MatchString(r.ReplicaSet) || !validDNS(r.MemberDNS) || now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > hostsession.MaxDuration {
 		return Job{}, errors.New("invalid initialization job identity or approval window")
 	}
 	root := r.Layout.StackDirectory()

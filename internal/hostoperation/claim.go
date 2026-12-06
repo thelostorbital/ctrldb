@@ -26,6 +26,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostcatalog"
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
 )
 
@@ -193,7 +194,7 @@ func validRequest(r Request, now time.Time) bool {
 	if !replicaPattern.MatchString(r.ReplicaSet) || len(r.MemberDNS) > 253 || !memberPattern.MatchString(r.MemberDNS) || !strings.ContainsAny(r.MemberDNS, "abcdefghijklmnopqrstuvwxyz") {
 		return false
 	}
-	if now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !operationPattern.MatchString(r.OperationID) || !projectPattern.MatchString(r.Project) || !zonePattern.MatchString(r.Zone) || !instancePattern.MatchString(r.InstanceID) || !hashPattern.MatchString(r.ManifestSHA256) || !hashPattern.MatchString(r.PlanSHA256) || !hashPattern.MatchString(r.BundleSHA256) || !hashPattern.MatchString(r.CASHA256) || !hashPattern.MatchString(r.EngineSHA256) || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > 30*time.Minute || len(r.Scripts) < 1 || len(r.Scripts) > 3 {
+	if now.IsZero() || r.ExpiresAt.Nanosecond() != 0 || !operationPattern.MatchString(r.OperationID) || !projectPattern.MatchString(r.Project) || !zonePattern.MatchString(r.Zone) || !instancePattern.MatchString(r.InstanceID) || !hashPattern.MatchString(r.ManifestSHA256) || !hashPattern.MatchString(r.PlanSHA256) || !hashPattern.MatchString(r.BundleSHA256) || !hashPattern.MatchString(r.CASHA256) || !hashPattern.MatchString(r.EngineSHA256) || !r.ExpiresAt.After(now) || r.ExpiresAt.Sub(now) > hostsession.MaxDuration || len(r.Scripts) < 1 || len(r.Scripts) > 3 {
 		return false
 	}
 	seen := make(map[string]bool)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 type RunnerSpec struct {
@@ -29,7 +30,7 @@ var runnerOperation = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
 // NewRunnerSpec has no executable/argument escape hatch. It only describes the
 // fixed runner in the independently verified installed release directory.
 func NewRunnerSpec(stack, bundle, key, operation string, expires, now time.Time) (RunnerSpec, error) {
-	if filepath.Dir(stack) != "/opt" || filepath.Clean(stack) != stack || !hostlayout.ValidStackName(filepath.Base(stack)) || !runnerHash.MatchString(bundle) || !runnerHash.MatchString(key) || !runnerOperation.MatchString(operation) || now.IsZero() || expires.Location() != time.UTC || expires.Nanosecond() != 0 || !expires.After(now) || expires.Sub(now) > 30*time.Minute {
+	if filepath.Dir(stack) != "/opt" || filepath.Clean(stack) != stack || !hostlayout.ValidStackName(filepath.Base(stack)) || !runnerHash.MatchString(bundle) || !runnerHash.MatchString(key) || !runnerOperation.MatchString(operation) || now.IsZero() || expires.Location() != time.UTC || expires.Nanosecond() != 0 || !expires.After(now) || expires.Sub(now) > hostsession.MaxDuration {
 		return RunnerSpec{}, errManager
 	}
 	raw, _ := json.Marshal([]string{stack, bundle, key, operation, expires.Format(time.RFC3339)})
@@ -196,7 +197,7 @@ func (l *RunnerLaunch) Start(parent context.Context, a RunnerStartAuthority) (*R
 	}
 	command := l.spec.command()
 	remaining := time.Until(l.spec.expires)
-	if remaining <= 0 || remaining > 30*time.Minute {
+	if remaining <= 0 || remaining > hostsession.MaxDuration {
 		return nil, errManager
 	}
 	l.runtimeUSec = uint64(remaining / time.Microsecond)

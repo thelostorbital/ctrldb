@@ -52,12 +52,12 @@ func runTeardown(ctx context.Context, ops teardownOperations, review provision.T
 	var outcomes []TeardownOutcome
 	for _, r := range review.Resources {
 		if ctx.Err() != nil {
-			return outcomes, errTeardown
+			return outcomes, teardownStep(r.Step + " > context ended")
 		}
 		ops.stage(r.Step)
 		state, err := teardownResource(ctx, ops, base, r, review.Resources)
 		if err != nil {
-			return outcomes, fmt.Errorf("%w: %s", errTeardown, r.Step)
+			return outcomes, teardownRefusal(r.Step, err)
 		}
 		outcomes = append(outcomes, TeardownOutcome{Step: r.Step, Kind: r.Kind, Name: r.Name, State: state})
 	}
@@ -252,77 +252,97 @@ func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c t
 func teardownResource(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource, resources []provision.TeardownResource) (string, error) {
 	read, err := teardownReadTarget(base, r)
 	if err != nil {
-		return "", err
+		return "", teardownStep("read target")
 	}
-	observe := func() (teardownCurrent, error) {
+	// observe names its refusal: the provider read, the attached disks or
+	// the recorded identity.
+	observe := func(stage string) (teardownCurrent, error) {
 		o, err := ops.read(read)
 		if err != nil {
-			return teardownCurrent{}, errTeardown
+			return teardownCurrent{}, teardownStep(stage + " > provider read")
 		}
 		if o.Exists && (r.Kind == "compute-instance" || r.Kind == "compute-instance-protection") {
 			if err := teardownInstanceDisks(ops.read, base, r, resources, o.Resource); err != nil {
-				return teardownCurrent{}, err
+				return teardownCurrent{}, teardownStep(stage + " > attached disks")
 			}
 		}
-		return teardownIdentify(r, o)
+		current, err := teardownIdentify(r, o)
+		if err != nil {
+			return teardownCurrent{}, teardownStep(stage + " > recorded identity")
+		}
+		return current, nil
 	}
-	current, err := observe()
+	current, err := observe("first read")
 	if err != nil {
 		return "", err
 	}
 	if !current.present {
-		if again, err := observe(); err != nil || again.present {
-			return "", errTeardown
+		again, err := observe("absence recheck")
+		if err != nil {
+			return "", err
+		}
+		if again.present {
+			return "", teardownStep("absence recheck > reappeared")
 		}
 		if ops.record(r.Step+"-absent", struct {
 			Schema   string
 			Resource provision.TeardownResource
 		}{"DeploymentTeardownAbsentV1", r}) != nil {
-			return "", errTeardown
+			return "", teardownStep("absence record")
 		}
 		return "absent", nil
 	}
 	if r.Kind == "compute-instance" && current.protected {
-		return "", errTeardown
+		return "", teardownStep("deletion protection still enabled")
 	}
 	if r.Kind == "compute-instance-protection" && !current.protected {
-		if again, err := observe(); err != nil || !again.present || again.protected {
-			return "", errTeardown
+		again, err := observe("protection recheck")
+		if err != nil {
+			return "", err
+		}
+		if !again.present || again.protected {
+			return "", teardownStep("protection recheck > changed")
 		}
 		if ops.record(r.Step+"-already-disabled", struct {
 			Schema   string
 			Resource provision.TeardownResource
 		}{"DeploymentTeardownProtectionAlreadyDisabledV1", r}) != nil {
-			return "", errTeardown
+			return "", teardownStep("protection record")
 		}
 		return "already-disabled", nil
 	}
 	if r.Kind == "bucket" {
 		if err := teardownBucketObjects(ctx, ops, base, r); err != nil {
+			return "", teardownStep("bucket objects")
+		}
+		if current, err = observe("bucket recheck"); err != nil {
 			return "", err
 		}
-		if current, err = observe(); err != nil || !current.present {
-			return "", errTeardown
+		if !current.present {
+			return "", teardownStep("bucket recheck > absent")
 		}
 	}
 	target, err := teardownDeleteTarget(read, r, current)
 	if err != nil {
-		return "", err
+		return "", teardownStep("delete target")
 	}
 	raw, err := ops.remove(r.Step, target)
 	if err != nil {
-		return "", errTeardown
+		return "", teardownRefusal("dispatch", err)
 	}
 	if _, compute := teardownComputeScope[target.Kind]; compute {
 		if err := teardownComputeOperation(ctx, ops, base, target, raw); err != nil {
-			return "", err
+			return "", teardownRefusal("operation", err)
 		}
 	}
 	if r.Kind == "compute-instance-protection" {
 		for i := 0; i < 2; i++ {
-			again, err := observe()
-			if err != nil || !again.present || again.protected {
-				return "", errTeardown
+			again, err := observe("protection verification")
+			if err != nil {
+				return "", err
+			}
+			if !again.present || again.protected {
+				return "", teardownStep("protection verification > not disabled")
 			}
 		}
 		if ops.record(r.Step+"-verified", struct {
@@ -330,7 +350,7 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 			Resource provision.TeardownResource
 			Response json.RawMessage
 		}{"DeploymentTeardownProtectionDisabledV1", r, json.RawMessage(validJSONOrNull(raw))}) != nil {
-			return "", errTeardown
+			return "", teardownStep("verified record")
 		}
 		return "protection-disabled", nil
 	}
@@ -339,17 +359,20 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 	deadline := ops.now().Add(teardownAbsenceT)
 	absent := 0
 	for absent < 2 {
-		current, err := observe()
+		current, err := observe("absence")
 		switch {
 		case err != nil:
-			return "", errTeardown
+			return "", err
 		case !current.present:
 			absent++
 			continue
 		}
 		absent = 0
-		if !ops.now().Add(teardownPoll).Before(deadline) || ops.wait(ctx, teardownPoll) != nil {
-			return "", errTeardown
+		if !ops.now().Add(teardownPoll).Before(deadline) {
+			return "", teardownStep("absence > still present at deadline")
+		}
+		if ops.wait(ctx, teardownPoll) != nil {
+			return "", teardownStep("absence > wait ended")
 		}
 	}
 	if ops.record(r.Step+"-verified", struct {
@@ -357,7 +380,7 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 		Resource provision.TeardownResource
 		Response json.RawMessage
 	}{"DeploymentTeardownVerifiedV1", r, json.RawMessage(validJSONOrNull(raw))}) != nil {
-		return "", errTeardown
+		return "", teardownStep("verified record")
 	}
 	return "deleted", nil
 }
@@ -369,7 +392,7 @@ func teardownComputeOperation(ctx context.Context, ops teardownOperations, base 
 		TargetID string `json:"targetId"`
 	}
 	if json.Unmarshal(raw, &operation) != nil || operation.Name == "" || operation.TargetID != deleted.Name || !teardownProtectionOperationMatches(deleted, raw) {
-		return errTeardown
+		return teardownStep("dispatch response")
 	}
 	t := base
 	t.Kind, t.Name = "compute-operation", operation.Name
@@ -382,14 +405,19 @@ func teardownComputeOperation(ctx context.Context, ops teardownOperations, base 
 			Status string          `json:"status"`
 			Error  json.RawMessage `json:"error"`
 		}
-		if err != nil || !o.Exists || json.Unmarshal(o.Resource, &op) != nil || op.Name != operation.Name || !teardownProtectionOperationMatches(deleted, o.Resource) || (len(op.Error) != 0 && !bytes.Equal(op.Error, []byte("null"))) {
-			return errTeardown
-		}
-		if op.Status == "DONE" {
+		switch {
+		case err != nil:
+			return teardownStep("provider read")
+		case !o.Exists || json.Unmarshal(o.Resource, &op) != nil || op.Name != operation.Name || !teardownProtectionOperationMatches(deleted, o.Resource):
+			return teardownStep("foreign or missing operation")
+		case len(op.Error) != 0 && !bytes.Equal(op.Error, []byte("null")):
+			return teardownStep("provider error")
+		case op.Status == "DONE":
 			return nil
-		}
-		if !ops.now().Add(teardownPoll).Before(deadline) || ops.wait(ctx, teardownPoll) != nil {
-			return errTeardown
+		case !ops.now().Add(teardownPoll).Before(deadline):
+			return teardownStep("not done at deadline")
+		case ops.wait(ctx, teardownPoll) != nil:
+			return teardownStep("wait ended")
 		}
 	}
 }

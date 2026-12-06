@@ -12,6 +12,23 @@ import (
 
 var errTeardown = errors.New("teardown stopped; the environment lock and every record are preserved; investigate before any new operation")
 
+// teardownStep is a teardown refusal that names, in fixed text, the part of
+// one resource's teardown that stopped. It is errTeardown for every caller.
+type teardownStep string
+
+func (s teardownStep) Error() string        { return errTeardown.Error() + ": " + string(s) }
+func (s teardownStep) Is(target error) bool { return target == errTeardown }
+
+// teardownRefusal names stage, nesting the name an inner refusal already
+// carries ("stage > inner").
+func teardownRefusal(stage string, inner error) error {
+	var named teardownStep
+	if errors.As(inner, &named) {
+		return teardownStep(stage + " > " + string(named))
+	}
+	return teardownStep(stage)
+}
+
 var (
 	teardownZonePattern   = regexp.MustCompile(`^[a-z]+-[a-z]+[0-9]+-[a-z]$`)
 	teardownRegionPattern = regexp.MustCompile(`^[a-z]+-[a-z]+[0-9]+$`)

@@ -226,7 +226,7 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 	// A long operation reuses recent identity checks (owner decision 2026-10-12).
 	c.reuseIdentities()
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || o.Version == "" {
-		return result, errTeardown
+		return result, teardownStep("inputs")
 	}
 	progress := func(stage string) {
 		if o.Progress != nil {
@@ -235,22 +235,25 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 	}
 	review, err := o.Approval.ReviewedTeardown()
 	if err != nil || !o.Approval.ValidAt(c.clock().UTC()) {
-		return result, errTeardown
+		return result, teardownStep("approval")
 	}
 	inventory, _, err := readTeardownInventory(o.Directory, review.ApplyOperationID)
+	if err != nil {
+		return result, fmt.Errorf("%w: apply records: %w", errTeardown, err)
+	}
 	left, _ := json.Marshal(inventory)
 	right, _ := json.Marshal(review.Resources)
-	if err != nil || !bytes.Equal(left, right) {
-		return result, errTeardown
+	if !bytes.Equal(left, right) {
+		return result, teardownStep("apply records differ from the review")
 	}
 	progress("control storage and environment ownership")
 	storage, err := openReleasedDeploymentStorage(c, o.Approval, o.Directory)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("%w: control storage: %w", errTeardown, err)
 	}
 	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("%w: lock acquisition > %s: %w", errTeardown, storage.lockRefusal(err), err)
 	}
 	defer func() {
 		if err != nil {
@@ -276,12 +279,12 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 		Schema, OperationID, OutcomesSHA256 string
 		RecordedAt                          time.Time
 	}{"DeploymentTerminalIntentV1", review.OperationID, backupHash(outcomes), c.clock().UTC()}) != nil {
-		return result, errTeardown
+		return result, teardownStep("terminal intent record")
 	}
 	released, releaseErr := owner.manager.Release(ctx)
 	if releaseErr != nil || released.SHA256 == "" {
 		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
-		return result, fmt.Errorf("%w: lock release uncertain", errTeardown)
+		return result, fmt.Errorf("%w: lock release uncertain > %s", errTeardown, storage.lockRefusal(releaseErr))
 	}
 	if journal.write("deployment-terminal-result", struct {
 		Schema, OperationID, ReleasedSHA256 string
@@ -289,8 +292,20 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 		Outcomes                            []TeardownOutcome
 		CompletedAt                         time.Time
 	}{"DeploymentTeardownCompletionV1", review.OperationID, released.SHA256, released.Descriptor, result.Outcomes, c.clock().UTC()}) != nil {
-		return result, errTeardown
+		return result, teardownStep("completion record")
 	}
 	result.Released = true
 	return result, nil
+}
+
+// lockRefusal is the fixed name of the lock-store check that refused, or the
+// ownership manager's own failure name.
+func (s *releasedDeploymentStorage) lockRefusal(err error) string {
+	s.mu.Lock()
+	refusal := s.refusal
+	s.mu.Unlock()
+	if refusal == "" {
+		refusal = ownershipReleaseFailure(err)
+	}
+	return refusal
 }

@@ -41,6 +41,7 @@ func (s *diskGrowthSource) recordsJSON() ([]byte, error) {
 	if s == nil {
 		return nil, errDiskGrowthSource
 	}
+	defer s.lockFiles()()
 	seal := s.sealedRecords
 	if seal == nil {
 		return json.Marshal(s.files)

@@ -63,11 +63,7 @@ func (s *diskGrowthSource) read(name string, destination any) bool {
 	if err != nil || !bytes.Equal(canonical, raw) {
 		return false
 	}
-	if s.filesMu == nil {
-		return false
-	}
-	s.filesMu.Lock()
-	defer s.filesMu.Unlock()
+	defer s.lockFiles()()
 	if previous, ok := s.files[name]; ok && !bytes.Equal(previous, raw) {
 		return false
 	}
@@ -75,12 +71,21 @@ func (s *diskGrowthSource) read(name string, destination any) bool {
 	return true
 }
 
-func (s *diskGrowthSource) unchanged() bool {
-	if s == nil || s.filesMu == nil {
-		return false
+// lockFiles holds filesMu (set by every production constructor) and returns
+// its release.
+func (s *diskGrowthSource) lockFiles() func() {
+	if s.filesMu == nil {
+		return func() {}
 	}
 	s.filesMu.Lock()
-	defer s.filesMu.Unlock()
+	return s.filesMu.Unlock
+}
+
+func (s *diskGrowthSource) unchanged() bool {
+	if s == nil {
+		return false
+	}
+	defer s.lockFiles()()
 	if len(s.files) == 0 {
 		return false
 	}

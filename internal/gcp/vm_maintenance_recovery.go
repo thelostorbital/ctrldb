@@ -105,7 +105,10 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 	}
 	b, s, r := h.basis, h.basis.source, h.basis.recovery
 	protection, err := read.protection(ctx)
-	if err != nil || !current() || protection.ObservedAt.Before(started) || protection.ObservedAt.After(clock().UTC()) {
+	if err != nil {
+		return originalVMMaintenanceRecovery{}, refusalError{errVMMaintenanceRecovery, refusalStage("recovery read step 4", err)}
+	}
+	if !current() || protection.ObservedAt.Before(started) || protection.ObservedAt.After(clock().UTC()) {
 		return fail(4)
 	}
 	if protection.ValidUntil.Before(until) {

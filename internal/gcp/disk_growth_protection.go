@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -127,9 +128,16 @@ func (c *ReadClient) readDiskGrowthProtection(ctx context.Context, source *diskG
 }
 
 func observeGrowthProtection(ctx context.Context, source *diskGrowthSource, clock func() time.Time, ttl time.Duration, read func(context.Context, string, BackupConfigurationRequest) (BackupAccessObservation, error)) (diskGrowthProtection, error) {
-	fail := func() (diskGrowthProtection, error) { return diskGrowthProtection{}, errGrowthProtection }
+	// Refusals are numbered in source order ("protection step N").
+	fail := func(step int) (diskGrowthProtection, error) {
+		stage := fmt.Sprintf("protection step %d", step)
+		if source != nil && !source.unchanged() {
+			stage += " > source records changed"
+		}
+		return diskGrowthProtection{}, refusalError{errGrowthProtection, stage}
+	}
 	if ctx == nil || ctx.Err() != nil || source == nil || clock == nil || ttl <= 0 || read == nil {
-		return fail()
+		return fail(1)
 	}
 	started := clock().UTC()
 	until := started.Add(ttl)
@@ -141,31 +149,31 @@ func observeGrowthProtection(ctx context.Context, source *diskGrowthSource, cloc
 		return valid
 	}
 	if !iamValidUTC(started) || !current() {
-		return fail()
+		return fail(2)
 	}
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
 	request, err := source.originalBackupConfiguration()
 	if err != nil || !current() {
-		return fail()
+		return fail(3)
 	}
 	binding, err := backupConfigurationRequestBinding(request)
 	if err != nil {
-		return fail()
+		return fail(4)
 	}
 	access, err := read(ctx, source.inputs.Account, request)
 	if err != nil || !current() || access.ObservedAt().Before(started) || !access.MatchesConfiguration(request, source.inputs.Account, previous) {
-		return fail()
+		return fail(5)
 	}
 	if access.ValidUntil().Before(until) {
 		until = access.ValidUntil()
 	}
 	if !current() {
-		return fail()
+		return fail(6)
 	}
 	files, err := source.recordsJSON()
 	if err != nil || !current() {
-		return fail()
+		return fail(7)
 	}
 	return diskGrowthProtection{backupHash(files), binding, access, started, until}, nil
 }

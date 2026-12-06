@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -16,6 +17,10 @@ import (
 )
 
 var errDeploymentVerify = errors.New("deployment verification incomplete; it reads only a completed deployment's own records and the provider, and changes nothing")
+
+// verifyRefusal names, in fixed text, the record or read that stopped a
+// verification.
+func verifyRefusal(stage string) error { return fmt.Errorf("%w: %s", errDeploymentVerify, stage) }
 
 // VerifyOptions name the completed deployment.
 type VerifyOptions struct {
@@ -63,14 +68,16 @@ type verifyRecords struct {
 }
 
 func readVerifyRecords(directory control.StateDirectory, operation string) (verifyRecords, error) {
-	fail := func() (verifyRecords, error) { return verifyRecords{}, errDeploymentVerify }
+	fail := func(record string) (verifyRecords, error) {
+		return verifyRecords{}, verifyRefusal("records > " + record)
+	}
 	raw, err := directory.ReadRecord("deployment-approval-"+operation+".json", control.MaxEnvelopeBytes)
 	if err != nil {
-		return fail()
+		return fail("apply approval")
 	}
 	approval, err := control.ParseDeploymentApproval(raw)
 	if err != nil || approval.WorkflowID() != domain.ProvisioningWorkflowID || approval.Scope().OperationID != operation {
-		return fail()
+		return fail("apply approval")
 	}
 	read := func(name string, out any) bool {
 		raw, err := directory.ReadRecord(name, control.MaxEnvelopeBytes)
@@ -80,24 +87,27 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 	var r verifyRecords
 	var terminal DeploymentCompletion
 	if !read(gate+".deployment-terminal-result.json", &terminal) || terminal.Schema != "DeploymentCompletionV1" || terminal.OperationID != operation {
-		return fail()
+		return fail("terminal result (apply not completed)")
 	}
-	if !read(gate+".dr-transfer-created.json", &r.dr) || !read(gate+".monitoring-installed.json", &r.monitoring) || r.monitoring.Schema != "DeploymentMonitoringV2" || !monitoringVMLabel.MatchString(r.monitoring.VM) {
-		return fail()
+	if !read(gate+".dr-transfer-created.json", &r.dr) {
+		return fail("DR copy job")
+	}
+	if !read(gate+".monitoring-installed.json", &r.monitoring) || r.monitoring.Schema != "DeploymentMonitoringV2" || !monitoringVMLabel.MatchString(r.monitoring.VM) {
+		return fail("monitoring")
 	}
 	var plan struct {
 		Manifest json.RawMessage `json:"manifest"`
 	}
 	number, err := approval.ReviewedProjectNumber()
 	if err != nil || json.Unmarshal(approval.PlanJSON(), &plan) != nil {
-		return fail()
+		return fail("apply plan")
 	}
 	document, err := config.DecodeManifest(plan.Manifest)
 	if err != nil {
-		return fail()
+		return fail("apply manifest")
 	}
 	if r.configuration, err = config.ProvisioningConfigurationFromManifest(document); err != nil {
-		return fail()
+		return fail("apply manifest")
 	}
 	r.approval, r.number, r.completedAt = approval, number, terminal.CompletedAt
 	return r, nil
@@ -107,7 +117,7 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (DeploymentVerification, error) {
 	var v DeploymentVerification
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal("inputs")
 	}
 	records, err := readVerifyRecords(o.Directory, o.ApplyOperationID)
 	if err != nil {
@@ -116,49 +126,54 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 	scope := records.approval.Scope()
 	settings, err := drTransferConfiguration(records.configuration)
 	if err != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal("DR copy settings")
 	}
 	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
-	if err != nil || common.projectNumber != records.number {
-		return v, errDeploymentVerify
+	if err != nil {
+		return v, verifyRefusal("provider identity")
+	}
+	if common.projectNumber != records.number {
+		return v, verifyRefusal("provider identity > project number differs from the apply")
 	}
 	request := func(limit int64) runner.Request {
 		return runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: limit, StderrLimitBytes: readStderrLimit}
 	}
 	v = DeploymentVerification{Schema: "DeploymentVerificationV1", Environment: records.configuration.Environment(), OperationID: o.ApplyOperationID, CheckedAt: c.clock().UTC()}
+	// drStage is the DR copy step in progress, named in a refusal.
+	drStage := "DR copy"
 	ops := drTransferOperations{
 		now:   func() time.Time { return c.clock().UTC() },
-		stage: func(string) {},
+		stage: func(name string) { drStage = name },
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
 			out, err := c.readDRTransfer(ctx, request(4<<20), t)
 			if err != nil {
-				return nil, errDeploymentVerify
+				return nil, verifyRefusal(drStage + " read")
 			}
 			return parseDRTransferRead(out, t)
 		},
 	}
 	if v.DRCopy, err = checkDRCopy(ops, settings, records.dr); err != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal(drStage + " read")
 	}
 	published := monitoringPublishedTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber, VM: records.monitoring.VM}
 	raw, err := c.readMonitoringPublished(ctx, request(256<<10), published)
 	if err != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal("heartbeat read")
 	}
 	seen, err := parseMonitoringPublished(raw, published)
 	if err != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal("heartbeat response")
 	}
 	v.Heartbeat = heartbeatCheck(seen.heartbeat, records.completedAt, c.clock().UTC())
 	policies := monitoringPoliciesTarget{Account: scope.Account, Project: scope.Project, ProjectNumber: common.projectNumber, Environment: records.configuration.Environment()}
 	raw, err = c.readMonitoringPolicies(ctx, request(2<<20), policies)
 	if err != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal("alert policies read")
 	}
 	listed, err := parseManagedPolicies(raw, policies)
 	if err != nil {
-		return v, errDeploymentVerify
+		return v, verifyRefusal("alert policies response")
 	}
 	v.Alerts = alertPoliciesCheck(records.monitoring.Policies, listed)
 	return v, nil

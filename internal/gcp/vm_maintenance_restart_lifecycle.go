@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 // OriginalVMRestartLifecycleOptions supplies reviewed admission and a
@@ -124,7 +125,7 @@ func (c *ReadClient) restartOriginalVMLifecycle(ctx context.Context, o OriginalV
 	if err != nil || h.review.Action != "restart" || !o.Admission.Approval.ValidAt(now) ||
 		backupHash(public) != h.basis.boot.grant.SessionKeySHA256() ||
 		!issue && (!originalMaintenanceHostAccessMatches(h.basis, o.SessionAccess, now) ||
-			!originalMaintenanceAccessMatches(h.basis, o.SessionAccess, now, 30*time.Minute)) {
+			!originalMaintenanceAccessMatches(h.basis, o.SessionAccess, now, vmmaintenance.MaxRestartDuration)) {
 		return result, errVMMaintenanceSession
 	}
 	if _, err := originalMaintenanceApprovedWorkload(h, o.Admission.Approval,

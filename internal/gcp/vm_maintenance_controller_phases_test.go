@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 func TestMaintenancePhasesConsumePreparationStreamBeforeOwnedContinuation(t *testing.T) {
@@ -45,7 +46,7 @@ func TestMaintenancePhasesConsumePreparationStreamBeforeOwnedContinuation(t *tes
 							// A restart's open stream may outlive its certificate
 							// (owner decision 2026-12-05) but not the 30-minute stage.
 							deadline, ok := streamCtx.Deadline()
-							if !ok || deadline.After(f.clock().Add(30*time.Minute)) {
+							if !ok || deadline.After(f.clock().Add(vmmaintenance.MaxRestartDuration)) {
 								t.Error("preparation transport is not bounded by the restart stage")
 								return errVMMaintenanceSession
 							}

@@ -678,9 +678,9 @@ func TestMaintenanceStreamLimitIsBounded(t *testing.T) {
 	signed := signedMaintenanceTransportFixture(t, grant, key)
 	now := time.Now().UTC()
 	for name, until := range map[string]time.Time{
-		"past":        now.Add(-time.Second),
-		"over 30 min": now.Add(31 * time.Minute),
-		"not UTC":     now.Add(time.Minute).In(time.FixedZone("x", 3600)),
+		"past":           now.Add(-time.Second),
+		"over the limit": now.Add(vmmaintenance.MaxRestartDuration + time.Minute),
+		"not UTC":        now.Add(time.Minute).In(time.FixedZone("x", 3600)),
 	} {
 		conn, access, _ := maintenanceSSHFixture(t, grant, key, "")
 		if session, err := OpenMaintenance(context.Background(), conn, access, grant, key.Public().(ed25519.PublicKey), signed, until); err == nil || session != nil {

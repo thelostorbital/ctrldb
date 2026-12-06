@@ -66,7 +66,7 @@ func ParseMaintenanceRequest(raw []byte, now time.Time) (ParsedMaintenanceReques
 		return fail()
 	}
 	review, err := vmmaintenance.Parse(r.Review)
-	if err != nil || review.Schema != "VMMaintenanceReviewV1" || review.CreatedAt.IsZero() || review.CreatedAt.Location() != time.UTC || review.ValidUntil.Location() != time.UTC || r.IssuedAt.Before(review.CreatedAt) || r.ValidUntil.After(review.ValidUntil) || review.ValidUntil.After(review.CreatedAt.Add(30*time.Minute)) || !review.DowntimeAcknowledged || !review.RecurringChargesAcknowledged || !review.ManualRecoveryOnFailure || review.PITRGapAcknowledged != review.PITREnabled || !review.DeletionProtection || review.BootDiskAutoDelete || review.DataDiskAutoDelete {
+	if err != nil || review.Schema != "VMMaintenanceReviewV1" || review.CreatedAt.IsZero() || review.CreatedAt.Location() != time.UTC || review.ValidUntil.Location() != time.UTC || r.IssuedAt.Before(review.CreatedAt) || r.ValidUntil.After(review.ValidUntil) || review.ValidUntil.After(review.CreatedAt.Add(vmmaintenance.ReviewValidity)) || !review.DowntimeAcknowledged || !review.RecurringChargesAcknowledged || !review.ManualRecoveryOnFailure || review.PITRGapAcknowledged != review.PITREnabled || !review.DeletionProtection || review.BootDiskAutoDelete || review.DataDiskAutoDelete {
 		return fail()
 	}
 	switch review.Action {

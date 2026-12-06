@@ -14,7 +14,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
-const VMMaintenanceReviewValidity = 30 * time.Minute
+const VMMaintenanceReviewValidity = vmmaintenance.ReviewValidity
 
 // VMMaintenanceReview is the shared wire proposal with full controller-side
 // validation of the embedded provisioning plan and reviewed lifecycle semantics.

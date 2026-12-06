@@ -17,6 +17,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 // This child exists only inside the continuous ownership callback, after its
@@ -73,7 +74,7 @@ func (phase *maintenanceRecoveryPhase) duringRecovery(access hosttransport.Reque
 	s.mu.Lock()
 	if during == nil || work == nil || !phase.currentLocked() ||
 		phase.credentialPrepared && (phase.credentialEvidence == nil || !phase.credentialEvidence.admits(s.history, s.approval, access, s.last)) ||
-		!originalMaintenanceAccessMatches(s.history.basis, access, s.last, 30*time.Minute) {
+		!originalMaintenanceAccessMatches(s.history.basis, access, s.last, vmmaintenance.MaxRestartDuration) {
 		s.mu.Unlock()
 		return fail()
 	}

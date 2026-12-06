@@ -26,7 +26,7 @@ type maintenanceRequestBinding struct {
 // Snapshot mutable wire inputs before verification or SSH dispatch. Original
 // grant, control target and numeric resources must match even for a refresh.
 func bindMaintenanceRequest(access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte, started time.Time, maximumLifetime time.Duration) (maintenanceRequestBinding, error) {
-	if started.IsZero() || started.Location() != time.UTC || maximumLifetime <= 0 || maximumLifetime > 30*time.Minute {
+	if started.IsZero() || started.Location() != time.UTC || maximumLifetime <= 0 || maximumLifetime > vmmaintenance.MaxRestartDuration {
 		return maintenanceRequestBinding{}, errMaintenanceAdmission
 	}
 	public, signed = bytes.Clone(public), bytes.Clone(signed)

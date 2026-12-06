@@ -18,6 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 func runMaintenanceSession(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
@@ -61,7 +62,7 @@ func runMaintenanceStream(parent context.Context, args []string, input io.ReadCl
 	if err != nil || !os.SameFile(before, after) || after.Mode().Perm() != 0700 || !hostfs.RootOwnedByCurrentUser(root) {
 		return fail("original stack identity changed")
 	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, vmmaintenance.MaxRestartDuration)
 	defer cancel()
 	defer func() { _ = input.Close() }()
 	host, relay := net.Pipe()

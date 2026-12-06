@@ -152,11 +152,13 @@ func TestVMMaintenanceReviewRefusesUnsafeScopeAndConsent(t *testing.T) {
 		"PITR gap":             func(r *VMMaintenanceReview) { r.PITRGapAcknowledged = false },
 		"charges":              func(r *VMMaintenanceReview) { r.RecurringChargesAcknowledged = false },
 		"failure":              func(r *VMMaintenanceReview) { r.ManualRecoveryOnFailure = false },
-		"extended approval":    func(r *VMMaintenanceReview) { r.ValidUntil = r.CreatedAt.Add(31 * time.Minute) },
-		"currency":             func(r *VMMaintenanceReview) { r.Cost.Currency = "EUR" },
-		"negative price":       func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = -1 },
-		"wrong retained bill":  func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = r.Cost.RunningMonthlyMicros + 1 },
-		"month":                func(r *VMMaintenanceReview) { r.Cost.Seconds++ },
+		"extended approval": func(r *VMMaintenanceReview) {
+			r.ValidUntil = r.CreatedAt.Add(VMMaintenanceReviewValidity + time.Minute)
+		},
+		"currency":            func(r *VMMaintenanceReview) { r.Cost.Currency = "EUR" },
+		"negative price":      func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = -1 },
+		"wrong retained bill": func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = r.Cost.RunningMonthlyMicros + 1 },
+		"month":               func(r *VMMaintenanceReview) { r.Cost.Seconds++ },
 		// Consent may outlast the quote (owner decision, 5 Dec 2026), but the
 		// quote must still be valid when the review is created.
 		"expired quote": func(r *VMMaintenanceReview) { r.Cost.ValidUntil = r.CreatedAt },

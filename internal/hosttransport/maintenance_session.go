@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 // MaintenanceSession carries already approved, separately signed commands.
@@ -39,7 +40,7 @@ type maintenanceTransportState struct {
 	probes           int
 	// until ends the stream. The login certificate is checked when the
 	// stream opens; an open, authenticated stream may outlive it (owner
-	// decision 2026-12-05) up to the caller's limit, at most 30 minutes.
+	// decision 2026-12-05) up to the caller's limit, at most vmmaintenance.MaxRestartDuration.
 	until time.Time
 }
 
@@ -72,11 +73,11 @@ func openMaintenance(parent context.Context, conn net.Conn, access Request, gran
 	if parent == nil || parent.Err() != nil {
 		return nil, errMaintenanceAdmission
 	}
-	binding, err := bindMaintenanceRequest(access, grant, public, signed, started, 30*time.Minute)
+	binding, err := bindMaintenanceRequest(access, grant, public, signed, started, vmmaintenance.MaxRestartDuration)
 	if err != nil || !binding.review.PITREnabled || (resume && binding.review.Action != "restart") {
 		return nil, errMaintenanceAdmission
 	}
-	if streamUntil.Location() != time.UTC || !started.Before(streamUntil) || streamUntil.After(started.Add(30*time.Minute)) {
+	if streamUntil.Location() != time.UTC || !started.Before(streamUntil) || streamUntil.After(started.Add(vmmaintenance.MaxRestartDuration)) {
 		return nil, errMaintenanceAdmission
 	}
 	until := streamUntil
@@ -282,7 +283,7 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		// 2026-12-05: an open restart stream may outlive its certificate).
 		access := st.binding.access
 		access.ExpiresAt = st.until
-		next, err = bindMaintenanceRequest(access, st.grant, st.binding.public, command.Payload, now, 30*time.Minute)
+		next, err = bindMaintenanceRequest(access, st.grant, st.binding.public, command.Payload, now, vmmaintenance.MaxRestartDuration)
 		if err != nil || !st.binding.parsed.CanRefresh(next.parsed, now) {
 			return fail(3)
 		}

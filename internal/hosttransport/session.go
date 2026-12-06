@@ -19,8 +19,13 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
+
+// MaxConnectionLifetime is the longest any authenticated host connection may
+// claim. The longest caller is a VM restart's open stream.
+const MaxConnectionLifetime = vmmaintenance.MaxRestartDuration
 
 var errSession = errors.New("authenticated host transport failed; preserve operation state")
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -65,7 +70,7 @@ func openCommand(parent context.Context, conn net.Conn, r Request, command strin
 		}
 	}()
 	now := time.Now()
-	if parent == nil || parent.Err() != nil || !userPattern.MatchString(r.User) || filepath.Dir(r.Stack) != "/opt" || filepath.Clean(r.Stack) != r.Stack || !hostlayout.ValidStackName(filepath.Base(r.Stack)) || !digestPattern.MatchString(r.ReleaseSHA256) || !digestPattern.MatchString(r.SessionKeySHA256) || r.HostKey == nil || r.Signer == nil || r.ExpiresAt.Location() != time.UTC || !now.Before(r.ExpiresAt) || r.ExpiresAt.Sub(now) > 30*time.Minute {
+	if parent == nil || parent.Err() != nil || !userPattern.MatchString(r.User) || filepath.Dir(r.Stack) != "/opt" || filepath.Clean(r.Stack) != r.Stack || !hostlayout.ValidStackName(filepath.Base(r.Stack)) || !digestPattern.MatchString(r.ReleaseSHA256) || !digestPattern.MatchString(r.SessionKeySHA256) || r.HostKey == nil || r.Signer == nil || r.ExpiresAt.Location() != time.UTC || !now.Before(r.ExpiresAt) || r.ExpiresAt.Sub(now) > MaxConnectionLifetime {
 		return nil, errSession
 	}
 	if cert, ok := r.Signer.PublicKey().(*ssh.Certificate); ok && validateLoginCertificate(cert, r.User, now) != nil {

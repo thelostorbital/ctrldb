@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/redact"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
@@ -373,7 +374,7 @@ func (capture *boundedCapture) digest() string {
 // Each start first runs the local `gcloud info` pin check (pinTunnelSDK).
 func (boundary *processBoundary) startIAP(parent context.Context, target iapTarget, expires time.Time) (*iapStream, error) {
 	now := time.Now()
-	if boundary == nil || parent == nil || parent.Err() != nil || !target.valid() || expires.Location() != time.UTC || !now.Before(expires) || expires.Sub(now) > 30*time.Minute || !boundary.executableIdentityMatches() {
+	if boundary == nil || parent == nil || parent.Err() != nil || !target.valid() || expires.Location() != time.UTC || !now.Before(expires) || expires.Sub(now) > hosttransport.MaxConnectionLifetime || !boundary.executableIdentityMatches() {
 		return nil, errIAPStream
 	}
 	// The tunnel is the only gcloud command CtrlDB runs: pin and version-check

@@ -18,6 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -84,7 +85,7 @@ func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, 
 	defer func() { _ = raw.Close() }()
 	// An open restart stream may last up to 30 minutes (owner decision
 	// 2026-12-05); a live-speed restart's preparation outlasts five.
-	_ = raw.SetDeadline(time.Now().Add(30 * time.Minute))
+	_ = raw.SetDeadline(time.Now().Add(vmmaintenance.MaxRestartDuration))
 	conn, channels, requests, err := ssh.NewServerConn(raw, cfg)
 	if err != nil {
 		return err

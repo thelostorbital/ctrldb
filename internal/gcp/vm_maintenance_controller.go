@@ -16,6 +16,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 type maintenanceControllerReads struct {
@@ -52,8 +53,9 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		return fail()
 	}
 	// A session alone ends with its credential (bound below once issued); a
-	// restart continues after the preparation stream for up to 30 minutes.
-	until := started.Add(30 * time.Minute)
+	// restart continues after the preparation stream for up to its limit
+	// (vmmaintenance.MaxRestartDuration).
+	until := started.Add(vmmaintenance.MaxRestartDuration)
 	// The session never claims more time than its caller's context allows:
 	// its commands and the host stream end together.
 	if deadline, ok := ctx.Deadline(); ok && deadline.Before(until) {
@@ -87,7 +89,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		}
 		var issued bool
 		access, issuedEvidence, issued = credential.current()
-		if now := clock().UTC(); !issued || !originalMaintenanceAccessMatches(h.basis, access, now, 30*time.Minute) || issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, now) {
+		if now := clock().UTC(); !issued || !originalMaintenanceAccessMatches(h.basis, access, now, vmmaintenance.MaxRestartDuration) || issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, now) {
 			return errVMMaintenanceSession
 		}
 		if after == nil && access.ExpiresAt.Before(until) {
@@ -112,7 +114,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			return errVMMaintenanceSession
 		}
 		// The stream ends at until: the credential's expiry for a session alone,
-		// the restart's 30-minute limit for a restart, whose open stream may
+		// the restart's time limit for a restart, whose open stream may
 		// outlive its login certificate (owner decision 2026-12-05).
 		streamCtx, stopStream := context.WithDeadline(callCtx, until)
 		defer stopStream()

@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 var errVMMaintenanceSession = errors.New("original maintenance session incomplete; preserve ownership and journals")
@@ -35,7 +36,7 @@ func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMain
 	}
 	started := clock().UTC()
 	public, signed = bytes.Clone(public), bytes.Clone(signed)
-	if !h.current(started) || !h.review.PITREnabled || (resume && h.review.Action != "restart") || !originalMaintenanceAccessMatches(h.basis, access, started, 30*time.Minute) || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() || len(signed) == 0 || len(signed) > hostoperation.MaxMaintenanceEnvelopeBytes {
+	if !h.current(started) || !h.review.PITREnabled || (resume && h.review.Action != "restart") || !originalMaintenanceAccessMatches(h.basis, access, started, vmmaintenance.MaxRestartDuration) || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() || len(signed) == 0 || len(signed) > hostoperation.MaxMaintenanceEnvelopeBytes {
 		return errVMMaintenanceSession
 	}
 	controlRead := *access.ControlRead
@@ -54,7 +55,7 @@ func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMain
 	// certificate must be valid when the stream opens; an open stream may
 	// outlive it (owner decision 2026-12-05).
 	until, bounded := parent.Deadline()
-	if !bounded || !started.Before(until) || until.After(started.Add(30*time.Minute)) {
+	if !bounded || !started.Before(until) || until.After(started.Add(vmmaintenance.MaxRestartDuration)) {
 		return errVMMaintenanceSession
 	}
 	until = until.UTC()
@@ -117,7 +118,7 @@ func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMain
 	}
 	// The certificate authenticates the connection: it must still be valid
 	// when the stream opens.
-	if !originalMaintenanceAccessMatches(h.basis, access, clock().UTC(), 30*time.Minute) {
+	if !originalMaintenanceAccessMatches(h.basis, access, clock().UTC(), vmmaintenance.MaxRestartDuration) {
 		_ = conn.Close()
 		return errVMMaintenanceSession
 	}

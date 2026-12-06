@@ -21,6 +21,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -614,7 +615,7 @@ func TestMaintenanceSessionRejectsIdentityDriftBeforeController(t *testing.T) {
 			}
 			access := f.access
 			if fault == "long access" {
-				access.ExpiresAt = f.clock().Add(31 * time.Minute).Truncate(time.Second)
+				access.ExpiresAt = f.clock().Add(vmmaintenance.MaxRestartDuration + time.Minute).Truncate(time.Second)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()

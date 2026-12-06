@@ -46,6 +46,10 @@ func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) 
 	verifyPublicApplyDisconnect(t, f, false)
 }
 
+// publicApplyHangGuard bounds one public apply in these fixtures. It is a test
+// hang guard only; a live-timings test raises it to its plan's budget.
+var publicApplyHangGuard = raceSlowdown * 12 * time.Minute
+
 type deploymentApplySessionPeer func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error
 
 func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer deploymentApplySessionPeer, beforeSession func()) (DeploymentApplyResult, []string, error) {
@@ -160,7 +164,7 @@ func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer d
 	}
 	// Test hang guard only; the apply's own leases and evidence windows are
 	// unchanged. Race builds scale it (raceSlowdown).
-	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*12*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), publicApplyHangGuard)
 	defer cancel()
 	result, applyErr := f.Client.ApplyApprovedDeployment(ctx, f.Options)
 	if applyErr != nil {

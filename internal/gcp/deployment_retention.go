@@ -128,10 +128,13 @@ type retentionRecords struct {
 }
 
 func readRetentionRecords(dir control.StateDirectory, op string, now time.Time) (retentionRecords, error) {
-	fail := func() (retentionRecords, error) { return retentionRecords{}, errRetention }
+	// Refusals are numbered in source order ("retention records step N").
+	fail := func(step int, err error) (retentionRecords, error) {
+		return retentionRecords{}, retentionStep("retention records", step, err)
+	}
 	s, err := readStatusRecords(dir, op, now)
 	if err != nil {
-		return fail()
+		return fail(1, err)
 	}
 	r := retentionRecords{status: s}
 	var manifest struct {
@@ -154,7 +157,7 @@ func readRetentionRecords(dir control.StateDirectory, op string, now time.Time) 
 		} `json:"spec"`
 	}
 	if json.Unmarshal(s.verify.configuration.Manifest().JSON(), &manifest) != nil {
-		return fail()
+		return fail(2, err)
 	}
 	p := manifest.Spec.PBM
 	r.prefix, r.replica, r.policy = p.Prefix, manifest.Spec.MongoDB.ReplicaSet, p.Retention
@@ -162,14 +165,14 @@ func readRetentionRecords(dir control.StateDirectory, op string, now time.Time) 
 		r.policy.Holds = append(r.policy.Holds, retention.Hold{Name: h.Hold.Name, Reason: h.Hold.Reason, Owner: "manifest historical-prefix hold", Expiry: h.Hold.Expiry, Scope: retention.HoldScope{Prefix: h.Prefix}})
 	}
 	if _, err := retention.Build(r.policy, retention.Snapshot{Prefix: r.prefix, ObservedAt: now}); err != nil {
-		return fail()
+		return fail(3, err)
 	}
 	scope := s.verify.approval.Scope()
 	for i, step := range []string{"backup", "dr-backup"} {
 		file := "deployment-" + step + "-" + op + "-" + step + ".verified.json"
 		raw, err := dir.ReadRecord(file, control.MaxEnvelopeBytes)
 		if err != nil {
-			return fail()
+			return fail(4, err)
 		}
 		var outer struct {
 			Schema, RequestID string
@@ -185,7 +188,7 @@ func readRetentionRecords(dir control.StateDirectory, op string, now time.Time) 
 			Settings json.RawMessage
 		}
 		if decodeVersionJSON(raw, &outer) != nil || outer.Schema != "DeploymentBackupStorageVerifiedV1" || !diskInsertRequestID.MatchString(outer.RequestID) || decodeVersionJSON(outer.Proof, &proof) != nil || proof.Schema != "DeploymentBackupStorageVerifiedV1" || proof.RequestID != outer.RequestID || proof.ObservedAt.IsZero() || proof.ObservedAt.After(s.completion.CompletedAt) || decodeVersionJSON(proof.Result, &result) != nil {
-			return fail()
+			return fail(5, err)
 		}
 		b := result.Bucket
 		want := p.Bucket
@@ -193,7 +196,7 @@ func readRetentionRecords(dir control.StateDirectory, op string, now time.Time) 
 			want = p.Replication.Bucket
 		}
 		if b.Identity.Name != want || b.Identity.Project != scope.Project || b.Generation <= 0 || b.TimeCreated.IsZero() || b.TimeCreated.After(proof.ObservedAt) || !teardownRegionPattern.MatchString(b.Identity.Location) {
-			return fail()
+			return fail(6, err)
 		}
 		r.targets[i] = retentionStorageTarget{Account: scope.Account, Project: scope.Project, ProjectNumber: s.verify.number, Bucket: want, Generation: strconv.FormatInt(b.Generation, 10), CreatedAt: b.TimeCreated.UTC().Format(time.RFC3339Nano)}
 		r.status.files[file] = raw
@@ -201,17 +204,17 @@ func readRetentionRecords(dir control.StateDirectory, op string, now time.Time) 
 	guestFile := "deployment-host-enrollment-" + op + ".guest.json"
 	raw, err := dir.ReadRecord(guestFile, control.MaxEnvelopeBytes)
 	if err != nil {
-		return fail()
+		return fail(7, err)
 	}
 	var guest hosttransport.GuestIdentity
 	c := s.verify.configuration
 	if decodeVersionJSON(raw, &guest) != nil || guest.Schema != "HostGuestIdentityV1" || guest.Project != scope.Project || guest.Instance != c.Instance() || guest.InstanceID != s.instance.ID || guest.PrivateAddress != c.PrivateAddress() || (guest.Zone != "projects/"+scope.Project+"/zones/"+c.Zone() && guest.Zone != "projects/"+s.verify.number+"/zones/"+c.Zone()) || (guest.Hostname != c.Instance()+".c."+scope.Project+".internal" && guest.Hostname != c.Instance()+"."+c.Zone()+".c."+scope.Project+".internal") {
-		return fail()
+		return fail(8, err)
 	}
 	r.member = guest.Hostname + ":27017"
 	r.status.files[guestFile] = raw
 	if !r.status.unchanged(dir) {
-		return fail()
+		return fail(9, err)
 	}
 	return r, nil
 }
@@ -247,12 +250,28 @@ func summarizeRetentionStorage(s retentionStorage, now time.Time) (RetentionBuck
 	return b, nil
 }
 
+// retentionStep names a retention refusal ("<name> step N") that still
+// matches errRetention. A named cause, a deadline, a cancellation or a failed
+// read's fixed kind and source nest in the name; provider text never does.
+func retentionStep(name string, step int, cause error) error {
+	named, _ := stagedStep(name, step, cause).(stagedError)
+	return refusalError{errRetention, named.stage}
+}
+
 // PreviewRetention reads original storage identities and all observed object
 // generations, then classifies supported PBM objects without invoking PBM.
 func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (DeploymentRetention, error) {
-	fail := func() (DeploymentRetention, error) { return DeploymentRetention{}, errRetention }
+	// Refusals are numbered in source order ("retention preview step N"); a
+	// refusal after the observation's context ended also names its deadline
+	// or cancellation.
+	fail := func(step int, err error) (DeploymentRetention, error) {
+		if err == nil && ctx != nil {
+			err = ctx.Err()
+		}
+		return DeploymentRetention{}, retentionStep("retention preview", step, err)
+	}
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || o.ForecastSeconds <= 0 || o.ForecastSeconds > 366*86400 || o.NewBytesPerBucket < 0 {
-		return fail()
+		return fail(1, nil)
 	}
 	ctx, cancel := context.WithTimeout(ctx, observation.MaxEvidenceLifetime)
 	defer cancel()
@@ -260,18 +279,18 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 	until := started.Add(c.evidenceTTL)
 	r, err := readRetentionRecords(o.Directory, o.ApplyOperationID, started)
 	if err != nil {
-		return fail()
+		return fail(2, err)
 	}
 	scope := r.status.verify.approval.Scope()
 	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != r.status.verify.number {
-		return fail()
+		return fail(3, err)
 	}
 	var snapshots [2]retentionStorage
 	for i, t := range r.targets {
 		snapshots[i], err = c.readRetentionStorage(ctx, t)
 		if err != nil {
-			return fail()
+			return fail(4, err)
 		}
 	}
 	at := c.clock().UTC()
@@ -280,29 +299,29 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 		return c.readRestoreObject(ctx, scope.Account, scope.Project, r.targets[0].Bucket, r.prefix+"/", RestoreObject{Bucket: r.targets[0].Bucket, Name: obj.Name, Size: obj.Size, CRC32C: obj.CRC32C, Generation: obj.Generation, TimeCreated: created})
 	})
 	if err != nil {
-		return fail()
+		return fail(5, err)
 	}
 	report := DeploymentRetention{Schema: "DeploymentRetentionV1", Environment: scope.Environment, Project: scope.Project, OperationID: o.ApplyOperationID, Policy: r.policy, UnclassifiedLiveObjects: unknown, ForecastSeconds: o.ForecastSeconds, NewBytesPerBucket: o.NewBytesPerBucket, Limitations: []string{"no deletion authority or savings credit; no automatic retention enforcement", "forecast prices observed Standard capacity plus explicit new bytes in each bucket for the full interval; excludes transfer, API operations, discounts and unknown bytes", "created-in-24-hours bytes count only generations still observed; this is not net growth or a complete write history", "PBM metadata and object ranges are not a restore proof or a live database catalogue; verify locks, retained recovery points and DR before manual maintenance", "noncurrent, soft-deleted, unclassified and historical-prefix objects are preserved outside overdue candidates"}}
 	for _, s := range snapshots {
 		summary, err := summarizeRetentionStorage(s, at)
 		if err != nil {
-			return fail()
+			return fail(6, err)
 		}
 		if summary.OtherClassBytes == 0 {
 			if summary.LiveBytes > math.MaxInt64-o.NewBytesPerBucket {
-				return fail()
+				return fail(7, err)
 			}
 			catalog, err := c.ObservePricingCatalog(ctx, PricingCatalogRequest{Account: scope.Account, Project: scope.Project, Region: summary.Location, Service: pricing.StorageCatalogService})
 			if err != nil {
-				return fail()
+				return fail(8, err)
 			}
 			cost, err := catalog.PriceRegionalStandardStorage(pricing.RegionalStandardStorageUsage{Seconds: o.ForecastSeconds, LiveBytes: summary.LiveBytes + o.NewBytesPerBucket, NoncurrentBytes: summary.NoncurrentBytes, SoftDeletedBytes: summary.SoftDeletedBytes}, c.clock().UTC())
 			if err != nil {
-				return fail()
+				return fail(9, err)
 			}
 			amount, err := cost.Micros(c.clock().UTC())
 			if err != nil {
-				return fail()
+				return fail(10, err)
 			}
 			summary.ForecastCost, summary.ForecastMicros = cost.JSON(), &amount
 		} else {
@@ -316,18 +335,18 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 	for i, t := range r.targets {
 		after, err := c.readRetentionStorage(ctx, t)
 		if err != nil || !sameRetentionStorage(snapshots[i], after) {
-			return fail()
+			return fail(11, err)
 		}
 	}
 	common, err = c.readSDKIdentity(ctx, common)
 	now := c.clock().UTC()
 	if err != nil || common.projectNumber != r.status.verify.number || ctx.Err() != nil || now.Before(started) || !now.Before(until) || !r.status.unchanged(o.Directory) {
-		return fail()
+		return fail(12, err)
 	}
 	snapshot.ObservedAt = now
 	report.Preview, err = retention.Build(r.policy, snapshot)
 	if err != nil {
-		return fail()
+		return fail(13, err)
 	}
 	report.ObservedAt, report.ValidUntil = now, until
 	if len(unknown) > 0 {
@@ -336,11 +355,11 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 	// Hold reasons are informational strings, never executable command arguments.
 	for _, hold := range report.Policy.Holds {
 		if strings.ContainsAny(hold.Reason, "\r\n") {
-			return fail()
+			return fail(14, err)
 		}
 	}
 	if !report.FreshAt(now) {
-		return fail()
+		return fail(15, err)
 	}
 	return report, nil
 }

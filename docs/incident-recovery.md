@@ -50,10 +50,17 @@ still require live acceptance. This guide does not authorize mutations.
 5. Treat a held lock as held until exact lineage, provider quiescence, all step
     results, and the recovery decision are independently checked. A released
     lock without a verified final operation record is release-pending. Preserve
-    the lock and audit objects in either uncertain state. CtrlDB currently has no
-    supported takeover or manual lock-closure command; obtain an exact,
-    evidence-reviewed recovery change before touching the lock. Never delete it
-    by name or weaken bucket retention to make progress.
+    the lock and audit objects in either uncertain state. For a failed
+    **disposable** apply, close it with the reviewed
+    [close command](commands.md#close-a-failed-disposable-apply): it releases
+    only the apply's exact held lock, from five minutes after its lease
+    ended, and records which resources the apply created or may have
+    created; then run teardown. A close never deletes resources, never
+    takes over a lock for further work, and refuses a completed,
+    release-pending or non-disposable apply. For any other environment class
+    CtrlDB has no lock-closure command; obtain an exact, evidence-reviewed
+    recovery change before touching the lock. Never delete it by name or
+    weaken bucket retention to make progress.
 
 CtrlDB's read-only [provider activity command](provider-activity.md) covers a
 disposable harness and a bounded set of provider scopes. Its `quiescent` value
@@ -245,7 +252,9 @@ proved, preserve the resource and report its identity and expected cost.
 For a completed disposable apply, use the read-only `provision teardown-review`
 command described in [Delete a disposable deployment](commands.md#delete-a-disposable-deployment).
 Inspect its exact resources and retained objects before confirming teardown.
-It does not close an interrupted apply or authorize deleting its held lock.
-Manual lock closure and recovery after workstation loss still require an
-evidence-reviewed procedure. This runbook must be rehearsed with synthetic data
+For a failed disposable apply, run the close review and close first (step 5
+above); teardown then deletes only the resources the apply verified creating
+and lists each uncertain step as retained for manual investigation.
+Recovery of other environment classes after workstation loss still requires
+an evidence-reviewed procedure. This runbook must be rehearsed with synthetic data
 and the shipped commands before it can count as live recovery acceptance.

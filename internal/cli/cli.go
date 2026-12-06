@@ -196,6 +196,8 @@ func (run *invocation) usage() {
 		"  ctrldb provision cost --plan <path> --account <account> --gcloud <path> --seconds <duration> [--json]\n" +
 		"  ctrldb provision apply --state-dir <dir> --host-runtime <dir> --confirm-operation <id> <host release flags> <approved cost flags> --approval <path>\n" +
 		"  ctrldb provision verify --state-dir <dir> --apply-operation <id> --gcloud <path>\n" +
+		"  ctrldb provision close-failed-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +
+		"  ctrldb provision close-failed --state-dir <dir> --review <path> --gcloud <path> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
 		"  ctrldb provision teardown-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +
 		"  ctrldb provision teardown --state-dir <dir> --review <path> --gcloud <path> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
 		"  ctrldb provision restore-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +

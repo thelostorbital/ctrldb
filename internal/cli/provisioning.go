@@ -60,6 +60,12 @@ func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 && args[0] == "apply" {
 		return run.provisioningApply(args[1:])
 	}
+	if len(args) > 0 && args[0] == "close-failed-review" {
+		return run.provisioningCloseFailedReview(args[1:])
+	}
+	if len(args) > 0 && args[0] == "close-failed" {
+		return run.provisioningCloseFailed(args[1:])
+	}
 	if len(args) > 0 && args[0] == "teardown-review" {
 		return run.provisioningTeardownReview(args[1:])
 	}
@@ -85,7 +91,7 @@ func (run *invocation) provisioning(args []string) int {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "inventory" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|teardown-review|teardown|restore-review|restore|grow-review|grow-approve|grow-execute|vm-inspection-review|vm-inspection-approve|vm-review-prepare|vm-approve|vm-restart|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
+		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|close-failed-review|close-failed|teardown-review|teardown|restore-review|restore|grow-review|grow-approve|grow-execute|vm-inspection-review|vm-inspection-approve|vm-review-prepare|vm-approve|vm-restart|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)

@@ -610,6 +610,67 @@ full speed and at emulated live latency (about 1.5 seconds per call; it took
 about 11 minutes). `teardown-review` has no such end-to-end test yet, and
 neither has run against Google Cloud.
 
+## Close a failed disposable apply
+
+A failed, stopped or interrupted apply is never resumed, and it leaves the
+environment lock held. For a `disposable` deployment, a reviewed close
+releases that lock so that teardown can then delete what the apply created.
+The close itself deletes nothing.
+
+```sh
+ctrldb provision close-failed-review --state-dir /abs/state \
+  --apply-operation op-<id> \
+  --gcloud /abs/path/to/gcloud --output /abs/close-review.json
+```
+
+The review reads only the failed apply's own records. It refuses when the
+manifest class is not `disposable`, when the apply completed, recorded a
+terminal intent (release pending) or was already closed, when it never
+created control storage, or when no verified lock write is recorded. It
+shows:
+
+- the held lock as the apply last verified writing it: generation, record
+  hash and when its lease ended. The close is possible only from five
+  minutes after the lease ended. A lease cannot be renewed once it has
+  passed, so the apply cannot still be running; the margin covers clock
+  difference between workstations;
+- every resource whose creation the apply verified, with its recorded
+  identity;
+- every **uncertain** step: one whose creation was attempted (an intent or an
+  unsuccessful result is recorded) but never verified. Such a resource may
+  exist without a proven identity. Teardown never deletes it; it is listed
+  as retained, to be investigated by its original request.
+
+The review is valid for two hours.
+
+```sh
+ctrldb provision close-failed --review /abs/close-review.json \
+  --state-dir /abs/state \
+  --gcloud /abs/path/to/gcloud --confirm-review <sha256> \
+  --confirm-environment <environment> --confirm-operation op-<id>
+```
+
+The close is a live mutation and is refused unless live apply is enabled for
+the build. It re-reads the apply's records and refuses any difference from
+the review, reopens the original control storage from the apply's own
+records, and reads the lock again. It refuses unless the lock is the exact
+reviewed generation and bytes, still held by the failed apply, with its
+lease ended plus the margin. It records its intent, then replaces exactly
+that generation with the released record through the same verified lock
+write as every other operation (fresh control-storage checks, conditional
+write, exact readback). It then records
+`deployment-storage-admission-<apply>.deployment-terminal-closed.json`
+(state "closed after failure", distinct from a completed apply). Teardown
+accepts that record: `teardown-review` lists only the verified resources and
+shows each uncertain step as retained. A second close of the same apply is
+refused. Every refusal names its step.
+
+**Verification status:** the close and the teardown that follows are
+exercised against the fixture provider only, through the official Google
+Cloud clients. That fixture's apply is a `staging` manifest: the tests check
+that both commands refuse it, and run the steps after the class check
+directly. Neither has run against Google Cloud.
+
 ## Rehearse a restore
 
 A restore rehearsal proves that a completed deployment's backups restore. It

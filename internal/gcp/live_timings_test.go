@@ -70,7 +70,16 @@ var (
 	// the live API does; reads of compute instances, disks and operations
 	// wait until then, as polling a running operation would.
 	liveOperationUntil atomic.Int64
+	// livePowerUntil (Unix ns) is when the last emulated VM stop or start
+	// finishes; until then its operation reads report RUNNING, as the live
+	// API does, instead of being held open.
+	livePowerUntil atomic.Int64
 )
+
+// livePowerPending reports whether an emulated VM power operation runs.
+func livePowerPending() bool {
+	return time.Now().Before(time.Unix(0, livePowerUntil.Load()))
+}
 
 // liveOperationStarted records an emulated operation of duration d.
 func liveOperationStarted(d time.Duration) {

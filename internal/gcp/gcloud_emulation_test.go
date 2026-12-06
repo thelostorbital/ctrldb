@@ -1368,6 +1368,53 @@ func (e *gcloudEmulation) register() {
 var emulationRequestHook func(*http.Request)
 
 func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
+	response, err := e.roundTrip(r)
+	if err != nil || response == nil || !livePowerPending() || r.URL.Host != "compute.googleapis.com" || !instancePowerOperationRead(r) {
+		return response, err
+	}
+	return liveRunningOperation(response)
+}
+
+// instancePowerOperationRead is a VM stop/start request or a zonal
+// operation read, whose answer reports a still-running emulated power change.
+func instancePowerOperationRead(r *http.Request) bool {
+	if r.Method == http.MethodPost {
+		return instancePowerPath.MatchString(r.URL.EscapedPath())
+	}
+	return r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/zones/") && strings.Contains(r.URL.Path, "/operations/")
+}
+
+// liveRunningOperation rewrites a finished emulated operation as RUNNING
+// (no end time, progress 0), as the live API reports it until it is done.
+func liveRunningOperation(response *http.Response) (*http.Response, error) {
+	raw, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	var operation map[string]any
+	decodeErr := json.Unmarshal(raw, &operation)
+	_, hasStatus := operation["status"]
+	if response.StatusCode != http.StatusOK || decodeErr != nil || !hasStatus {
+		response.Body = io.NopCloser(bytes.NewReader(raw))
+		return response, nil
+	}
+	operation["status"], operation["progress"] = "RUNNING", 0
+	delete(operation, "endTime")
+	rewritten, err := json.Marshal(operation)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = io.NopCloser(bytes.NewReader(rewritten))
+	response.ContentLength = int64(len(rewritten))
+	if response.Header == nil {
+		response.Header = http.Header{}
+	}
+	response.Header.Set("Content-Length", strconv.Itoa(len(rewritten)))
+	return response, nil
+}
+
+func (e *gcloudEmulation) roundTrip(r *http.Request) (*http.Response, error) {
 	if hook := emulationRequestHook; hook != nil {
 		hook(r)
 	}
@@ -1396,13 +1443,15 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		if !liveTimingsDelay(r.Context(), latency) {
 			return nil, r.Context().Err()
 		}
-		// Reads of compute resources wait for a running emulated operation,
-		// as polling the live operation until done would.
+		// Reads of compute resources wait for a running emulated resize, as
+		// polling the live operation until done would. A running VM stop or
+		// start is instead reported RUNNING by its operation reads (below).
 		if r.Method == http.MethodGet && r.URL.Host == "compute.googleapis.com" &&
 			(strings.Contains(r.URL.Path, "/instances/") || strings.Contains(r.URL.Path, "/disks/") || strings.Contains(r.URL.Path, "/operations/")) &&
 			!liveOperationWait(r.Context()) {
 			return nil, r.Context().Err()
 		}
+
 		// Fixture programs that answer this request must not delay it again.
 		r = r.WithContext(context.WithValue(r.Context(), providerLatencyApplied{}, true))
 	}
@@ -2602,7 +2651,11 @@ func (e *gcloudEmulation) instancePower(r *http.Request) (int, any, bool) {
 	if m[4] == "start" {
 		delay = liveStartNanos.Load()
 	}
-	defer liveOperationStarted(time.Duration(delay))
+	defer func() {
+		if delay > 0 {
+			livePowerUntil.Store(time.Now().Add(time.Duration(delay)).UnixNano())
+		}
+	}()
 	return e.runInsertProgram(r, instancePowerIDProgram, target, "compute instances "+m[4]+" "+m[3]+" --zone="+m[2]+" --account="+account+" --project="+m[1])
 }
 

@@ -204,9 +204,6 @@ func runDeploymentVerifySDK(t *testing.T) {
 			"policy-disabled": func(v DeploymentVerification) bool {
 				return v.Alerts.State == "failed" && strings.Contains(v.Alerts.Detail, "disabled")
 			},
-			"heartbeat-stale": func(v DeploymentVerification) bool {
-				return v.Heartbeat.State == "failed" && v.Alerts.State == "verified"
-			},
 			"dr-job-disabled": func(v DeploymentVerification) bool {
 				return v.DRCopy.State == "failed" && strings.Contains(v.DRCopy.Detail, "not enabled")
 			},
@@ -237,6 +234,10 @@ func runDeploymentVerifySDK(t *testing.T) {
 		}
 		if err := os.WriteFile(record, saved, 0600); err != nil {
 			t.Fatal(err)
+		}
+		// Last: it observes an hour after completion.
+		if v, err := run("heartbeat-stale"); err != nil || v.Heartbeat.State != "failed" || v.Alerts.State != "verified" || v.DRCopy.State != "verified" {
+			t.Fatal("stale heartbeat not reported", err)
 		}
 		if writes := provider.writes(); len(writes) != 0 {
 			t.Fatal("verify wrote to the provider", writes)

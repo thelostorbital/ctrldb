@@ -503,46 +503,26 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		return backupCustodyCheck{}, stagedStep("custody", 1, errDeploymentHostSession)
 	}
 	common := commandContext{account: s.access.inputs.Account, project: s.access.inputs.Project, projectNumber: p.backup.number, zone: s.access.inputs.Zone}
-	var parts []json.RawMessage
-	for _, class := range []string{BackupHome, BackupDR} {
-		name := "custody " + class
-		settings, err := p.readOriginalBackupBucket(ctx, common, class)
+	// The two buckets are read concurrently: each class is about six provider
+	// reads, and at live speed (about 1.5 s per read) the two classes read in
+	// sequence took the whole 20-second window (live-timings run a50ee1cb).
+	// Every read and comparison is unchanged; the window is unchanged.
+	classes := []string{BackupHome, BackupDR}
+	parts := make([]json.RawMessage, len(classes))
+	errs := make([]error, len(classes))
+	var wg sync.WaitGroup
+	for i, class := range classes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			parts[i], errs[i] = s.observeCustodyClass(ctx, common, class)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 2, err)
+			return backupCustodyCheck{}, err
 		}
-		request, err := p.denyRequest(class, "")
-		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 3, err)
-		}
-		raw, err := c.readBackupBucketPolicy(ctx, common, p.backup.buckets[class].Identity.Name)
-		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 4, err)
-		}
-		etag, digest, err := compareBackupIAM(raw, request)
-		if err != nil || etag != p.backup.iam[class] {
-			return backupCustodyCheck{}, stagedStep(name, 5, errDeploymentHostSession)
-		}
-		policy, err := RenderBackupDenyPolicy(request)
-		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 6, err)
-		}
-		raw, err = c.readCustodyDenyPolicy(ctx, common, request.PolicyID)
-		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 7, err)
-		}
-		deny, err := policy.Compare(raw, p.backup.deny[class], c.clock().UTC())
-		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 8, err)
-		}
-		tags, err := c.observeBackupTags(ctx, common, request)
-		if err != nil {
-			return backupCustodyCheck{}, stagedStep(name, 9, err)
-		}
-		part, _ := json.Marshal(struct {
-			Class, IAM, Deny, Tags string
-			Settings               json.RawMessage
-		}{class, digest, deny.PolicySHA256, tags.SHA256, settings})
-		parts = append(parts, part)
 	}
 	raw, _ := json.Marshal(parts)
 	if ctx.Err() != nil {
@@ -552,6 +532,51 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		return backupCustodyCheck{}, refusalError{errDeploymentHostSession, "custody step 11 (20-second window)"}
 	}
 	return backupCustodyCheck{digest: backupHash(raw), observedAt: started}, nil
+}
+
+// observeCustodyClass reads one backup bucket's settings, IAM policy, deny
+// policy and tags; the caller holds p.mu, which these reads do not take.
+func (s *deploymentHostSession) observeCustodyClass(ctx context.Context, common commandContext, class string) (json.RawMessage, error) {
+	p := s.access.p
+	c := p.owner.store.read
+	name := "custody " + class
+	settings, err := p.readOriginalBackupBucket(ctx, common, class)
+	if err != nil {
+		return nil, stagedStep(name, 2, err)
+	}
+	request, err := p.denyRequest(class, "")
+	if err != nil {
+		return nil, stagedStep(name, 3, err)
+	}
+	raw, err := c.readBackupBucketPolicy(ctx, common, p.backup.buckets[class].Identity.Name)
+	if err != nil {
+		return nil, stagedStep(name, 4, err)
+	}
+	etag, digest, err := compareBackupIAM(raw, request)
+	if err != nil || etag != p.backup.iam[class] {
+		return nil, stagedStep(name, 5, errDeploymentHostSession)
+	}
+	policy, err := RenderBackupDenyPolicy(request)
+	if err != nil {
+		return nil, stagedStep(name, 6, err)
+	}
+	raw, err = c.readCustodyDenyPolicy(ctx, common, request.PolicyID)
+	if err != nil {
+		return nil, stagedStep(name, 7, err)
+	}
+	deny, err := policy.Compare(raw, p.backup.deny[class], c.clock().UTC())
+	if err != nil {
+		return nil, stagedStep(name, 8, err)
+	}
+	tags, err := c.observeBackupTags(ctx, common, request)
+	if err != nil {
+		return nil, stagedStep(name, 9, err)
+	}
+	part, _ := json.Marshal(struct {
+		Class, IAM, Deny, Tags string
+		Settings               json.RawMessage
+	}{class, digest, deny.PolicySHA256, tags.SHA256, settings})
+	return part, nil
 }
 
 func (s *deploymentHostSession) observeStorage(ctx context.Context, request hostoperation.Request) (PBMProtectionObservation, error) {

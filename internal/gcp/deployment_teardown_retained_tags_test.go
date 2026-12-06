@@ -46,7 +46,7 @@ func TestTeardownRetainedTagsNeverDispatch(t *testing.T) {
 
 func TestTeardownRetainedTagsKeepHistoricalInventory(t *testing.T) {
 	directory, _ := writeTeardownRecords(t)
-	records, err := readTeardownRecords(directory, tdOperation)
+	records, _, err := readTeardownRecords(directory, tdOperation, false)
 	if err != nil {
 		t.Fatal(err)
 	}

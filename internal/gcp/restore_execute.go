@@ -89,7 +89,7 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	if err != nil || inputs.Instance != target.Instance || inputs.ServiceAccount != target.ServiceAccount || inputs.DataDisk != target.DataDisk {
 		return result, errRestoreRehearsal
 	}
-	sourceResources, err := readTeardownRecords(o.Directory, review.ApplyOperationID)
+	sourceResources, _, err := readTeardownRecords(o.Directory, review.ApplyOperationID, false)
 	if err != nil {
 		return result, err
 	}

@@ -29,28 +29,35 @@ func TestApplyApprovedDeploymentHostStagesWithLiveTimingsThroughSDK(t *testing.T
 
 // runApplyWithLiveTimings runs the complete public apply with production
 // evidence lifetimes and Policy Troubleshooter pacing. With liveFrom empty
-// every provider call is at live speed; otherwise calls answer instantly
-// until the stage liveFrom starts.
+// every provider call of the apply is at live speed; otherwise calls answer
+// instantly until the stage liveFrom starts.
 func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	withLiveTimings(t)
+	// Build the plan, approval and provider fixture at once: in production
+	// they are earlier commands, and at live speed their thousands of fixture
+	// calls would age the approval's fixture time before the apply starts.
+	// Provider speed is switched to live where the apply (or liveFrom) begins.
+	providerLatencyNanos.Store(0)
+	liveEmulationLatencyNanos.Store(0)
 	// The guard leaves the plan's remaining hour for the failure diagnostics.
 	saved := publicApplyHangGuard
 	publicApplyHangGuard = 55 * time.Minute
 	t.Cleanup(func() { publicApplyHangGuard = saved })
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
-		if f.Client.evidenceTTL != observation.MaxEvidenceLifetime || f.Client.pricingTTL != observation.MaxPricingEvidenceLifetime {
-			t.Fatal("live timings must use the production evidence lifetimes", f.Client.evidenceTTL, f.Client.pricingTTL)
-		}
+		// The live CLI's evidence and price-quote lifetimes (the fixture picks
+		// them only when provider latency is on while it is built).
+		f.Client.evidenceTTL = observation.MaxEvidenceLifetime
+		f.Client.pricingTTL = observation.MaxPricingEvidenceLifetime
 		// Production paces Troubleshooter requests; the composite fake lifts it.
 		unpaced := sharedTroubleshooterPacer
 		sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
 		t.Cleanup(func() { sharedTroubleshooterPacer = unpaced })
 		began := time.Now()
 		stageBegan := began
-		if liveFrom != "" {
-			providerLatencyNanos.Store(0)
-			liveEmulationLatencyNanos.Store(0)
+		if liveFrom == "" {
+			providerLatencyNanos.Store(int64(liveCallLatency))
+			liveEmulationLatencyNanos.Store(int64(liveCallLatency))
 		}
 		publicApplyStageHook = func(stage string) {
 			now := time.Now()

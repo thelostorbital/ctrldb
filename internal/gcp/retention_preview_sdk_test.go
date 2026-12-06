@@ -136,9 +136,10 @@ func (p *retentionPreviewProvider) RoundTrip(r *http.Request) (*http.Response, e
 func runRetentionPreviewSDK(t *testing.T, count int, fault string) {
 	t.Helper()
 	now := time.Now().UTC()
-	// The deployment completed before its oldest backup (one every 6 hours):
-	// its buckets predate every object.
-	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", now.Add(-40*time.Hour-time.Duration(count)*6*time.Hour).Format(time.RFC3339Nano))
+	// The deployment completed 40 hours ago: its buckets predate every object.
+	// Backups are 6 hours apart, closer when many must fit in 36 hours.
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", now.Add(-40*time.Hour).Format(time.RFC3339Nano))
+	spacing := min(6*time.Hour, 36*time.Hour/time.Duration(count))
 	dir, op, _ := retentionRecordsFixture(t)
 	records, err := readRetentionRecords(dir, op, now)
 	if err != nil {
@@ -184,7 +185,7 @@ func runRetentionPreviewSDK(t *testing.T, count int, fault string) {
 	prefix := records.prefix
 	var names []string
 	for i := range count {
-		start := now.Add(time.Duration(i-count) * 6 * time.Hour).Truncate(time.Second)
+		start := now.Add(time.Duration(i-count) * spacing).Truncate(time.Second)
 		oid := bson.NewObjectIDFromTimestamp(start)
 		var m retentionPBMMetadata
 		m.Type, m.OPID, m.Name, m.Compression, m.Size, m.Uncompressed = "logical", oid.Hex(), "ctrldb-"+oid.Hex(), "s2", 4096, 8192

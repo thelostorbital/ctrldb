@@ -42,8 +42,22 @@ func refusalStage(stage string, cause error) string {
 	if errors.As(cause, &inner) {
 		return stage + " > " + inner.stage
 	}
+	var staged stagedError
+	if errors.As(cause, &staged) {
+		return stage + " > " + staged.stage
+	}
 	return stage
 }
+
+// stagedError carries the fixed name of the check that refused without
+// changing the wrapped error's text, for errors whose text callers rely on.
+type stagedError struct {
+	err   error
+	stage string
+}
+
+func (e stagedError) Error() string { return e.err.Error() }
+func (e stagedError) Unwrap() error { return e.err }
 
 // This private transport target is not an approval. Its caller must first hold
 // continuous ownership, durably record the attempt, and revalidate the original

@@ -162,7 +162,10 @@ func observeGrowthProtection(ctx context.Context, source *diskGrowthSource, cloc
 		return fail(4)
 	}
 	access, err := read(ctx, source.inputs.Account, request)
-	if err != nil || !current() || access.ObservedAt().Before(started) || !access.MatchesConfiguration(request, source.inputs.Account, previous) {
+	if err != nil {
+		return diskGrowthProtection{}, refusalError{errGrowthProtection, refusalStage("protection step 5", err)}
+	}
+	if !current() || access.ObservedAt().Before(started) || !access.MatchesConfiguration(request, source.inputs.Account, previous) {
 		return fail(5)
 	}
 	if access.ValidUntil().Before(until) {

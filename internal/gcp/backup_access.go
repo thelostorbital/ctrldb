@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -222,29 +223,29 @@ func normalizeBackupConfiguration(o BackupConfigurationObservation, at time.Time
 // configuration reads. The outer TTL includes both reads and every evaluation.
 func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account string, r BackupConfigurationRequest) (BackupAccessObservation, error) {
 	if client == nil || client.boundary == nil || client.clock == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
-		return BackupAccessObservation{}, errBackupDeny
+		return BackupAccessObservation{}, backupAccessStep(1, errBackupDeny)
 	}
 	binding, err := backupConfigurationRequestBinding(r)
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(2, err)
 	}
 	probes, err := backupAccessProbes(account, r)
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(3, err)
 	}
 	started := client.clock().UTC()
 	if started.IsZero() {
-		return BackupAccessObservation{}, errBackupDeny
+		return BackupAccessObservation{}, backupAccessStep(4, errBackupDeny)
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
 	before, err := client.ObserveBackupConfiguration(ctx, account, r)
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(5, err)
 	}
 	configuration, err := normalizeBackupConfiguration(before, started)
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(6, err)
 	}
 	type row struct {
 		Probe           backupAccessProbe
@@ -256,7 +257,7 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
 	access, err := client.prepareBackupAccessReader(ctx, common)
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(7, err)
 	}
 	err = runBackupAccessProbes(ctx, len(probes), func(ctx context.Context, index int) error {
 		probe := probes[index]
@@ -285,16 +286,16 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		return nil
 	})
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(8, err)
 	}
 	after, err := client.ObserveBackupConfiguration(ctx, account, r)
 	if err != nil {
-		return BackupAccessObservation{}, err
+		return BackupAccessObservation{}, backupAccessStep(9, err)
 	}
 	current, err := normalizeBackupConfiguration(after, started)
 	finished := client.clock().UTC()
 	if err != nil || configuration != current || ctx.Err() != nil || finished.Before(started) || !finished.Before(started.Add(client.evidenceTTL)) {
-		return BackupAccessObservation{}, errBackupDeny
+		return BackupAccessObservation{}, backupAccessStep(10, errBackupDeny)
 	}
 	data, err := json.Marshal(struct {
 		Configuration backupConfigurationSnapshot
@@ -305,7 +306,7 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		ObservedAt    time.Time
 	}{configuration, binding, account, started.Add(client.evidenceTTL), rows, started})
 	if err != nil {
-		return BackupAccessObservation{}, errBackupDeny
+		return BackupAccessObservation{}, backupAccessStep(11, errBackupDeny)
 	}
 	return BackupAccessObservation{data: data, hash: backupHash(data), requestSHA256: binding, account: account, observedAt: started, validUntil: started.Add(client.evidenceTTL)}, nil
 }
@@ -344,4 +345,11 @@ func runBackupAccessProbes(ctx context.Context, count int, read func(context.Con
 		return firstErr
 	}
 	return ctx.Err()
+}
+
+// backupAccessStep names, by number, which part of a backup access
+// observation refused (fixed text), nesting a named cause. The error's text
+// and identity are unchanged; only refusalStage reads the name.
+func backupAccessStep(step int, err error) error {
+	return stagedError{err, refusalStage(fmt.Sprintf("backup access step %d", step), err)}
 }

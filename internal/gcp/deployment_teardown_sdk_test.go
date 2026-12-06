@@ -224,7 +224,8 @@ func (p *teardownSDKProvider) settle(now time.Time) {
 }
 
 func (p *teardownSDKProvider) policy(base map[string]any) map[string]any {
-	policy := map[string]any{"bindings": []any{}}
+	// A real project policy always keeps other bindings (at least an owner).
+	policy := map[string]any{"bindings": []any{map[string]any{"role": "roles/owner", "members": []any{"user:" + p.account}}}}
 	for k, v := range base {
 		policy[k] = v
 	}

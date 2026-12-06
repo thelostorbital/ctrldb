@@ -89,10 +89,12 @@ type TeardownReview struct {
 
 var (
 	teardownOperationID = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
-	teardownStepID      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
-	teardownProjectNum  = regexp.MustCompile(`^[1-9][0-9]{5,18}$`)
-	teardownSHA256      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	teardownLocation    = regexp.MustCompile(`^[a-z]+-[a-z]+[0-9]+(-[a-z])?$`)
+	// Apply step IDs; alert policy steps carry the check slug, which uses
+	// underscores (monitoring-policy-backup_missed).
+	teardownStepID     = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,62}$`)
+	teardownProjectNum = regexp.MustCompile(`^[1-9][0-9]{5,18}$`)
+	teardownSHA256     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	teardownLocation   = regexp.MustCompile(`^[a-z]+-[a-z]+[0-9]+(-[a-z])?$`)
 )
 
 // ParseTeardownReview accepts only canonical bytes of a complete review in

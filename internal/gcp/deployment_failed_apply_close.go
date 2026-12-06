@@ -75,9 +75,12 @@ func failedApplyLastLock(directory control.StateDirectory, apply string) (contro
 			continue
 		}
 		raw, err := directory.ReadRecord(entry.Name(), control.MaxEnvelopeBytes)
+		// The exact shapes the lock store writes (deployment_lock_journal.go,
+		// deployment_lock_store.go); decoding is strict.
 		var intent struct {
-			Schema string
-			Target sdkDeploymentLockInsertTarget
+			Schema                 string
+			Target                 sdkDeploymentLockInsertTarget
+			IntendedAt, ValidUntil time.Time
 		}
 		if err != nil || decodeVersionJSON(raw, &intent) != nil || intent.Schema != "DeploymentLockWriteIntentV1" || !intent.Target.valid() {
 			return fail("malformed lock write intent")
@@ -95,8 +98,10 @@ func failedApplyLastLock(directory control.StateDirectory, apply string) (contro
 			continue
 		}
 		var verified struct {
-			Schema     string
-			Descriptor control.ProviderObjectDescriptorV1
+			Schema      string
+			Observation json.RawMessage
+			Descriptor  control.ProviderObjectDescriptorV1
+			ValidUntil  time.Time
 		}
 		if err != nil || decodeVersionJSON(verification, &verified) != nil || verified.Schema != "DeploymentLockStoreVerificationV1" || verified.Descriptor.Generation == 0 {
 			return fail("malformed lock write verification")

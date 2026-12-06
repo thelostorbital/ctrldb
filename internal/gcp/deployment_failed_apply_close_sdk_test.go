@@ -86,9 +86,11 @@ func failApplyFixture(t *testing.T, s *diskGrowthSource, path string) control.Lo
 		IntendedAt, ValidUntil time.Time
 	}{"DeploymentLockWriteIntentV1", target, at, at.Add(time.Minute)})
 	growthSourceWrite(t, s.directory, prefix+".verification.json", struct {
-		Schema     string
-		Descriptor control.ProviderObjectDescriptorV1
-	}{"DeploymentLockStoreVerificationV1", control.ProviderObjectDescriptorV1{Generation: failedApplyLockGeneration, Size: d.Size, CRC32C: d.CRC32C, TimeCreated: created}})
+		Schema      string
+		Observation map[string]any
+		Descriptor  control.ProviderObjectDescriptorV1
+		ValidUntil  time.Time
+	}{"DeploymentLockStoreVerificationV1", map[string]any{"Schema": "DeploymentLockObservationV1"}, control.ProviderObjectDescriptorV1{Generation: failedApplyLockGeneration, Size: d.Size, CRC32C: d.CRC32C, TimeCreated: created}, at.Add(time.Minute)})
 	return held
 }
 

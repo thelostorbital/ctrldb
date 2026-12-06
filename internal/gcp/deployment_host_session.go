@@ -503,26 +503,102 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		return backupCustodyCheck{}, stagedStep("custody", 1, errDeploymentHostSession)
 	}
 	common := commandContext{account: s.access.inputs.Account, project: s.access.inputs.Project, projectNumber: p.backup.number, zone: s.access.inputs.Zone}
-	// The two buckets are read concurrently: each class is about six provider
-	// reads, and at live speed (about 1.5 s per read) the two classes read in
-	// sequence took the whole 20-second window (live-timings run a50ee1cb).
-	// Every read and comparison is unchanged; the window is unchanged.
+	// The two buckets are read concurrently, one step at a time: each class
+	// is about six provider reads, and at live speed (about 1.5 s per read)
+	// the two classes read in sequence took the whole 20-second window
+	// (live-timings run a50ee1cb). Both classes finish a step before either
+	// starts the next, so a rejection still stops every later read. Every read,
+	// comparison and the window are unchanged.
 	classes := []string{BackupHome, BackupDR}
-	parts := make([]json.RawMessage, len(classes))
-	errs := make([]error, len(classes))
-	var wg sync.WaitGroup
-	for i, class := range classes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			parts[i], errs[i] = s.observeCustodyClass(ctx, common, class)
-		}()
+	type classCheck struct {
+		settings json.RawMessage
+		request  BackupDenyRequest
+		digest   string
+		deny     BackupDenyObservation
+		tags     BackupTagObservation
 	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
+	checks := make([]classCheck, len(classes))
+	both := func(step func(string, *classCheck) error) error {
+		errs := make([]error, len(classes))
+		var wg sync.WaitGroup
+		for i, class := range classes {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = step(class, &checks[i])
+			}()
+		}
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	steps := []func(string, *classCheck) error{
+		func(class string, k *classCheck) error {
+			settings, err := p.readOriginalBackupBucket(ctx, common, class)
+			if err != nil {
+				return stagedStep("custody "+class, 2, err)
+			}
+			request, err := p.denyRequest(class, "")
+			if err != nil {
+				return stagedStep("custody "+class, 3, err)
+			}
+			k.settings, k.request = settings, request
+			return nil
+		},
+		func(class string, k *classCheck) error {
+			raw, err := c.readBackupBucketPolicy(ctx, common, p.backup.buckets[class].Identity.Name)
+			if err != nil {
+				return stagedStep("custody "+class, 4, err)
+			}
+			etag, digest, err := compareBackupIAM(raw, k.request)
+			if err != nil || etag != p.backup.iam[class] {
+				return stagedStep("custody "+class, 5, errDeploymentHostSession)
+			}
+			k.digest = digest
+			return nil
+		},
+		func(class string, k *classCheck) error {
+			policy, err := RenderBackupDenyPolicy(k.request)
+			if err != nil {
+				return stagedStep("custody "+class, 6, err)
+			}
+			raw, err := c.readCustodyDenyPolicy(ctx, common, k.request.PolicyID)
+			if err != nil {
+				return stagedStep("custody "+class, 7, err)
+			}
+			deny, err := policy.Compare(raw, p.backup.deny[class], c.clock().UTC())
+			if err != nil {
+				return stagedStep("custody "+class, 8, err)
+			}
+			k.deny = deny
+			return nil
+		},
+		func(class string, k *classCheck) error {
+			tags, err := c.observeBackupTags(ctx, common, k.request)
+			if err != nil {
+				return stagedStep("custody "+class, 9, err)
+			}
+			k.tags = tags
+			return nil
+		},
+	}
+	for _, step := range steps {
+		if err := both(step); err != nil {
 			return backupCustodyCheck{}, err
 		}
+	}
+	parts := make([]json.RawMessage, 0, len(classes))
+	for i, class := range classes {
+		k := checks[i]
+		part, _ := json.Marshal(struct {
+			Class, IAM, Deny, Tags string
+			Settings               json.RawMessage
+		}{class, k.digest, k.deny.PolicySHA256, k.tags.SHA256, k.settings})
+		parts = append(parts, part)
 	}
 	raw, _ := json.Marshal(parts)
 	if ctx.Err() != nil {
@@ -532,51 +608,6 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		return backupCustodyCheck{}, refusalError{errDeploymentHostSession, "custody step 11 (20-second window)"}
 	}
 	return backupCustodyCheck{digest: backupHash(raw), observedAt: started}, nil
-}
-
-// observeCustodyClass reads one backup bucket's settings, IAM policy, deny
-// policy and tags; the caller holds p.mu, which these reads do not take.
-func (s *deploymentHostSession) observeCustodyClass(ctx context.Context, common commandContext, class string) (json.RawMessage, error) {
-	p := s.access.p
-	c := p.owner.store.read
-	name := "custody " + class
-	settings, err := p.readOriginalBackupBucket(ctx, common, class)
-	if err != nil {
-		return nil, stagedStep(name, 2, err)
-	}
-	request, err := p.denyRequest(class, "")
-	if err != nil {
-		return nil, stagedStep(name, 3, err)
-	}
-	raw, err := c.readBackupBucketPolicy(ctx, common, p.backup.buckets[class].Identity.Name)
-	if err != nil {
-		return nil, stagedStep(name, 4, err)
-	}
-	etag, digest, err := compareBackupIAM(raw, request)
-	if err != nil || etag != p.backup.iam[class] {
-		return nil, stagedStep(name, 5, errDeploymentHostSession)
-	}
-	policy, err := RenderBackupDenyPolicy(request)
-	if err != nil {
-		return nil, stagedStep(name, 6, err)
-	}
-	raw, err = c.readCustodyDenyPolicy(ctx, common, request.PolicyID)
-	if err != nil {
-		return nil, stagedStep(name, 7, err)
-	}
-	deny, err := policy.Compare(raw, p.backup.deny[class], c.clock().UTC())
-	if err != nil {
-		return nil, stagedStep(name, 8, err)
-	}
-	tags, err := c.observeBackupTags(ctx, common, request)
-	if err != nil {
-		return nil, stagedStep(name, 9, err)
-	}
-	part, _ := json.Marshal(struct {
-		Class, IAM, Deny, Tags string
-		Settings               json.RawMessage
-	}{class, digest, deny.PolicySHA256, tags.SHA256, settings})
-	return part, nil
 }
 
 func (s *deploymentHostSession) observeStorage(ctx context.Context, request hostoperation.Request) (PBMProtectionObservation, error) {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,8 +26,11 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 			if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
 				t.Fatal("setup")
 			}
+			// The custody check reads both buckets concurrently; the
+			// fixture clock is advanced from inside a provider response.
+			var clockMu sync.Mutex
 			now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
-			c.clock = func() time.Time { return now }
+			c.clock = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
 			home, hb, hw := backupBucketFixture(t, BackupHome)
 			dr, db, dw := backupBucketFixture(t, BackupDR)
 			home.ProjectNumber, dr.ProjectNumber = "123456789", "123456789"
@@ -75,7 +79,10 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 			policyCalls := 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			var handlerMu sync.Mutex
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				handlerMu.Lock()
+				defer handlerMu.Unlock()
 				if policy, ok := bucketPolicies[req.URL.Path]; ok && req.URL.Host == "storage.googleapis.com" && req.Method == "GET" {
 					if armed && fault == "IAM drift" && req.URL.Path == "/storage/v1/b/"+hb.Identity.Name+"/iam" {
 						policy = strings.Replace(policy, `"CAE="`, `"CAI="`, 1)
@@ -141,7 +148,9 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 					raw = string(encoded)
 					ok = true
 					if fault == "expired" && strings.Contains(parent, db.Identity.Name) {
+						clockMu.Lock()
 						now = now.Add(20 * time.Second)
+						clockMu.Unlock()
 					}
 				} else if fault == "tag class" && req.URL.Path == "/v3/"+home.TagValueID {
 					raw = strings.ReplaceAll(raw, BackupHome, BackupDR)

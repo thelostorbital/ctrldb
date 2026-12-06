@@ -79,6 +79,11 @@ func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, er
 	if inspection, err := a.ReviewedHostInspection(); err == nil {
 		return releasedBinding{inspection.ApplyOperationID, inspection.ApplyApprovalSHA256, inspection.ProjectNumber, inspection.ApplyPlan, inspection.ApplyApprovedAt}, nil
 	}
+	// A reviewed close reopens the custody of a failed apply that never
+	// released its lock; it may only release that lock (deploymentLockStore).
+	if closure, err := a.ReviewedFailedApplyClose(); err == nil {
+		return releasedBinding{closure.ApplyOperationID, closure.ApplyApprovalSHA256, closure.ProjectNumber, closure.ApplyPlan, closure.ApplyApprovedAt}, nil
+	}
 	return releasedBinding{}, errReleasedDeploymentStorage
 }
 
@@ -138,7 +143,23 @@ func openReleasedDeploymentStorageWithBinding(c *ReadClient, a control.Deploymen
 	}
 	terminal, err := directory.ReadRecord(prefix+".deployment-terminal-result.json", 1<<20)
 	var completion DeploymentCompletion
-	if err != nil || json.Unmarshal(terminal, &completion) != nil || completion.Schema != "DeploymentCompletionV1" || completion.OperationID != applied.OperationID || completion.ReleasedSHA256 == "" {
+	_, closeErr := a.ReviewedFailedApplyClose()
+	_, teardownErr := a.ReviewedTeardown()
+	switch {
+	case closeErr == nil:
+		// The close is for an apply that never completed or released.
+		if err == nil {
+			return fail()
+		}
+		terminal = nil
+	case err != nil && teardownErr == nil:
+		// Teardown of a failed apply needs its recorded, verified closure.
+		closure, closeErr := readFailedApplyClosure(directory, applied.OperationID)
+		if closeErr != nil {
+			return fail()
+		}
+		terminal, _ = json.Marshal(closure)
+	case err != nil || json.Unmarshal(terminal, &completion) != nil || completion.Schema != "DeploymentCompletionV1" || completion.OperationID != applied.OperationID || completion.ReleasedSHA256 == "":
 		return fail()
 	}
 	info, err := os.Lstat(directory.Path())
@@ -175,7 +196,7 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 		return fail("release inputs")
 	}
 	at := s.read.clock().UTC()
-	if at.Before(s.last) || !a.ValidAt(at) || !s.journal.unchanged() || !leaseTransitionAdmitted(s.journal, a.Scope().OperationID, owned, next) {
+	if at.Before(s.last) || !a.ValidAt(at) || !s.journal.unchanged() || !s.transitionAdmitted(a, owned, next) {
 		return fail("terminal intent")
 	}
 	if _, err := a.ReviewedApplicationRotation(); err == nil {
@@ -297,4 +318,14 @@ func acquireReleasedDeploymentOwnership(ctx context.Context, s *releasedDeployme
 		return nil, err
 	}
 	return &releasedDeploymentOwnership{s, store, manager, binding}, nil
+}
+
+// transitionAdmitted admits the lock write of the current approval. A reviewed
+// close may only release the failed apply's lock after recording its intent:
+// it never acquires or renews. Every other workflow keeps its own rule.
+func (s *releasedDeploymentStorage) transitionAdmitted(a control.DeploymentApproval, owned *control.BootstrapLockHandleV2, next *control.LockRecordV2) bool {
+	if _, err := a.ReviewedFailedApplyClose(); err == nil {
+		return next == nil || owned == nil && next.State == control.LockStateReleased && failedApplyCloseAdmitted(s.journal, a.Scope().OperationID)
+	}
+	return leaseTransitionAdmitted(s.journal, a.Scope().OperationID, owned, next)
 }

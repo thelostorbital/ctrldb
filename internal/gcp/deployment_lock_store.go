@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 // A concrete production gate must prove original creation custody, unchanged
@@ -52,6 +53,11 @@ type deploymentLockStore struct {
 	original    control.BucketDescriptor
 	guardSHA256 string
 	owned       *control.BootstrapLockHandleV2
+	// closing is the failed apply's held lock that a reviewed close may
+	// release once closableAt has passed (its lease ended plus the margin).
+	// It never makes this store an owner and admits no renewal.
+	closing    *control.BootstrapLockHandleV2
+	closableAt time.Time
 	// ownedAccess is the guarded custody evidence of the write that produced
 	// owned, valid until ownedUntil; an immediate readback of that write reads
 	// the object again inside it instead of repeating the whole revalidation.
@@ -702,6 +708,20 @@ func deploymentLiveLockMatchesApproval(r control.LockRecordV2, a control.Deploym
 func (s *deploymentLockStore) transition(current deploymentLockObservation, generation uint64, next control.LockRecordV2, at time.Time) bool {
 	if !current.freshFor(s.approval, s.original, at) || (current.exists && generation != current.handle.Descriptor.Generation) || (!current.exists && generation != 0) {
 		return false
+	}
+	if s.owned == nil && s.closing != nil {
+		// A reviewed close releases exactly the failed apply's held record,
+		// unchanged since the review, only after its lease plus the margin.
+		if !current.exists || current.handle.Descriptor != s.closing.Descriptor || !bytes.Equal(current.handle.Bytes, s.closing.Bytes) || current.handle.Record.State != control.LockStateHeld || current.handle.Record.LeaseUntil == nil || s.closableAt.Before(current.handle.Record.LeaseUntil.Add(provision.FailedApplyCloseMargin)) || at.Before(s.closableAt) {
+			return false
+		}
+		expected, err := control.ReleasedLockRecordV2(current.handle.Record, next.CLIVersion)
+		if err != nil {
+			return false
+		}
+		left, _ := json.Marshal(expected)
+		right, _ := json.Marshal(next)
+		return bytes.Equal(left, right)
 	}
 	if s.owned == nil {
 		return next.State == control.LockStateHeld && (!current.exists || current.handle.Record.State == control.LockStateReleased) && next.Client != nil && next.Client.HeartbeatSequence == 1 && next.AcquiredAt != nil && next.HeartbeatAt != nil && next.AcquiredAt.Equal(*next.HeartbeatAt)

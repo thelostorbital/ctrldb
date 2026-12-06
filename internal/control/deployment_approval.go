@@ -24,6 +24,7 @@ type DeploymentApproval struct {
 	validatedSHA256 [sha256.Size]byte
 	reviewedPlan    provision.Plan
 	teardown        *provision.TeardownReview
+	closure         *provision.FailedApplyCloseReview
 	restore         *provision.RestoreReview
 	growth          *provision.DiskGrowthReview
 	maintenance     *provision.VMMaintenanceReview
@@ -146,6 +147,51 @@ func PrepareTeardownApproval(review []byte, operation, account, approvedHash, en
 	return DeploymentApproval{record: record, document: raw, validatedSHA256: sha256.Sum256(raw), teardown: &r}, nil
 }
 
+// PrepareFailedApplyCloseApproval binds consent to one exact, current review
+// of a failed disposable apply's closure, like a teardown approval: the full
+// review digest, environment and operation are typed back. It carries no cost
+// or storage consent and authorizes no deletion.
+func PrepareFailedApplyCloseApproval(review []byte, operation, account, approvedHash, environment string, at time.Time) (DeploymentApproval, error) {
+	fail := func() (DeploymentApproval, error) {
+		return DeploymentApproval{}, invalidBootstrapRecord("failed apply close approval binding")
+	}
+	r, err := provision.ParseFailedApplyCloseReview(review)
+	if err != nil {
+		return fail()
+	}
+	digest, err := r.SHA256()
+	if err != nil || !validUTC(at) || !r.ValidAt(at) || operation != r.OperationID || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != r.Account || approvedHash != digest || environment != r.Environment {
+		return fail()
+	}
+	stepsHash, err := hashJSON(r.Resources)
+	if err != nil {
+		return fail()
+	}
+	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.FailedApplyCloseWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "plan-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
+	record.ApprovalSHA256, err = hashJSON(record)
+	if err != nil {
+		return fail()
+	}
+	raw, err := json.Marshal(record)
+	if err != nil || len(raw) > MaxEnvelopeBytes {
+		return fail()
+	}
+	return DeploymentApproval{record: record, document: raw, validatedSHA256: sha256.Sum256(raw), closure: &r}, nil
+}
+
+// ReviewedFailedApplyClose returns the immutable close review validated at
+// approval.
+func (a DeploymentApproval) ReviewedFailedApplyClose() (provision.FailedApplyCloseReview, error) {
+	if a.record.WorkflowID != domain.FailedApplyCloseWorkflowID || a.closure == nil || !a.ValidAt(a.record.ApprovedAt) {
+		return provision.FailedApplyCloseReview{}, invalidBootstrapRecord("reviewed failed apply close changed")
+	}
+	raw, err := json.Marshal(*a.closure)
+	if err != nil || !bytes.Equal(raw, a.record.Plan) {
+		return provision.FailedApplyCloseReview{}, invalidBootstrapRecord("reviewed failed apply close changed")
+	}
+	return *a.closure, nil
+}
+
 // PrepareRestoreApproval binds one operator approval to an exact restore
 // review: its digest, the budget ceiling it states and its validity.
 func PrepareRestoreApproval(review []byte, operation, account, approvedHash, environment string, at time.Time) (DeploymentApproval, error) {
@@ -242,6 +288,16 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 			return fail()
 		}
 		return importPostReleaseApproval(expected, r.PlanID, raw, "restore-")
+	}
+	if r.WorkflowID == domain.FailedApplyCloseWorkflowID {
+		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
+			return fail()
+		}
+		expected, err := PrepareFailedApplyCloseApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		if err != nil || !bytes.Equal(expected.document, raw) {
+			return fail()
+		}
+		return expected, nil
 	}
 	if r.WorkflowID == domain.TeardownWorkflowID {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {

@@ -143,10 +143,25 @@ func (r TeardownReview) validate() error {
 	if len(r.Resources) == 0 || len(r.Resources) > 256 || r.Retained == nil {
 		return rejected("teardown review inventory incomplete")
 	}
+	if err := validateTeardownResources(r.Resources); err != nil {
+		return err
+	}
+	for _, kept := range r.Retained {
+		if kept.Name == "" || kept.Reason == "" {
+			return rejected("teardown review retained entry incomplete")
+		}
+	}
+	return nil
+}
+
+// validateTeardownResources requires resources in dependency order, each of a
+// supported kind, unique, located where its kind is, and every protection
+// change paired with the deletion of the same instance.
+func validateTeardownResources(resources []TeardownResource) error {
 	kinds := TeardownKinds()
 	last := -1
 	seen := map[string]bool{}
-	for _, resource := range r.Resources {
+	for _, resource := range resources {
 		rank := slices.Index(kinds, resource.Kind)
 		key := resource.Kind + "\x00" + resource.Name
 		located := slices.Contains([]string{"compute-address", "compute-router", "compute-subnetwork", "compute-instance-protection", "compute-instance", "compute-disk", "tag-binding"}, resource.Kind)
@@ -155,7 +170,7 @@ func (r TeardownReview) validate() error {
 		}
 		if resource.Kind == "compute-instance-protection" {
 			paired := false
-			for _, next := range r.Resources {
+			for _, next := range resources {
 				if next.Kind == "compute-instance" && next.Name == resource.Name && next.ID == resource.ID && next.Location == resource.Location && next.Created == resource.Created && resource.Created != "" {
 					paired = true
 				}
@@ -166,11 +181,6 @@ func (r TeardownReview) validate() error {
 		}
 		last = rank
 		seen[key] = true
-	}
-	for _, kept := range r.Retained {
-		if kept.Name == "" || kept.Reason == "" {
-			return rejected("teardown review retained entry incomplete")
-		}
 	}
 	return nil
 }

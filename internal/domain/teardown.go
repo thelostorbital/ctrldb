@@ -8,6 +8,11 @@ package domain
 // class and never selects the permanent control or audit buckets.
 const TeardownWorkflowID = "WF-TEARDOWN-01"
 
+// FailedApplyCloseWorkflowID identifies the reviewed closure of a failed
+// disposable apply: releasing its expired, held lock and recording what it
+// created. It never holds the lock and never deletes a resource.
+const FailedApplyCloseWorkflowID = "WF-CLOSE-FAILED-01"
+
 // RestoreWorkflowID identifies an isolated restore rehearsal of a completed
 // deployment. It creates, verifies and deletes only its own temporary target
 // and copy; it never writes the source deployment or its backups.

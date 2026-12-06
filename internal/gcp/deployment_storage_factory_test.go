@@ -31,6 +31,7 @@ type storageFactorySDKState struct {
 	GrowthCredential               *growthCredentialSDKFixture
 	GrowthResize                   *growthResizeSDKFixture
 	Teardown                       *teardownSDKFixture
+	FailedClose                    *teardownSDKFixture
 	MaintenancePower               *maintenancePowerSDKFixture
 	MaintenanceDirectory           string
 	MaintenanceCredentials         bool
@@ -428,7 +429,10 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if err != nil {
 				exit(95)
 			}
-			if record.State == control.LockStateReleased && state.Teardown != nil && previous != 0 {
+			if record.State == control.LockStateReleased && state.FailedClose != nil && previous != 0 {
+				failedCloseReleaseCheck(t, &state, request, record)
+				event = "failed-close-release"
+			} else if record.State == control.LockStateReleased && state.Teardown != nil && previous != 0 {
 				teardownControllerReleaseCheck(t, &state, request, record)
 				event = "teardown-release"
 			} else if record.State == control.LockStateReleased && state.InspectionDirectory != "" && previous != 0 {

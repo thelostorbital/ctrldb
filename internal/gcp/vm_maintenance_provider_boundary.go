@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -57,8 +58,38 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 		previous = now
 		return valid
 	}
-	cost, err := reads.cost(ctx, h, approved.workload, approved.running.Month)
-	if err != nil || !current() || !cost.current(h.basis, previous) {
+	// The three provider reads are independent, so they run at once (at live
+	// provider speed each takes minutes, and a restart repeats this check five
+	// times within its 45-minute limit). Each read finishes, so a refusal
+	// names the read that failed, not one cancelled by it; results are then
+	// checked in source order, as when read one by one.
+	var (
+		cost                             originalVMMaintenanceCost
+		recovery                         originalVMMaintenanceRecovery
+		compute                          originalVMMaintenanceCompute
+		stoppedSHA                       string
+		costErr, recoveryErr, computeErr error
+	)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		cost, costErr = reads.cost(ctx, h, approved.workload, approved.running.Month)
+	}()
+	go func() {
+		defer wg.Done()
+		recovery, recoveryErr = reads.recovery(ctx, h)
+	}()
+	go func() {
+		defer wg.Done()
+		if stopped {
+			stoppedSHA, computeErr = reads.stopped(ctx, h)
+		} else {
+			compute, computeErr = reads.compute(ctx, h)
+		}
+	}()
+	wg.Wait()
+	if costErr != nil || !current() || !cost.current(h.basis, previous) {
 		return fail(4)
 	}
 	comparison, err := compareOriginalVMMaintenanceApprovedCost(h, approval, running, retained, cost, previous)
@@ -68,9 +99,8 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	if cost.cost.ValidUntil.Before(until) {
 		until = cost.cost.ValidUntil
 	}
-	recovery, err := reads.recovery(ctx, h)
-	if err != nil {
-		return vmmaintenance.ProviderBoundary{}, refusalError{errVMMaintenanceAdmission, refusalStage("provider check step 6", err)}
+	if recoveryErr != nil {
+		return vmmaintenance.ProviderBoundary{}, refusalError{errVMMaintenanceAdmission, refusalStage("provider check step 6", recoveryErr)}
 	}
 	if !current() || recovery.observedAt.Before(started) || !recovery.current(h, previous) {
 		return fail(6)
@@ -78,17 +108,14 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	if recovery.validUntil.Before(until) {
 		until = recovery.validUntil
 	}
-	var compute originalVMMaintenanceCompute
 	computeSHA := ""
 	if stopped {
-		digest, err := reads.stopped(ctx, h)
-		if err != nil || !current() || !recovery.current(h, previous) {
+		if computeErr != nil || !current() || !recovery.current(h, previous) {
 			return fail(7)
 		}
-		computeSHA = digest
+		computeSHA = stoppedSHA
 	} else {
-		compute, err = reads.compute(ctx, h)
-		if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, previous) || !recovery.current(h, previous) {
+		if computeErr != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, previous) || !recovery.current(h, previous) {
 			return fail(8)
 		}
 		if compute.validUntil.Before(until) {

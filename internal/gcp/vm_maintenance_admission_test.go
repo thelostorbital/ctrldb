@@ -12,7 +12,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,8 +68,16 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		t.Fatal("original history", err)
 	}
 	clock := func() time.Time { return time.Now().UTC() }
+	// The provider check runs its reads concurrently, so stages are recorded
+	// under a lock.
+	var callsMu sync.Mutex
+	record := func(calls *[]string, stage string) {
+		callsMu.Lock()
+		defer callsMu.Unlock()
+		*calls = append(*calls, stage)
+	}
 	reads := func(calls *[]string) vmMaintenanceAdmissionReads {
-		mark := func(stage string) { *calls = append(*calls, stage) }
+		mark := func(stage string) { record(calls, stage) }
 		return vmMaintenanceAdmissionReads{
 			cost: func(_ context.Context, got *originalVMMaintenanceHistory, workload growthMonthlyWorkload, gotMonth time.Time) (originalVMMaintenanceCost, error) {
 				mark("cost")
@@ -103,7 +113,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 	if err != nil || marshalErr != nil || parseErr != nil || parsedProvider != provider ||
 		!provider.Matches(h.digest, approval.Scope().EnvelopeSHA256, b.recovery.digest, clock()) ||
 		provider.RecoveryRouteSHA256 != backupHash([]byte("current route")) || provider.ComputeSHA256 != backupHash([]byte("current instance")) ||
-		strings.Join(calls, ",") != "cost,recovery,compute" {
+		strings.Join(slices.Sorted(slices.Values(calls)), ",") != "compute,cost,recovery" {
 		t.Fatal("fresh provider boundary missing or attempted to reacquire the host gate", err, calls)
 	}
 	calls = nil
@@ -163,12 +173,12 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 				cancel()
 			case "price":
 				candidate.cost = func(context.Context, *originalVMMaintenanceHistory, growthMonthlyWorkload, time.Time) (originalVMMaintenanceCost, error) {
-					stages = append(stages, "cost")
+					record(&stages, "cost")
 					return originalVMMaintenanceCost{}, errors.New("pricing denied")
 				}
 			case "cost ceiling":
 				candidate.cost = func(context.Context, *originalVMMaintenanceHistory, growthMonthlyWorkload, time.Time) (originalVMMaintenanceCost, error) {
-					stages = append(stages, "cost")
+					record(&stages, "cost")
 					return syntheticMaintenancePriceChange(t, cost, 100, 10), nil
 				}
 			case "recovery":
@@ -187,7 +197,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 				}
 			case "credential":
 				candidate.host = func(context.Context) error {
-					stages = append(stages, "credential")
+					record(&stages, "credential")
 					return errors.New("issuance refused")
 				}
 			case "compute":
@@ -219,7 +229,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 					t.Fatal("foreign ledger fixture", err)
 				}
 				candidate.cost = func(context.Context, *originalVMMaintenanceHistory, growthMonthlyWorkload, time.Time) (originalVMMaintenanceCost, error) {
-					stages = append(stages, "cost")
+					record(&stages, "cost")
 					return cost, nil
 				}
 			case "stale approval":
@@ -258,8 +268,10 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 				if (fault == "canceled" || fault == "stale approval") && len(stages) != 0 {
 					t.Fatal("invalid provider boundary dispatched reads", fault, stages)
 				}
-				if fault == "cancel during recovery" && strings.Join(stages, ",") != "cost,recovery" {
-					t.Fatal("canceled provider boundary continued to compute", stages)
+				// Its three reads run at once, so a cancellation during one
+				// cannot stop the others from starting; it refuses the result.
+				if fault == "cancel during recovery" && strings.Join(slices.Sorted(slices.Values(stages)), ",") != "compute,cost,recovery" {
+					t.Fatal("canceled provider boundary read other than cost, recovery and compute", stages)
 				}
 			}
 		})

@@ -185,8 +185,11 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 		return refuse("object digests")
 	}
 	// The confirming read judges the host's window evidence when the first
-	// read established the route (owner decision 2026-12-05).
-	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, first.ObservedAt)
+	// read established the route (owner decision 2026-12-05): the first read
+	// judged it when the PITR byte receipt established it, so both use that
+	// moment (live restart d2250af0 refused the confirming read at route
+	// selection step 1 when it used the first read's start).
+	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, receipt.ObservedAt)
 	now := c.clock().UTC()
 	switch {
 	case err != nil:

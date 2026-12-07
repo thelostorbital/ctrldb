@@ -88,7 +88,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The isolated target's own resources, in front of the backups.
-		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket}
+		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket, account: f.Options.Approval.Scope().Account}
 		c.googleIdentity.base = targetProvider
 		// The prerequisite identities (application and backup policy) exist
 		// before planning: the operator provides them, so the provider lists

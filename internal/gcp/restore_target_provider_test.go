@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -31,11 +32,80 @@ type restoreTargetProvider struct {
 	home    *restoreReviewProvider
 	bucket  string
 
+	account string // the operator, the user of every compute operation
+
 	mu      sync.Mutex
 	created map[string]any            // the copy bucket while it exists
 	objects map[string]map[string]any // copy bucket objects by name
 	policy  map[string]any
 	changes []string
+	// compute holds the target's compute resources by path (by ID and by
+	// name), and the operations they produced by path.
+	compute    map[string]map[string]any
+	operations map[string]map[string]any
+	gone       map[string]bool // deleted compute resource paths
+	nextID     int
+}
+
+var restoreComputeInsert = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)/(firewalls|addresses|disks|instances)$`)
+
+// computeInsert creates one target compute resource from its submitted body
+// and answers with the finished insert operation, as Compute Engine does.
+func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int, any) {
+	var body map[string]any
+	if json.NewDecoder(r.Body).Decode(&body) != nil || m[1] != p.project {
+		return 400, compositeGoogleError(400, "unexpected compute insertion")
+	}
+	name, _ := body["name"].(string)
+	scope, collection := m[2], m[3]
+	base := "https://www.googleapis.com/compute/v1/projects/" + p.project + "/" + scope
+	if p.compute == nil {
+		p.compute, p.operations = map[string]map[string]any{}, map[string]map[string]any{}
+	}
+	prefix := "/compute/v1/projects/" + p.project + "/" + scope + "/" + collection + "/"
+	if name == "" || p.compute[prefix+name] != nil {
+		return 409, compositeGoogleError(409, "already exists")
+	}
+	p.nextID++
+	id := fmt.Sprint(7300000000000000000 + p.nextID)
+	now := time.Now().UTC().Format(restoreTargetTime)
+	body["kind"], body["id"], body["selfLink"], body["creationTimestamp"] = map[string]string{"firewalls": "compute#firewall", "addresses": "compute#address", "disks": "compute#disk", "instances": "compute#instance"}[collection], id, base+"/"+collection+"/"+name, now
+	switch {
+	case strings.HasPrefix(scope, "zones/"):
+		body["zone"] = base
+	case strings.HasPrefix(scope, "regions/"):
+		body["region"] = base
+	}
+	if collection == "instances" {
+		body["status"] = "RUNNING"
+	}
+	if collection == "disks" {
+		body["status"] = "READY"
+	}
+	p.compute[prefix+id], p.compute[prefix+name] = body, body
+	op := p.computeOperation(scope, base, collection, name, id, "insert", r.URL.Query().Get("requestId"))
+	p.changes = append(p.changes, "create "+collection+" "+name)
+	return 200, op
+}
+
+func (p *restoreTargetProvider) computeOperation(scope, base, collection, name, id, kind, request string) map[string]any {
+	p.nextID++
+	now := time.Now().UTC().Format(restoreTargetTime)
+	opName := fmt.Sprintf("operation-restore-%d", p.nextID)
+	op := map[string]any{"kind": "compute#operation", "id": fmt.Sprint(7400000000000000000 + p.nextID), "name": opName, "selfLink": base + "/operations/" + opName,
+		"targetId": id, "targetLink": base + "/" + collection + "/" + name, "operationType": kind, "status": "DONE", "progress": 100,
+		"user": p.account, "insertTime": now, "startTime": now, "endTime": now}
+	if request != "" {
+		op["clientOperationId"] = request
+	}
+	switch {
+	case strings.HasPrefix(scope, "zones/"):
+		op["zone"] = base
+	case strings.HasPrefix(scope, "regions/"):
+		op["region"] = base
+	}
+	p.operations["/compute/v1/projects/"+p.project+"/"+scope+"/operations/"+opName] = op
+	return op
 }
 
 func (p *restoreTargetProvider) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -149,6 +219,31 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 			return respond(200, map[string]any{"kind": "storage#rewriteResponse", "done": true, "totalBytesRewritten": o.Size, "objectSize": o.Size, "resource": copied})
 		}
 		return respond(404, compositeGoogleError(404, "no such source generation"))
+	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && restoreComputeInsert.MatchString(path):
+		return respond(p.computeInsert(r, restoreComputeInsert.FindStringSubmatch(path)))
+	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && p.operations[path] != nil:
+		return respond(200, p.operations[path])
+	case r.URL.Host == "compute.googleapis.com" && p.compute[path] != nil:
+		resource := p.compute[path]
+		switch r.Method {
+		case http.MethodGet:
+			return respond(200, compositeProject(resource, r.URL.Query().Get("fields")))
+		case http.MethodDelete:
+			id, name := fmt.Sprint(resource["id"]), fmt.Sprint(resource["name"])
+			collection := path[:strings.LastIndex(path, "/")]
+			scope := strings.TrimPrefix(collection[:strings.LastIndex(collection, "/")], "/compute/v1/projects/"+p.project+"/")
+			base := "https://www.googleapis.com/compute/v1/projects/" + p.project + "/" + scope
+			delete(p.compute, collection+"/"+id)
+			delete(p.compute, collection+"/"+name)
+			if p.gone == nil {
+				p.gone = map[string]bool{}
+			}
+			p.gone[collection+"/"+id], p.gone[collection+"/"+name] = true, true
+			p.changes = append(p.changes, "delete "+collection[strings.LastIndex(collection, "/")+1:]+" "+name)
+			return respond(200, p.computeOperation(scope, base, collection[strings.LastIndex(collection, "/")+1:], name, id, "delete", r.URL.Query().Get("requestId")))
+		}
+	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && p.gone[path]:
+		return respond(404, compositeGoogleError(404, "resource not found"))
 	case r.URL.Host == "iam.googleapis.com" && r.Method == http.MethodDelete && strings.HasPrefix(path, "/v1/projects/-/serviceAccounts/"):
 		if err := p.deleteIdentity(strings.TrimPrefix(path, "/v1/projects/-/serviceAccounts/")); err != nil {
 			return respond(404, compositeGoogleError(404, err.Error()))

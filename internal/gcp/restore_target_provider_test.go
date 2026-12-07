@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +53,7 @@ type restoreTargetProvider struct {
 	operations map[string]map[string]any
 	gone       map[string]bool           // deleted compute resource paths
 	roles      map[string]map[string]any // the target's custom roles by path
+	serial     map[string]string         // first-boot serial output by VM ID
 	nextID     int
 }
 
@@ -311,6 +313,9 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 			p.changes = append(p.changes, "delete role "+path)
 			return respond(200, role)
 		}
+	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && strings.HasSuffix(path, "/serialPort") && p.serial[path[strings.LastIndex(strings.TrimSuffix(path, "/serialPort"), "/")+1:len(path)-len("/serialPort")]] != "":
+		contents := p.serial[path[strings.LastIndex(strings.TrimSuffix(path, "/serialPort"), "/")+1:len(path)-len("/serialPort")]]
+		return respond(200, compositeProject(map[string]any{"kind": "compute#serialPortOutput", "contents": contents, "start": "0", "next": strconv.Itoa(len(contents))}, r.URL.Query().Get("fields")))
 	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && p.operations[path] != nil:
 		return respond(200, p.operations[path])
 	case r.URL.Host == "compute.googleapis.com" && p.compute[path] != nil:
@@ -449,7 +454,13 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 	}
 	defer unlock()
 	key := filepath.Join(p.sdk, "responses", "projects_get-iam-policy_"+p.project)
-	raw, err := os.ReadFile(key)
+	// The current policy is the one last served: a scripted sequence answers
+	// "<key>.<count>", otherwise the plain key.
+	served := key
+	if count, err := os.ReadFile(key + ".count"); err == nil {
+		served = key + "." + strings.TrimSpace(string(count))
+	}
+	raw, err := os.ReadFile(served)
 	var current map[string]any
 	if err != nil || json.Unmarshal(raw, &current) != nil {
 		return nil, fmt.Errorf("project policy unavailable")
@@ -462,6 +473,14 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 	written, err := json.Marshal(policy)
 	if err != nil || os.WriteFile(key, written, 0600) != nil {
 		return nil, fmt.Errorf("project policy write")
+	}
+	// The written policy replaces any scripted sequence for later reads.
+	sequence, _ := filepath.Glob(key + ".*")
+	for _, file := range sequence {
+		suffix := strings.TrimPrefix(file, key+".")
+		if suffix == "count" || strings.Trim(suffix, "0123456789") == "" {
+			_ = os.Remove(file)
+		}
 	}
 	// Every projection the fixture published keeps its own fields.
 	projections, _ := filepath.Glob(key + ".*")
@@ -481,4 +500,14 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 	}
 	p.changes = append(p.changes, "set project policy")
 	return policy, nil
+}
+
+// publishSerial sets a target VM's first-boot serial output.
+func (p *restoreTargetProvider) publishSerial(id, contents string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.serial == nil {
+		p.serial = map[string]string{}
+	}
+	p.serial[id] = contents
 }

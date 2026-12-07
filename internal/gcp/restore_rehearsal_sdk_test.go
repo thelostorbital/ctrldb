@@ -195,7 +195,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 					if vm == nil {
 						t.Fatal("restore target VM missing")
 					}
-					waitHost = startRestoreTargetHost(t, f, inputs, vm, func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error {
+					waitHost = startRestoreTargetHost(t, f, targetProvider, inputs, vm, func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error {
 						return errors.New("restore session not yet served")
 					})
 				}
@@ -258,7 +258,7 @@ func (e *gcloudEmulation) handles(r *http.Request) bool {
 // at a loopback SSH server for that VM, and serves installation, volume,
 // runtime and enrollment before handing the session to peer. It returns a
 // wait for the host's end.
-func startRestoreTargetHost(t *testing.T, f deploymentApplySDKFixture, inputs provision.HostBootstrapInputs, vm map[string]any, peer deploymentApplySessionPeer) func() error {
+func startRestoreTargetHost(t *testing.T, f deploymentApplySDKFixture, provider *restoreTargetProvider, inputs provision.HostBootstrapInputs, vm map[string]any, peer deploymentApplySessionPeer) func() error {
 	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -299,6 +299,7 @@ func startRestoreTargetHost(t *testing.T, f deploymentApplySDKFixture, inputs pr
 	contents := string(record) + "\n"
 	serial, _ := json.Marshal(bootstrapSerialWire{contents, "0", strconv.Itoa(len(contents))})
 	scriptResponse(t, f.State.SDK, "compute_instances_get-serial-port-output_"+id, string(serial), 0)
+	provider.publishSerial(id, contents)
 	instance, _ := json.Marshal(bootstrapInstanceWire{id, inputs.Instance, created, "RUNNING"})
 	scriptResponse(t, f.State.SDK, "compute_instances_describe_"+id+"."+backupHash([]byte("--format=json(id,name,creationTimestamp,status)")), string(instance), 0)
 	nic, _ := vm["networkInterfaces"].([]any)[0].(map[string]any)

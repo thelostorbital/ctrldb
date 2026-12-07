@@ -21,7 +21,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -56,7 +55,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 			t.Fatal("restore source", err)
 		}
 		backups := &restoreReviewProvider{next: c.googleIdentity.base, bucket: source.source.Bucket, prefix: source.source.Prefix + "/", content: map[string][]byte{}}
-		addRestoreReviewBackups(backups, source.source.Prefix, c.clock().UTC())
+		_, baseLastWrite, _ := addRestoreReviewBackups(backups, source.source.Prefix, c.clock().UTC())
 		c.googleIdentity.base = backups
 		operation := "op-" + strings.Repeat("7", 16)
 		// The review's provider inventory for the derived isolated target.
@@ -195,9 +194,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 					if vm == nil {
 						t.Fatal("restore target VM missing")
 					}
-					waitHost = startRestoreTargetHost(t, f, targetProvider, inputs, vm, func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error {
-						return errors.New("restore session not yet served")
-					})
+					waitHost = startRestoreTargetHost(t, f, targetProvider, inputs, vm, restoreHostPeer(baseLastWrite))
 				}
 			},
 		})

@@ -493,6 +493,8 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 		return nil, fmt.Errorf("project policy unavailable")
 	}
 	if current["etag"] != policy["etag"] {
+		files, _ := filepath.Glob(key + "*")
+		p.t.Logf("restore target: project policy etag %v (from %s) differs from the written %v; files %v", current["etag"], filepath.Base(served), policy["etag"], files)
 		return nil, fmt.Errorf("concurrent policy change")
 	}
 	p.nextID++

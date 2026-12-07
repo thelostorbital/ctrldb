@@ -146,6 +146,22 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal("restore review", err)
 		}
+		// The reviewed boot image, as Compute Engine records it on the disk.
+		_, reviewedPlan, err := review.Target()
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests, err := restoreTargetRequests(reviewedPlan, review.CreatedAt)
+		if err != nil || requests.boot.ExpectedImage == nil {
+			t.Fatal("reviewed boot image", err)
+		}
+		var bootBody struct {
+			SourceImage string `json:"sourceImage"`
+		}
+		if json.Unmarshal(requests.boot.Body, &bootBody) != nil || bootBody.SourceImage == "" {
+			t.Fatal("reviewed boot source image")
+		}
+		targetProvider.images = map[string]string{bootBody.SourceImage: requests.boot.ExpectedImage.ID}
 		approval, err := control.PrepareRestoreApproval(encoded, operation, review.Account, summary.ReviewSHA256, review.Environment, c.clock().UTC())
 		if err != nil {
 			t.Fatal("restore approval", err)

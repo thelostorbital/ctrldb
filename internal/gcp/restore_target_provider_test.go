@@ -36,6 +36,8 @@ type restoreTargetProvider struct {
 	// names resolves "collection/ID" references (the original network and
 	// subnets) to names, as Compute Engine answers with name-based links.
 	names map[string]string
+	// images resolves a source image link to the image's numeric ID.
+	images map[string]string
 
 	mu      sync.Mutex
 	created map[string]any            // the copy bucket while it exists
@@ -83,8 +85,8 @@ func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int,
 	if image, ok := body["sourceImage"].(string); ok && body["sourceImageId"] == nil {
 		// Compute Engine records the image's numeric ID; read the image as
 		// the provider holds it.
-		id, err := p.imageID(r, image)
-		if err != nil {
+		id, ok := p.images[image]
+		if !ok {
 			return 400, compositeGoogleError(400, "source image unavailable")
 		}
 		body["sourceImageId"] = id
@@ -355,27 +357,4 @@ func (p *restoreTargetProvider) resolveLinks(body map[string]any) {
 			}
 		}
 	}
-}
-
-// imageID reads a source image from the next provider, with the request's own
-// credentials, and returns its numeric ID.
-func (p *restoreTargetProvider) imageID(r *http.Request, image string) (string, error) {
-	link := "https://compute.googleapis.com/compute/v1/" + strings.TrimPrefix(image, "https://www.googleapis.com/compute/v1/")
-	read, err := http.NewRequestWithContext(r.Context(), http.MethodGet, link, nil)
-	if err != nil {
-		return "", err
-	}
-	read.Header.Set("Authorization", r.Header.Get("Authorization"))
-	response, err := p.next.RoundTrip(read)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = response.Body.Close() }()
-	var found struct {
-		ID json.Number `json:"id"`
-	}
-	if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&found) != nil || found.ID == "" {
-		return "", fmt.Errorf("image %s: status %d", image, response.StatusCode)
-	}
-	return found.ID.String(), nil
 }

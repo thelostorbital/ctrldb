@@ -64,8 +64,15 @@ func maintenanceCurrentMetadata(snapshot growthStorageSnapshot, target growthSto
 func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVMMaintenanceHistory, input hostoperation.PITRVerificationInput,
 	receipt hostoperation.PITRByteVerification, established time.Time, clock func() time.Time, ttl time.Duration, read maintenanceCurrentRouteReads) (CurrentVMMaintenanceRouteObservation, error) {
 	// Refusals are numbered in source order ("step N"), fixed text only.
+	// lapsed names the bound that ended a current() check, so a refusal says
+	// whether evidence expired or a read did not match.
+	lapsed := ""
 	fail := func(step int) (CurrentVMMaintenanceRouteObservation, error) {
-		return CurrentVMMaintenanceRouteObservation{}, refusalError{errVMMaintenanceCurrentRouteRead, fmt.Sprintf("step %d", step)}
+		stage := fmt.Sprintf("step %d", step)
+		if lapsed != "" {
+			stage += " > " + lapsed
+		}
+		return CurrentVMMaintenanceRouteObservation{}, refusalError{errVMMaintenanceCurrentRouteRead, stage}
 	}
 	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
 		read.homeStorage == nil || read.homeMetadata == nil || read.drStorage == nil || read.drMetadata == nil {
@@ -111,9 +118,20 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	previous := started
 	current := func() bool {
 		now := clock().UTC()
-		ok := ctx.Err() == nil && !now.Before(previous) && now.Before(until) && h.current(now) && receipt.Matches(input, now)
+		switch {
+		case ctx.Err() != nil:
+			lapsed = "read deadline"
+		case now.Before(previous):
+			lapsed = "clock moved backwards"
+		case !now.Before(until):
+			lapsed = "evidence window ended"
+		case !h.current(now):
+			lapsed = "maintenance history no longer current"
+		case !receipt.Matches(input, now):
+			lapsed = "PITR byte receipt no longer current"
+		}
 		previous = now
-		return ok
+		return lapsed == ""
 	}
 	if !current() {
 		return fail(7)

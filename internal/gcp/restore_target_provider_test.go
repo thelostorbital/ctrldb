@@ -68,7 +68,7 @@ func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int,
 	}
 	p.nextID++
 	id := fmt.Sprint(7300000000000000000 + p.nextID)
-	now := time.Now().UTC().Format(restoreTargetTime)
+	now := operationTime()
 	body["kind"], body["id"], body["selfLink"], body["creationTimestamp"] = map[string]string{"firewalls": "compute#firewall", "addresses": "compute#address", "disks": "compute#disk", "instances": "compute#instance"}[collection], id, base+"/"+collection+"/"+name, now
 	switch {
 	case strings.HasPrefix(scope, "zones/"):
@@ -88,9 +88,18 @@ func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int,
 	return 200, op
 }
 
+// operationTime is a Compute Engine operation time: whole milliseconds, never
+// before the request arrived. It returns once that moment has passed, so the
+// caller's receipt time is after it, as network transit ensures live.
+func operationTime() string {
+	stamp := time.Now().UTC().Truncate(time.Millisecond).Add(time.Millisecond)
+	time.Sleep(time.Until(stamp) + time.Millisecond)
+	return stamp.Format(restoreTargetTime)
+}
+
 func (p *restoreTargetProvider) computeOperation(scope, base, collection, name, id, kind, request string) map[string]any {
 	p.nextID++
-	now := time.Now().UTC().Format(restoreTargetTime)
+	now := operationTime()
 	opName := fmt.Sprintf("operation-restore-%d", p.nextID)
 	op := map[string]any{"kind": "compute#operation", "id": fmt.Sprint(7400000000000000000 + p.nextID), "name": opName, "selfLink": base + "/operations/" + opName,
 		"targetId": id, "targetLink": base + "/" + collection + "/" + name, "operationType": kind, "status": "DONE", "progress": 100,

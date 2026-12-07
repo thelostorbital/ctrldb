@@ -423,3 +423,36 @@ func TestRestoreUnverifiedVMIsNotUnprotectedOrDeleted(t *testing.T) {
 		})
 	}
 }
+
+// A creation that was dispatched and answered, but whose answer does not
+// identify what it created, may have left a resource outside the cleanup
+// inventory: the rehearsal is marked uncertain so the lock stays held.
+func TestRestoreTargetMarksAnUnidentifiedCreationUncertain(t *testing.T) {
+	for _, step := range []string{"restore-identity", "restore-bucket", "restore-firewall", "restore-instance", "restore-read-role"} {
+		t.Run(step, func(t *testing.T) {
+			p, in := restoreCreateFixture(t)
+			ops := p.ops()
+			create := ops.create
+			ops.create = func(s string, i restoreInsert) ([]byte, time.Time, time.Time, error) {
+				raw, sent, received, err := create(s, i)
+				if s == step {
+					raw = []byte(`{}`)
+				}
+				return raw, sent, received, err
+			}
+			uncertain := 0
+			ops.uncertain = func() { uncertain++ }
+			_, err := createRestoreTarget(context.Background(), ops, in)
+			if !errors.Is(err, errRestoreCreate) || uncertain != 1 || p.creates[len(p.creates)-1] != step {
+				t.Fatal("unidentified creation not marked uncertain", err, uncertain, p.creates)
+			}
+		})
+	}
+	p, in := restoreCreateFixture(t)
+	ops := p.ops()
+	uncertain := 0
+	ops.uncertain = func() { uncertain++ }
+	if _, err := createRestoreTarget(context.Background(), ops, in); err != nil || uncertain != 0 {
+		t.Fatal("identified creations marked uncertain", err, uncertain)
+	}
+}

@@ -244,6 +244,7 @@ func (c *ReadClient) restoreOperations(ctx context.Context, approval control.Dep
 		},
 		record:    journal.write,
 		requestID: newMonitoringRequestID,
+		uncertain: uncertain,
 	}
 }
 

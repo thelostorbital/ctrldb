@@ -77,6 +77,18 @@ type restoreOperations struct {
 	record func(kind string, value any) error
 	// requestID returns a fresh idempotency identifier for one insertion.
 	requestID func() (string, error)
+	// uncertain marks the rehearsal ambiguous, keeping the lock held.
+	uncertain func()
+}
+
+// unidentified refuses a creation that was dispatched and answered but whose
+// answer does not identify what was created: it may exist outside the
+// cleanup inventory, so the target cannot be proven deleted.
+func (o restoreOperations) unidentified() error {
+	if o.uncertain != nil {
+		o.uncertain()
+	}
+	return errRestoreCreate
 }
 
 func (o restoreOperations) teardown() teardownOperations {
@@ -269,7 +281,7 @@ func (s *restoreTargetState) createIdentity(ops restoreOperations, in restoreCre
 	}
 	identity, err := parseProvisionedIdentity(raw, target)
 	if err != nil || identity.Email != in.account || !iamUniqueIDPattern.MatchString(identity.UniqueID) {
-		return errRestoreCreate
+		return ops.unidentified()
 	}
 	r := provision.TeardownResource{Kind: "service-account", Step: "restore-identity", Name: identity.Email, ID: identity.UniqueID}
 	// Inventory first: a created account stays deletable even if its
@@ -291,15 +303,18 @@ func (s *restoreTargetState) createBucket(ops restoreOperations, in restoreCreat
 	}
 	raw, _, _, err := ops.create("restore-bucket", restoreInsert{Storage: &target})
 	var reply restoreStorageReply
-	if err != nil || decodeProviderJSON(raw, &reply, false) != nil {
+	if err != nil {
 		return errRestoreCreate
+	}
+	if decodeProviderJSON(raw, &reply, false) != nil {
+		return ops.unidentified()
 	}
 	var created struct {
 		Name       string      `json:"name"`
 		Generation json.Number `json:"generation"`
 	}
 	if json.Unmarshal(reply.Created, &created) != nil || created.Name != target.Bucket || !teardownDecimalID.MatchString(created.Generation.String()) {
-		return errRestoreCreate
+		return ops.unidentified()
 	}
 	r := provision.TeardownResource{Kind: "bucket", Step: "restore-bucket", Name: created.Name, ID: created.Generation.String()}
 	s.Inventory = append(s.Inventory, r)
@@ -409,25 +424,25 @@ func (s *restoreTargetState) createCompute(ctx context.Context, ops restoreOpera
 	case insert.Firewall != nil:
 		v, err := parseFirewallSubmission(raw, *insert.Firewall, sent, received)
 		if err != nil {
-			return errRestoreCreate
+			return ops.unidentified()
 		}
 		resourceID, name = v.firewallID, v.firewallName
 	case insert.Address != nil:
 		v, err := parseAddressSubmission(raw, *insert.Address, sent, received)
 		if err != nil {
-			return errRestoreCreate
+			return ops.unidentified()
 		}
 		resourceID, name = v.addressID, v.addressName
 	case insert.Disk != nil:
 		v, err := parseDiskSubmission(raw, *insert.Disk, sent, received)
 		if err != nil {
-			return errRestoreCreate
+			return ops.unidentified()
 		}
 		resourceID, name = v.diskID, v.diskName
 	case insert.Instance != nil:
 		v, err := parseInstanceSubmission(raw, *insert.Instance, sent, received)
 		if err != nil {
-			return errRestoreCreate
+			return ops.unidentified()
 		}
 		resourceID, name = v.instanceID, v.instanceName
 	}
@@ -562,7 +577,7 @@ func (s *restoreTargetState) uploadBootstrap(ops restoreOperations, in restoreCr
 	}
 	observed, err := parseBootstrapObjectObservation(raw)
 	if err != nil || !observed.matches(target) {
-		return errRestoreCreate
+		return ops.unidentified()
 	}
 	return ops.record("restore-bootstrap-object-verified", struct {
 		Schema string
@@ -587,8 +602,11 @@ func (s *restoreTargetState) createRole(ops restoreOperations, in restoreCreateI
 		Deleted             bool     `json:"deleted"`
 	}
 	name := "projects/" + in.base.Project + "/roles/" + body.RoleID
-	if err != nil || json.Unmarshal(raw, &role) != nil || role.Name != name || role.Deleted || !sameStringSet(role.IncludedPermissions, body.Role.IncludedPermissions) {
+	if err != nil {
 		return errRestoreCreate
+	}
+	if json.Unmarshal(raw, &role) != nil || role.Name != name || role.Deleted || !sameStringSet(role.IncludedPermissions, body.Role.IncludedPermissions) {
+		return ops.unidentified()
 	}
 	r := provision.TeardownResource{Kind: "iam-role", Step: "restore-read-role", Name: name, ID: name}
 	s.Inventory = append(s.Inventory, r)
@@ -630,7 +648,7 @@ func (s *restoreTargetState) createBinding(ops restoreOperations, in restoreCrea
 	}
 	result, err := iamParseProjectPolicyResponse(raw)
 	if err != nil || result.Version != 3 || !iamEqualPolicyBindings(result, wanted) {
-		return errRestoreCreate
+		return ops.unidentified()
 	}
 	r := provision.TeardownResource{Kind: "project-binding", Step: "restore-read-binding", Name: binding.Role, ID: binding.Members[0]}
 	s.Inventory = append(s.Inventory, r)

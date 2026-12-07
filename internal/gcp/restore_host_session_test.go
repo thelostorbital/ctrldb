@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -64,6 +65,20 @@ func newRestoreGateFixture(t *testing.T) restoreGateFixture {
 	evidence, err := f.owner.Observe(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Each precondition of the gate's current authority, named on failure.
+	at := f.clock()
+	if !f.approval.ValidUntil().After(at) {
+		t.Fatal("fixture approval already expired", f.approval.ValidUntil(), at)
+	}
+	if !evidence.FreshAt(at) {
+		t.Fatal("fixture ownership evidence not fresh")
+	}
+	if !env.priorVerified("restore-install", "restore-volume", "restore-runtime", "restore-enrollment") {
+		t.Fatal("fixture stage records not verified")
+	}
+	if _, err := host.RenderProvisionedPBMStorage(cfg); err != nil {
+		t.Fatal("fixture configuration has no PBM storage", err)
 	}
 	return restoreGateFixture{s, hostRequest, evidence, env.journals, f.clock}
 }

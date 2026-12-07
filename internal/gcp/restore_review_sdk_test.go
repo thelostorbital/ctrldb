@@ -329,6 +329,12 @@ func scriptRestoreReviewInventory(t *testing.T, sdk string, c config.Provisionin
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The application identities the operator creates before planning.
+	applications, err := provision.ApplicationServiceAccounts(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts = append(accounts, applications...)
 	var identities []map[string]any
 	for i, account := range accounts {
 		identities = append(identities, map[string]any{"email": account, "projectId": c.Project(), "uniqueId": fmt.Sprintf("1%020d", i)})

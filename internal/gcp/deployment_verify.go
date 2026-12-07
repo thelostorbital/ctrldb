@@ -115,7 +115,8 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 	// The same recorded identities teardown would remove.
 	resources, _, err := readTeardownRecords(directory, operation, false)
 	if err != nil {
-		return fail("resource inventory")
+		// The inventory names the record it could not read.
+		return fail("resource inventory > " + strings.TrimPrefix(err.Error(), errTeardownInventory.Error()+": "))
 	}
 	for _, resource := range resources {
 		switch resource.Kind {
@@ -141,7 +142,7 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 		}
 	}
 	if len(r.firewalls) != 2 || len(r.tagBindings) != 2 {
-		return fail("resource inventory")
+		return fail(fmt.Sprintf("resource inventory > %d firewall rules and %d backup tag bindings recorded, want 2 and 2", len(r.firewalls), len(r.tagBindings)))
 	}
 	var plan struct {
 		Manifest json.RawMessage `json:"manifest"`

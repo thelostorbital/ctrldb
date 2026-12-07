@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -329,16 +328,6 @@ func scriptRestoreReviewInventory(t *testing.T, sdk string, c config.Provisionin
 	accounts, err := provision.PrerequisiteServiceAccounts(c)
 	if err != nil {
 		t.Fatal(err)
-	}
-	// The application identities the operator creates before planning.
-	applications, err := provision.ApplicationServiceAccounts(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, account := range applications {
-		if !slices.Contains(accounts, account) {
-			accounts = append(accounts, account)
-		}
 	}
 	var identities []map[string]any
 	for i, account := range accounts {

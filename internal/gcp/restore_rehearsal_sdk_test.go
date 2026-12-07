@@ -87,9 +87,10 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The application identities exist before planning: the operator
-		// creates them, so the provider lists them beside apply's own.
-		applications, err := provision.ApplicationServiceAccounts(configuration)
+		// The prerequisite identities (application and backup policy) exist
+		// before planning: the operator provides them, so the provider lists
+		// them beside apply's own.
+		applications, err := provision.PrerequisiteServiceAccounts(configuration)
 		if err != nil {
 			t.Fatal(err)
 		}

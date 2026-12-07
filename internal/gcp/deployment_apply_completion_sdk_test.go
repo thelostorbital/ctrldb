@@ -92,6 +92,9 @@ func completionSDKReply(t *testing.T, s *storageFactorySDKState, program string,
 				}
 			}
 			c.Descriptors = append(c.Descriptors, descriptor)
+			// The created descriptor carries its resource name, as the
+			// Monitoring API answers.
+			body["name"] = "projects/" + target.Project + "/metricDescriptors/" + descriptor.Type
 		case "alert-channel":
 			body["name"] = fmt.Sprintf("projects/%s/notificationChannels/%d", target.Project, 11001+len(c.Channels))
 			c.Channels = append(c.Channels, body)

@@ -25,6 +25,14 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		}
 		ctx := context.Background()
 		c := f.Client
+		// The host's backups in the home bucket, in front of the composite.
+		source, err := readRestoreSource(f.Options.Directory, result.Completion.OperationID)
+		if err != nil {
+			t.Fatal("restore source", err)
+		}
+		backups := &restoreReviewProvider{next: c.googleIdentity.base, bucket: source.source.Bucket, prefix: source.source.Prefix + "/", content: map[string][]byte{}}
+		addRestoreReviewBackups(backups, source.source.Prefix, c.clock().UTC())
+		c.googleIdentity.base = backups
 		operation := "op-" + strings.Repeat("7", 16)
 		encoded, summary, err := c.ReviewRestoreRehearsal(ctx, RestoreReviewOptions{Directory: f.Options.Directory, ApplyOperationID: result.Completion.OperationID, OperationID: operation})
 		if err != nil {

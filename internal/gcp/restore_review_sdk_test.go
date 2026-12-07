@@ -50,7 +50,8 @@ type restoreReviewProvider struct {
 
 func (p *restoreReviewProvider) RoundTrip(r *http.Request) (*http.Response, error) {
 	objects := "/storage/v1/b/" + p.bucket + "/o"
-	billing := r.URL.Host == "cloudbilling.googleapis.com"
+	// Without its own catalog pages the price catalog goes to the next provider.
+	billing := r.URL.Host == "cloudbilling.googleapis.com" && p.pages != nil
 	storage := r.URL.Host == "storage.googleapis.com" && (r.URL.Path == objects || strings.HasPrefix(r.URL.Path, objects+"/"))
 	if !billing && !storage {
 		// Reads: GET, IAM policy, permission and effective org-policy reads, and
@@ -299,20 +300,23 @@ func restoreReviewFixture(t *testing.T) restoreReviewSDKFixture {
 	scriptResponse(t, sdk, "compute_project-info_describe", projectBootFixture, 0)
 	scriptResponse(t, sdk, "compute_project-zonal-metadata_describe", `{"fingerprint":"YWJjZA==","zone":"`+zone+`"}`, 0)
 
-	// The home bucket: two completed backups, a newer failed one, their data
-	// and the oplog slices.
-	prefix := manifest.Spec.PBM.Prefix
+	provider := &restoreReviewProvider{next: client.googleIdentity.base, bucket: manifest.Spec.PBM.Bucket, prefix: manifest.Spec.PBM.Prefix + "/", content: map[string][]byte{}, pages: refreshedCostPages(t, parts)}
+	chosen, lastWrite, total := addRestoreReviewBackups(provider, manifest.Spec.PBM.Prefix, now)
+	client.googleIdentity.base = provider
+	return restoreReviewSDKFixture{client: client, provider: provider, directory: directory, approval: approval, target: target, operation: operation, chosen: chosen, lastWrite: lastWrite, copyBytes: total}
+}
+
+// addRestoreReviewBackups puts in the home bucket two completed backups, a
+// newer failed one, their data and the oplog slices; it returns the newest
+// completed backup's metadata object, its last write and the bytes to copy.
+func addRestoreReviewBackups(provider *restoreReviewProvider, prefix string, now time.Time) (chosen RestoreObject, lastWrite uint32, total int64) {
 	created := now.Add(-2 * time.Hour).Truncate(time.Second)
-	provider := &restoreReviewProvider{next: client.googleIdentity.base, bucket: manifest.Spec.PBM.Bucket, prefix: prefix + "/", content: map[string][]byte{}, pages: refreshedCostPages(t, parts)}
 	add := func(name string, data []byte, generation int64, at time.Time) RestoreObject {
 		o := RestoreObject{Bucket: provider.bucket, Name: prefix + "/" + name, Size: fmt.Sprint(len(data)), CRC32C: restoreReviewCRC(data), Generation: fmt.Sprint(generation), TimeCreated: at.UTC()}
 		provider.objects = append(provider.objects, o)
 		provider.content[o.Name] = data
 		return o
 	}
-	var chosen RestoreObject
-	var lastWrite uint32
-	var total int64
 	for i, status := range []string{"done", "done", "error"} {
 		at := created.Add(time.Duration(i) * 30 * time.Minute)
 		oid := bson.NewObjectIDFromTimestamp(at)
@@ -331,8 +335,7 @@ func restoreReviewFixture(t *testing.T) restoreReviewSDKFixture {
 	add("pbmPitr/rs0/"+created.Format("20060102")+"/"+created.Format("150405")+".oplog.s2", oplog, 1790000000003000, created.Add(90*time.Minute))
 	total += int64(len(oplog))
 	sortRestoreObjects(provider.objects)
-	client.googleIdentity.base = provider
-	return restoreReviewSDKFixture{client: client, provider: provider, directory: directory, approval: approval, target: target, operation: operation, chosen: chosen, lastWrite: lastWrite, copyBytes: total}
+	return chosen, lastWrite, total
 }
 
 func sortRestoreObjects(objects []RestoreObject) {

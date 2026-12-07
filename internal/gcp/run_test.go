@@ -56,8 +56,11 @@ func scriptedHelperResponseIn(config string, args []string) (string, int, bool) 
 	// that share positional arguments, such as tag bindings of two buckets.
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "--parent=") {
-			if _, err := os.Stat(base + ".parent." + backupHash([]byte(arg))); err == nil {
-				base += ".parent." + backupHash([]byte(arg))
+			parent := base + ".parent." + backupHash([]byte(arg))
+			_, single := os.Stat(parent)
+			_, sequence := os.Stat(parent + ".1")
+			if single == nil || sequence == nil {
+				base = parent
 			}
 		}
 	}

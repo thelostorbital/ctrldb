@@ -80,39 +80,25 @@ type verifyRecords struct {
 	dr            DeploymentDRTransfer
 	monitoring    DeploymentMonitoring
 	completedAt   time.Time
-	firewalls     []verifyFirewall
-	tagBindings   []provision.TeardownResource
 }
 
-func readVerifyRecords(directory control.StateDirectory, operation string) (verifyRecords, error) {
-	fail := func(record string) (verifyRecords, error) {
-		return verifyRecords{}, verifyRefusal("records > " + record)
-	}
-	raw, err := directory.ReadRecord("deployment-approval-"+operation+".json", control.MaxEnvelopeBytes)
-	if err != nil {
-		return fail("apply approval")
-	}
-	approval, err := control.ParseDeploymentApproval(raw)
-	if err != nil || approval.WorkflowID() != domain.ProvisioningWorkflowID || approval.Scope().OperationID != operation {
-		return fail("apply approval")
+// verifyResources are apply's firewall rules and backup tag bindings, by the
+// identities apply recorded (the inventory teardown uses).
+type verifyResources struct {
+	firewalls   []verifyFirewall
+	tagBindings []provision.TeardownResource
+}
+
+func readVerifyResources(directory control.StateDirectory, operation string) (verifyResources, error) {
+	fail := func(record string) (verifyResources, error) {
+		return verifyResources{}, verifyRefusal("records > " + record)
 	}
 	read := func(name string, out any) bool {
 		raw, err := directory.ReadRecord(name, control.MaxEnvelopeBytes)
 		return err == nil && json.Unmarshal(raw, out) == nil
 	}
 	gate := "deployment-storage-admission-" + operation
-	var r verifyRecords
-	var terminal DeploymentCompletion
-	if !read(gate+".deployment-terminal-result.json", &terminal) || terminal.Schema != "DeploymentCompletionV1" || terminal.OperationID != operation {
-		return fail("terminal result (apply not completed)")
-	}
-	if !read(gate+".dr-transfer-created.json", &r.dr) {
-		return fail("DR copy job")
-	}
-	if !read(gate+".monitoring-installed.json", &r.monitoring) || r.monitoring.Schema != "DeploymentMonitoringV2" || !monitoringVMLabel.MatchString(r.monitoring.VM) {
-		return fail("monitoring")
-	}
-	// The same recorded identities teardown would remove.
+	var r verifyResources
 	resources, _, err := readTeardownRecords(directory, operation, false)
 	if err != nil {
 		// The inventory names the record it could not read.
@@ -144,6 +130,37 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 	if len(r.firewalls) != 2 || len(r.tagBindings) != 2 {
 		return fail(fmt.Sprintf("resource inventory > %d firewall rules and %d backup tag bindings recorded, want 2 and 2", len(r.firewalls), len(r.tagBindings)))
 	}
+	return r, nil
+}
+
+func readVerifyRecords(directory control.StateDirectory, operation string) (verifyRecords, error) {
+	fail := func(record string) (verifyRecords, error) {
+		return verifyRecords{}, verifyRefusal("records > " + record)
+	}
+	raw, err := directory.ReadRecord("deployment-approval-"+operation+".json", control.MaxEnvelopeBytes)
+	if err != nil {
+		return fail("apply approval")
+	}
+	approval, err := control.ParseDeploymentApproval(raw)
+	if err != nil || approval.WorkflowID() != domain.ProvisioningWorkflowID || approval.Scope().OperationID != operation {
+		return fail("apply approval")
+	}
+	read := func(name string, out any) bool {
+		raw, err := directory.ReadRecord(name, control.MaxEnvelopeBytes)
+		return err == nil && json.Unmarshal(raw, out) == nil
+	}
+	gate := "deployment-storage-admission-" + operation
+	var r verifyRecords
+	var terminal DeploymentCompletion
+	if !read(gate+".deployment-terminal-result.json", &terminal) || terminal.Schema != "DeploymentCompletionV1" || terminal.OperationID != operation {
+		return fail("terminal result (apply not completed)")
+	}
+	if !read(gate+".dr-transfer-created.json", &r.dr) {
+		return fail("DR copy job")
+	}
+	if !read(gate+".monitoring-installed.json", &r.monitoring) || r.monitoring.Schema != "DeploymentMonitoringV2" || !monitoringVMLabel.MatchString(r.monitoring.VM) {
+		return fail("monitoring")
+	}
 	var plan struct {
 		Manifest json.RawMessage `json:"manifest"`
 	}
@@ -171,6 +188,10 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 	// Verify observes the provider now; it never serves an earlier read.
 	ctx = withFreshReads(ctx)
 	records, err := readVerifyRecords(o.Directory, o.ApplyOperationID)
+	if err != nil {
+		return v, err
+	}
+	resources, err := readVerifyResources(o.Directory, o.ApplyOperationID)
 	if err != nil {
 		return v, err
 	}
@@ -229,7 +250,7 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 	v.Alerts = alertPoliciesCheck(records.monitoring.Policies, listed)
 	v.Firewalls = VerifyCheck{State: "verified", Detail: "both firewall rules apply created are present and unchanged"}
 	base := teardownTarget{Account: scope.Account, Project: scope.Project}
-	for _, firewall := range records.firewalls {
+	for _, firewall := range resources.firewalls {
 		target, err := teardownReadTarget(base, firewall.resource)
 		if err != nil {
 			return v, verifyRefusal("firewall target")
@@ -244,7 +265,7 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 		}
 	}
 	v.BackupTags = VerifyCheck{State: "verified", Detail: "the backup and DR buckets keep the tag bindings their deny policies depend on"}
-	for _, binding := range records.tagBindings {
+	for _, binding := range resources.tagBindings {
 		bucket, ok := verifyBindingBucket(binding)
 		if !ok {
 			return v, verifyRefusal("backup tag binding target")

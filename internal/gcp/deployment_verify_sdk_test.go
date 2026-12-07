@@ -199,7 +199,7 @@ func runDeploymentVerifySDK(t *testing.T, speed func(*testing.T)) {
 			speed(t)
 		}
 		c := f.Client
-		records, err := readVerifyRecords(f.Options.Directory, result.Completion.OperationID)
+		records, err := readVerifyResources(f.Options.Directory, result.Completion.OperationID)
 		if err != nil {
 			t.Fatal("apply records", err)
 		}

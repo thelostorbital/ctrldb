@@ -89,6 +89,20 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		}
 		// The isolated target's own resources, in front of the backups.
 		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket, account: f.Options.Approval.Scope().Account}
+		// Apply's network and subnets, which the target names by ID.
+		resources, _, err := readTeardownRecords(f.Options.Directory, result.Completion.OperationID, false)
+		if err != nil {
+			t.Fatal("apply inventory", err)
+		}
+		targetProvider.names = map[string]string{}
+		for _, r := range resources {
+			switch r.Kind {
+			case "compute-network":
+				targetProvider.names["networks/"+r.ID] = r.Name
+			case "compute-subnetwork":
+				targetProvider.names["subnetworks/"+r.ID] = r.Name
+			}
+		}
 		c.googleIdentity.base = targetProvider
 		t.Log("restore target address", target.Configuration.PrivateAddress(), "subnet", target.Subnet, target.Configuration.Subnet())
 		// The prerequisite identities (application and backup policy) exist

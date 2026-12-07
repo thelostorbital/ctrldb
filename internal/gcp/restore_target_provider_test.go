@@ -33,6 +33,9 @@ type restoreTargetProvider struct {
 	bucket  string
 
 	account string // the operator, the user of every compute operation
+	// names resolves "collection/ID" references (the original network and
+	// subnets) to names, as Compute Engine answers with name-based links.
+	names map[string]string
 
 	mu      sync.Mutex
 	created map[string]any            // the copy bucket while it exists
@@ -76,6 +79,7 @@ func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int,
 	case strings.HasPrefix(scope, "regions/"):
 		body["region"] = base
 	}
+	p.resolveLinks(body)
 	if collection == "instances" {
 		body["status"] = "RUNNING"
 	}
@@ -293,4 +297,53 @@ func (p *restoreTargetProvider) deleteIdentity(escaped string) error {
 		return err
 	}
 	return os.WriteFile(p.state, raw, 0600)
+}
+
+// computeLink is a Compute Engine reference as the API answers it: a full
+// URL naming the resource, for a request that named it by path or by ID.
+func (p *restoreTargetProvider) computeLink(ref string) string {
+	path := strings.TrimPrefix(ref, "https://www.googleapis.com/compute/v1/")
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 {
+		return ref
+	}
+	last, collection := parts[len(parts)-1], parts[len(parts)-2]
+	if name, ok := p.names[collection+"/"+last]; ok {
+		parts[len(parts)-1] = name
+	} else if resource := p.compute["/compute/v1/"+path]; resource != nil {
+		parts[len(parts)-1] = fmt.Sprint(resource["name"])
+	}
+	return "https://www.googleapis.com/compute/v1/" + strings.Join(parts, "/")
+}
+
+// resolveLinks rewrites a created resource's network, subnetwork and disk
+// references to the API's name-based form, and derives a disk's
+// sourceImageId from an image named by ID.
+func (p *restoreTargetProvider) resolveLinks(body map[string]any) {
+	for _, key := range []string{"network", "subnetwork"} {
+		if ref, ok := body[key].(string); ok {
+			body[key] = p.computeLink(ref)
+		}
+	}
+	if image, ok := body["sourceImage"].(string); ok {
+		if id := image[strings.LastIndex(image, "/")+1:]; teardownDecimalID.MatchString(id) {
+			body["sourceImageId"] = id
+		}
+	}
+	if nics, ok := body["networkInterfaces"].([]any); ok {
+		for _, nic := range nics {
+			if n, ok := nic.(map[string]any); ok {
+				p.resolveLinks(n)
+			}
+		}
+	}
+	if disks, ok := body["disks"].([]any); ok {
+		for _, disk := range disks {
+			if d, ok := disk.(map[string]any); ok {
+				if ref, ok := d["source"].(string); ok {
+					d["source"] = p.computeLink(ref)
+				}
+			}
+		}
+	}
 }

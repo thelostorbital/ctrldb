@@ -35,7 +35,8 @@ type restoreGateFixture struct {
 func newRestoreGateFixture(t *testing.T) restoreGateFixture {
 	t.Helper()
 	f := newMaintenanceSessionFixture(t)
-	request, _ := escrowMetadataFixture(t)
+	pinned, _, _, _, _, _ := pbmProtectionFixture(t)
+	cfg := pinned.Home.Configuration
 	path, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil || os.Chmod(path, 0700) != nil {
 		t.Fatal("private directory")
@@ -48,7 +49,7 @@ func newRestoreGateFixture(t *testing.T) restoreGateFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &restoreHostEnvironment{read: &ReadClient{clock: f.clock}, approval: f.approval, configuration: request.Configuration, directory: dir,
+	env := &restoreHostEnvironment{read: &ReadClient{clock: f.clock}, approval: f.approval, configuration: cfg, directory: dir,
 		review:   provision.RestoreReview{Source: provision.RestoreSource{Member: "source.example.internal:27017"}, Backup: provision.RestoreBackup{Name: "ctrldb-" + bson.NewObjectID().Hex()}},
 		verified: map[string][]byte{}, journals: map[string]*deploymentWriteJournalFiles{}}
 	for _, stage := range []string{"restore-install", "restore-volume", "restore-runtime", "restore-enrollment"} {
@@ -59,7 +60,6 @@ func newRestoreGateFixture(t *testing.T) restoreGateFixture {
 		env.journals[stage], env.verified[stage] = j, j.records["verified"].data
 	}
 	now := f.clock()
-	cfg := request.Configuration
 	hostRequest := hostoperation.Request{OperationID: "op-" + strings.Repeat("1", 16), Project: cfg.Project(), Zone: cfg.Zone(), InstanceID: "1234567890123", ManifestSHA256: strings.Repeat("a", 64), ExpiresAt: now.Add(20 * time.Minute).Truncate(time.Second)}
 	s := &restoreHostSession{env: env, request: &hostRequest, issued: map[string][]byte{}, verified: map[string][]byte{}, until: now.Add(10 * time.Minute)}
 	evidence, err := f.owner.Observe(context.Background())

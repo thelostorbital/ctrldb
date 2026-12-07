@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -334,7 +335,11 @@ func scriptRestoreReviewInventory(t *testing.T, sdk string, c config.Provisionin
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts = append(accounts, applications...)
+	for _, account := range applications {
+		if !slices.Contains(accounts, account) {
+			accounts = append(accounts, account)
+		}
+	}
 	var identities []map[string]any
 	for i, account := range accounts {
 		identities = append(identities, map[string]any{"email": account, "projectId": c.Project(), "uniqueId": fmt.Sprintf("1%020d", i)})

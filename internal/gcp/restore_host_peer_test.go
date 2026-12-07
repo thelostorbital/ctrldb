@@ -140,7 +140,10 @@ func restoreHostPeer(lastWrite uint32) deploymentApplySessionPeer {
 // and recovers to the backup's last write; the point-in-time restore recovers
 // to the permit's second. The copied window ends one minute ago.
 func restorePeerReceipt(permit hostoperation.RestoreRehearsalPermit, claim string, lastWrite uint32) hostoperation.RestoreRehearsalReceipt {
+	// Dispatched after the permit was observed; the restore takes a second.
 	now := time.Now().UTC()
+	time.Sleep(1100 * time.Millisecond)
+	completed := time.Now().UTC()
 	dispatch := func(q hostmongo.RestoreRequest) hostmongo.RestoreDispatchReceipt {
 		oid := bson.NewObjectID()
 		raw, name, err := hostmongo.RestoreCommandDocument(oid, now.Unix(), q)
@@ -153,7 +156,7 @@ func restorePeerReceipt(permit hostoperation.RestoreRehearsalPermit, claim strin
 	backup := hostmongo.BackupSnapshot{Name: permit.BackupName, LastWrite: hostmongo.Timestamp{Seconds: lastWrite, Increment: 1}}
 	r := hostoperation.RestoreRehearsalReceipt{Schema: "HostRestoreRehearsalV1", ClaimSHA256: claim, Kind: permit.Kind, Backup: backup,
 		Window:       &hostmongo.PITRWindow{Backup: backup, End: hostmongo.Timestamp{Seconds: uint32(now.Unix() - 60), Increment: 1}},
-		DispatchedAt: now.Add(-time.Second), CompletedAt: now, RecoverySecs: 1, Verified: true}
+		DispatchedAt: now, CompletedAt: completed, RecoverySecs: int64(completed.Sub(now).Seconds()), Verified: true}
 	point := int64(lastWrite)
 	if permit.Kind == "restore-base" {
 		resync := dispatch(hostmongo.RestoreRequest{Kind: "resync"})
@@ -163,8 +166,8 @@ func restorePeerReceipt(permit hostoperation.RestoreRehearsalPermit, claim strin
 	}
 	r.Restore = dispatch(hostmongo.RestoreRequest{Kind: "restore", BackupName: permit.BackupName, OplogSeconds: permit.OplogSeconds})
 	i := r.Restore.Intent
-	r.Progress = hostmongo.RestoreProgress{Name: i.Name, CommandID: i.CommandID, Backup: permit.BackupName, Status: "done", PITR: int64(permit.OplogSeconds), Terminal: true, Found: true, ObservedAt: now}
+	r.Progress = hostmongo.RestoreProgress{Name: i.Name, CommandID: i.CommandID, Backup: permit.BackupName, Status: "done", PITR: int64(permit.OplogSeconds), Terminal: true, Found: true, ObservedAt: completed}
 	newest := time.Unix(point-60, 0).UTC()
-	r.Canaries = hostmongo.CanaryObservation{Newest: newest.Format(time.RFC3339), NewestAt: newest, Count: 9, ObservedAt: now}
+	r.Canaries = hostmongo.CanaryObservation{Newest: newest.Format(time.RFC3339), NewestAt: newest, Count: 9, ObservedAt: completed}
 	return r
 }

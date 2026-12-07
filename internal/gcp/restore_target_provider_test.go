@@ -497,8 +497,9 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 		p.t.Logf("restore target: project policy etag %v (from %s) differs from the written %v; files %v", current["etag"], filepath.Base(served), policy["etag"], files)
 		return nil, fmt.Errorf("concurrent policy change")
 	}
-	p.nextID++
-	policy["etag"] = fmt.Sprintf("BwRestore%d=", p.nextID)
+	// The etag follows the policy's content, as a provider's version does.
+	content, _ := json.Marshal(map[string]any{"bindings": policy["bindings"], "version": policy["version"]})
+	policy["etag"] = "BwR" + backupHash(content)[:12] + "="
 	written, err := json.Marshal(policy)
 	if err != nil || os.WriteFile(key, written, 0600) != nil {
 		return nil, fmt.Errorf("project policy write")

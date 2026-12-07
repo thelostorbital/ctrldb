@@ -494,7 +494,10 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 	if err != nil || json.Unmarshal(raw, &current) != nil {
 		return nil, fmt.Errorf("project policy unavailable")
 	}
-	if current["etag"] != policy["etag"] {
+	// The provider compares an etag's bytes: the product writes the URL-safe
+	// base64 form of the standard-base64 etag it read (pz run b4c95f8d failed
+	// on "K78dTO/91c0=" read and "K78dTO_91c0=" written).
+	if !sameEtagBytes(current["etag"], policy["etag"]) {
 		files, _ := filepath.Glob(key + "*")
 		p.t.Logf("restore target: project policy etag %v (from %s) differs from the written %v; files %v", current["etag"], filepath.Base(served), policy["etag"], files)
 		return nil, fmt.Errorf("concurrent policy change")
@@ -575,4 +578,23 @@ func (p *restoreTargetProvider) signLogin(public string) (string, error) {
 		return "", err
 	}
 	return string(ssh.MarshalAuthorizedKey(cert)), nil
+}
+
+// sameEtagBytes reports whether two etags, each in standard or URL-safe
+// base64, carry the same bytes.
+func sameEtagBytes(a, b any) bool {
+	decode := func(v any) ([]byte, bool) {
+		text, ok := v.(string)
+		if !ok || text == "" {
+			return nil, false
+		}
+		if raw, err := base64.StdEncoding.DecodeString(text); err == nil {
+			return raw, true
+		}
+		raw, err := base64.URLEncoding.DecodeString(text)
+		return raw, err == nil
+	}
+	x, okA := decode(a)
+	y, okB := decode(b)
+	return okA && okB && bytes.Equal(x, y)
 }

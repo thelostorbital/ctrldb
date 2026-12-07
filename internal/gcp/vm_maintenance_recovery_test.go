@@ -71,7 +71,11 @@ func originalMaintenanceRecoveryFixture(t *testing.T) (*originalVMMaintenanceHis
 	return h, protection, available, now
 }
 
-func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
+// pinnedRecoverySDK is the recovery read's emulated provider: the home
+// backup listing and metadata object, protection, and the DR copy's listing
+// and metadata object, with the keys under which each read is counted.
+func pinnedRecoverySDK(t *testing.T) (*ReadClient, *originalVMMaintenanceHistory, string, storageFactorySDKState, string, string, string, string) {
+	t.Helper()
 	basis, review, now := originalMaintenanceFixture(t)
 	h, err := readOriginalVMMaintenanceHistory(basis.source.directory, growthSourceJSON(t, review), now)
 	if err != nil {
@@ -110,11 +114,29 @@ func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return c, h, path, state, listingKey, objectKey, drListingKey, drObjectKey
+}
+
+// The recovery read at live provider speed: the provider check before a
+// restart's stop repeats it, and it decides most of that check's minutes.
+func TestOriginalVMMaintenanceRecoveryReadWithLiveTimingsThroughSDK(t *testing.T) {
+	withLiveTimings(t)
+	c, h, _, _, _, _, _, _ := pinnedRecoverySDK(t)
+	started := time.Now()
+	result, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h)
+	t.Log("recovery read elapsed:", time.Since(started).Round(time.Second))
+	if err != nil || !result.current(h, c.clock().UTC()) {
+		t.Fatal("recovery read at live speed", err)
+	}
+}
+
+func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
+	c, h, path, state, listingKey, objectKey, drListingKey, drObjectKey := pinnedRecoverySDK(t)
 	result, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h)
 	if err != nil || !result.current(h, c.clock().UTC()) {
 		t.Fatal("concrete recovery and protection reads", err)
 	}
-	raw, err = os.ReadFile(path)
+	raw, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(raw, &state) != nil || len(state.Events) != 0 || state.GrowthReadCounts[listingKey] != 2 || state.GrowthReadCounts[objectKey] != 1 || state.GrowthReadCounts[drListingKey] != 2 || state.GrowthReadCounts[drObjectKey] != 1 {
 		t.Fatal("unexpected provider writes or incomplete bracketed reads", err)
 	}

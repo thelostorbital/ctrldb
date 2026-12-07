@@ -20,8 +20,8 @@ import (
 var liveCalls struct {
 	sync.Mutex
 	counts map[string]int
-	// recent keeps the latest calls with their start times, logged when a
-	// live-timings test fails, to show where its time went.
+	// recent keeps every call with its start time, logged as a timeline when
+	// a live-timings test ends, to show where its time went.
 	recent []liveCall
 	// fixture is the wall time fixture programs spent answering emulated
 	// requests: test overhead that a live provider call does not have.
@@ -45,8 +45,6 @@ type liveCall struct {
 	key string
 }
 
-const liveRecentCalls = 150
-
 var liveCallID = regexp.MustCompile(`/[0-9][0-9a-zA-Z_.:-]*|/op-[0-9a-f]+|/ctrldb-[^/]+|/example-[^/]+`)
 
 func liveCountCall(key string) {
@@ -55,9 +53,6 @@ func liveCountCall(key string) {
 	if liveCalls.counts != nil {
 		liveCalls.counts[key]++
 		liveCalls.recent = append(liveCalls.recent, liveCall{time.Now(), key})
-		if len(liveCalls.recent) > liveRecentCalls {
-			liveCalls.recent = liveCalls.recent[len(liveCalls.recent)-liveRecentCalls:]
-		}
 	}
 }
 
@@ -166,21 +161,25 @@ func withLiveTimings(t *testing.T) {
 		fixture, fixtureRuns := liveCalls.fixture, liveCalls.fixtureRuns
 		liveCalls.counts, liveCalls.recent, liveCalls.fixture, liveCalls.fixtureRuns = nil, nil, 0, 0
 		liveCalls.Unlock()
-		if t.Failed() {
-			var timeline []string
-			for _, call := range recent {
-				key := call.key
-				if strings.HasPrefix(key, "process ") {
-					// A fixture program's argv carries its whole script.
-					key = "process (fixture program)"
-				}
-				if len(key) > 120 {
-					key = key[:120]
-				}
-				timeline = append(timeline, fmt.Sprintf("%8.1fs %s", call.at.Sub(began).Seconds(), strings.ReplaceAll(key, "\n", " ")))
+		// The whole timeline, consecutive repeats of one call collapsed.
+		var timeline []string
+		for i := 0; i < len(recent); {
+			key := recent[i].key
+			if strings.HasPrefix(key, "process ") {
+				// A fixture program's argv carries its whole script.
+				key = "process (fixture program)"
 			}
-			t.Logf("live-timings last %d calls (seconds since start):\n%s", len(timeline), strings.Join(timeline, "\n"))
+			j := i + 1
+			for j < len(recent) && (recent[j].key == recent[i].key || strings.HasPrefix(key, "process ") && strings.HasPrefix(recent[j].key, "process ")) {
+				j++
+			}
+			if len(key) > 120 {
+				key = key[:120]
+			}
+			timeline = append(timeline, fmt.Sprintf("%8.1fs x%-3d %s", recent[i].at.Sub(began).Seconds(), j-i, strings.ReplaceAll(key, "\n", " ")))
+			i = j
 		}
+		t.Logf("live-timings timeline, %d calls (seconds since start):\n%s", len(recent), strings.Join(timeline, "\n"))
 		keys := make([]string, 0, len(counts))
 		total := 0
 		for key, n := range counts {

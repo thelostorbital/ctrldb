@@ -132,6 +132,8 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal("restore approval", err)
 		}
+		// Each provider request of the rehearsal, with its answer status.
+		t.Setenv("CTRLDB_COMPOSITE_FAKE_LOG", "1")
 		started := time.Now()
 		rehearsal, err := c.RehearseRestore(ctx, RestoreRehearsalOptions{
 			Approval: approval, Directory: f.Options.Directory, Holder: f.Options.Holder, Version: f.Options.Version,

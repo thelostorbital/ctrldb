@@ -449,6 +449,14 @@ var errFixtureControlRead = errors.New("fixture denied exact control-object read
 // installation the installed agent runs the check as a command prefix; before
 // installation the pinned ctrldb-bootstrap receives it as its final flag.
 func fixtureControlRead(command string, permissions *ssh.Permissions) (string, error) {
+	// A restore rehearsal's target reads no control object: its commands
+	// carry no preflight.
+	if permissions != nil && permissions.Extensions["control-read"] == "none" {
+		if strings.Contains(command, " --control-read ") || strings.Contains(command, " control-read --target ") {
+			return "", errors.New("unexpected control preflight on a restore target")
+		}
+		return command, nil
+	}
 	var encoded, suffix string
 	var ok bool
 	if strings.HasPrefix(command, "/usr/bin/sudo -n -- /bin/sh -c '") {

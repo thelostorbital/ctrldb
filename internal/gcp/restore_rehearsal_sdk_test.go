@@ -278,7 +278,11 @@ func startRestoreTargetHost(t *testing.T, f deploymentApplySDKFixture, provider 
 			return nil, errors.New("fixture rejected login")
 		}
 		checker := ssh.CertChecker{}
-		return nil, checker.CheckCert(metadata.User(), cert)
+		if err := checker.CheckCert(metadata.User(), cert); err != nil {
+			return nil, err
+		}
+		// The target reads no control object.
+		return &ssh.Permissions{Extensions: map[string]string{"control-read": "none"}}, nil
 	}}
 	server.AddHostKey(host)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

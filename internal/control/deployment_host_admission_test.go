@@ -52,6 +52,13 @@ func (g *hostAdmissionGate) RevalidateHostAdmission(_ context.Context, p []byte,
 }
 func deploymentAdmissionFixture(t *testing.T, factories ...func(ed25519.PrivateKey) crypto.Signer) (*deploymentHostAdmission, []byte, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
 	t.Helper()
+	return hostAdmissionFixtureMode(t, "", factories...)
+}
+
+// hostAdmissionFixtureMode builds the admission of a deployment ("") or of an
+// isolated restore target (hostoperation.RestoreRehearsalMode, PITR disabled).
+func hostAdmissionFixtureMode(t *testing.T, mode string, factories ...func(ed25519.PrivateKey) crypto.Signer) (*deploymentHostAdmission, []byte, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
+	t.Helper()
 	o, _, clock := deploymentOptions(t)
 	manager, err := acquireDeploymentOwnership(o)
 	if err != nil {
@@ -84,6 +91,9 @@ func deploymentAdmissionFixture(t *testing.T, factories ...func(ed25519.PrivateK
 	spec["pbm"].(map[string]any)["imageDigest"] = strings.SplitN(host.PBMImage, "@", 2)[1]
 	spec["host"].(map[string]any)["secretsEscrow"].(map[string]any)["secretPrefix"] = "ctrldb-" + o.Record.Environment + "-escrow-"
 	spec["pbm"].(map[string]any)["backup"].(map[string]any)["parallelCollections"] = 1
+	if mode == hostoperation.RestoreRehearsalMode {
+		spec["pbm"].(map[string]any)["pitr"].(map[string]any)["enabled"] = false
+	}
 	raw, _ = json.Marshal(wire)
 	doc, err = config.DecodeManifest(raw)
 	if err != nil {
@@ -108,7 +118,7 @@ func deploymentAdmissionFixture(t *testing.T, factories ...func(ed25519.PrivateK
 	sum := sha256.Sum256(public)
 	pin := hex.EncodeToString(sum[:])
 	request := hostoperation.Request{OperationID: o.Record.OperationID, Project: o.Record.Project, Zone: cfg.Zone(), InstanceID: "12345", FilesystemUUID: "11111111-2222-3333-4444-555555555555", BootDevice: cfg.Instance() + "-boot", DataDevice: "mongodb-data", ManifestSHA256: cfg.Revision(), PlanSHA256: o.Record.PlanDocumentSHA256, BundleSHA256: strings.Repeat("a", 64), EngineSHA256: engine.SHA256(), ReplicaSet: spec["mongodb"].(map[string]any)["replicaSet"].(string), MemberDNS: "mongodb.example.invalid", Scripts: []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}, ExpiresAt: clock.Now().Add(time.Minute).Truncate(time.Second), EscrowControllerKeySHA256: pin, PBMControllerKeySHA256: pin}
-	raw, _ = json.Marshal(hostoperation.RunnerInput{Schema: "HostRunnerInputV1", Request: request, Manifest: doc.JSON(), RuntimeDirectory: "/opt/ctrldb-runtime"})
+	raw, _ = json.Marshal(hostoperation.RunnerInput{Schema: "HostRunnerInputV1", Mode: mode, Request: request, Manifest: doc.JSON(), RuntimeDirectory: "/opt/ctrldb-runtime"})
 	if _, err := hostoperation.ParseRunnerInput(raw, clock.Now()); err != nil {
 		t.Fatalf("runner fixture invalid: %v", err)
 	}

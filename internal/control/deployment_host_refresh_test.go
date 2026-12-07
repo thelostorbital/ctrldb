@@ -20,7 +20,11 @@ import (
 
 func admittedDeployment(t *testing.T) (*deploymentHostAdmission, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
 	t.Helper()
-	a, p, key, gate, clock := deploymentAdmissionFixture(t)
+	return admittedHostMode(t, "")
+}
+func admittedHostMode(t *testing.T, mode string) (*deploymentHostAdmission, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
+	t.Helper()
+	a, p, key, gate, clock := hostAdmissionFixtureMode(t, mode)
 	document, signature, err := a.IssueAdmission(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)

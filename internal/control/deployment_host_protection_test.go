@@ -32,6 +32,8 @@ type protectionGateFixture struct {
 	a                             *deploymentHostAdmission
 	storageReceipt                hostoperation.PBMStorageStepReceipt
 	fault                         string
+	restoreBackup                 string // restore targets: the copied backup
+	restoreOplog                  uint32 // restore targets: the point-in-time second
 	issued, revalidated, verified int
 }
 
@@ -53,6 +55,9 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 	}
 	if e.SHA256() == "" {
 		return nil, errors.New("no owner")
+	}
+	if kind == "restore-base" || kind == "restore-pitr" {
+		return g.restorePermit(kind, r, claim, container, now, until)
 	}
 	if kind == "escrow" {
 		desired, err := host.RenderProvisionedEscrow(g.a.input.Configuration())

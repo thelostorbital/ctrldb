@@ -3,19 +3,29 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
+	"golang.org/x/crypto/ssh"
 )
 
 // A completed apply through the composite, then the public restore review and
@@ -168,11 +178,28 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		}
 		// Each provider request of the rehearsal, with its answer status.
 		t.Setenv("CTRLDB_COMPOSITE_FAKE_LOG", "1")
+		// The target VM's host, served once the rehearsal prepares it.
+		inputs, err := reviewedPlan.HostBootstrap(review.CreatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var waitHost func() error
 		started := time.Now()
 		rehearsal, err := c.RehearseRestore(ctx, RestoreRehearsalOptions{
 			Approval: approval, Directory: f.Options.Directory, Holder: f.Options.Holder, Version: f.Options.Version,
 			Executable: f.Options.Executable, Archive: f.Options.Archive, Key: f.Options.Key, Runtime: f.Options.Runtime,
-			Progress: func(stage string) { t.Log("restore stage:", stage, time.Since(started).Round(time.Second)) },
+			Progress: func(stage string) {
+				t.Log("restore stage:", stage, time.Since(started).Round(time.Second))
+				if stage == "target host installation" && waitHost == nil {
+					vm := targetProvider.vmNamed(inputs.Instance)
+					if vm == nil {
+						t.Fatal("restore target VM missing")
+					}
+					waitHost = startRestoreTargetHost(t, f, inputs, vm, func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error {
+						return errors.New("restore session not yet served")
+					})
+				}
+			},
 		})
 		for _, r := range rehearsal.Restores {
 			t.Log("restored", r.Kind, r.Backup.Name, r.Canaries.Count, r.RecoverySecs)
@@ -181,6 +208,9 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 			t.Log("cleanup", o.State, o.Kind, o.Name)
 		}
 		t.Log("restore target changes:", targetProvider.changes)
+		if waitHost != nil {
+			t.Log("restore target host:", waitHost())
+		}
 		if err != nil || !rehearsal.Released || len(rehearsal.Restores) != 2 {
 			t.Fatal("restore rehearsal", err, "released:", rehearsal.Released, "restores:", len(rehearsal.Restores))
 		}
@@ -221,4 +251,84 @@ func (e *gcloudEmulation) handles(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// startRestoreTargetHost serves the isolated target VM's host: it publishes
+// the VM's first-boot host key as the provider would, points the IAP fixture
+// at a loopback SSH server for that VM, and serves installation, volume,
+// runtime and enrollment before handing the session to peer. It returns a
+// wait for the host's end.
+func startRestoreTargetHost(t *testing.T, f deploymentApplySDKFixture, inputs provision.HostBootstrapInputs, vm map[string]any, peer deploymentApplySessionPeer) func() error {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := ssh.NewSignerFromKey(ed25519.PrivateKey(f.State.Installation.LoginCA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &ssh.ServerConfig{PublicKeyCallback: func(metadata ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		cert, ok := key.(*ssh.Certificate)
+		if !ok || metadata.User() != "operator_example_invalid" || !bytes.Equal(cert.SignatureKey.Marshal(), ca.PublicKey().Marshal()) {
+			return nil, errors.New("fixture rejected login")
+		}
+		checker := ssh.CertChecker{}
+		return nil, checker.CheckCert(metadata.User(), cert)
+	}}
+	server.AddHostKey(host)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	iap, _ := json.Marshal(hostInstallIAPFixture{listener.Addr().String(), inputs.Instance})
+	if err := os.WriteFile(filepath.Join(f.State.SDK, "host-install-iap.json"), iap, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, created := fmt.Sprint(vm["id"]), fmt.Sprint(vm["creationTimestamp"])
+	record, _ := json.Marshal(struct {
+		Schema     string `json:"schema"`
+		InstanceID string `json:"instanceId"`
+		Nonce      string `json:"nonce"`
+		PublicKey  string `json:"publicKey"`
+	}{"BootstrapHostKeyV1", id, inputs.Nonce, string(ssh.MarshalAuthorizedKey(host.PublicKey()))})
+	contents := string(record) + "\n"
+	serial, _ := json.Marshal(bootstrapSerialWire{contents, "0", strconv.Itoa(len(contents))})
+	scriptResponse(t, f.State.SDK, "compute_instances_get-serial-port-output_"+id, string(serial), 0)
+	instance, _ := json.Marshal(bootstrapInstanceWire{id, inputs.Instance, created, "RUNNING"})
+	scriptResponse(t, f.State.SDK, "compute_instances_describe_"+id+"."+backupHash([]byte("--format=json(id,name,creationTimestamp,status)")), string(instance), 0)
+	nic, _ := vm["networkInterfaces"].([]any)[0].(map[string]any)
+	guest := hosttransport.GuestIdentity{Schema: "HostGuestIdentityV1", Project: inputs.Project, Zone: "projects/12345/zones/" + inputs.Zone, InstanceID: id, Instance: inputs.Instance,
+		Hostname: inputs.Instance + "." + inputs.Zone + ".c." + inputs.Project + ".internal", PrivateAddress: fmt.Sprint(nic["networkIP"])}
+	state, err := readStorageFactoryState(f.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- servePublicApplyHost(listener, server, state.Installation, guest, peer) }()
+	return func() error {
+		_ = listener.Close()
+		select {
+		case err := <-served:
+			return err
+		case <-time.After(5 * time.Second):
+			return errors.New("restore target host did not finish")
+		}
+	}
+}
+
+// vmNamed returns the target VM this provider created with the given name.
+func (p *restoreTargetProvider) vmNamed(name string) map[string]any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for path, resource := range p.compute {
+		if strings.Contains(path, "/instances/") && resource["name"] == name {
+			return resource
+		}
+	}
+	return nil
 }

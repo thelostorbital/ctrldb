@@ -463,10 +463,18 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 	if err != nil || os.WriteFile(key, written, 0600) != nil {
 		return nil, fmt.Errorf("project policy write")
 	}
-	// The projection the controller reads, when the fixture published one.
-	projected := key + "." + backupHash([]byte("--format=json(bindings,etag,version)"))
-	if _, err := os.Stat(projected); err == nil {
-		view, _ := json.Marshal(map[string]any{"bindings": policy["bindings"], "etag": policy["etag"], "version": policy["version"]})
+	// Every projection the fixture published keeps its own fields.
+	projections, _ := filepath.Glob(key + ".*")
+	for _, projected := range projections {
+		var fields map[string]any
+		raw, err := os.ReadFile(projected)
+		if err != nil || json.Unmarshal(raw, &fields) != nil {
+			continue // sequence counters and other non-policy files
+		}
+		for field := range fields {
+			fields[field] = policy[field]
+		}
+		view, _ := json.Marshal(fields)
 		if os.WriteFile(projected, view, 0600) != nil {
 			return nil, fmt.Errorf("project policy write")
 		}

@@ -268,10 +268,10 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 				if (fault == "canceled" || fault == "stale approval") && len(stages) != 0 {
 					t.Fatal("invalid provider boundary dispatched reads", fault, stages)
 				}
-				// Its three reads run at once, so a cancellation during one
-				// cannot stop the others from starting; it refuses the result.
-				if fault == "cancel during recovery" && strings.Join(slices.Sorted(slices.Values(stages)), ",") != "compute,cost,recovery" {
-					t.Fatal("canceled provider boundary read other than cost, recovery and compute", stages)
+				// Cost and recovery run at once; a cancellation during them
+				// stops the boundary before the VM read.
+				if fault == "cancel during recovery" && strings.Join(slices.Sorted(slices.Values(stages)), ",") != "cost,recovery" {
+					t.Fatal("canceled provider boundary continued to compute", stages)
 				}
 			}
 		})

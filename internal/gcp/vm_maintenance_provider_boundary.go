@@ -58,11 +58,13 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 		previous = now
 		return valid
 	}
-	// The three provider reads are independent, so they run at once (at live
-	// provider speed each takes minutes, and a restart repeats this check five
-	// times within its 45-minute limit). Each read finishes, so a refusal
-	// names the read that failed, not one cancelled by it; results are then
-	// checked in source order, as when read one by one.
+	// The cost and recovery reads are independent and slow, so they run at once
+	// (at live provider speed the recovery read takes minutes, and a restart
+	// repeats this check five times within its 45-minute limit). Each read
+	// finishes, so a refusal names the read that failed, not one cancelled by
+	// it. The VM read is short-lived evidence, so it follows them and is
+	// current when checked (live restart 11285591 refused at step 8 when it ran
+	// alongside). Results are checked in source order.
 	var (
 		cost                             originalVMMaintenanceCost
 		recovery                         originalVMMaintenanceRecovery
@@ -71,7 +73,7 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 		costErr, recoveryErr, computeErr error
 	)
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		cost, costErr = reads.cost(ctx, h, approved.workload, approved.running.Month)
@@ -79,14 +81,6 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	go func() {
 		defer wg.Done()
 		recovery, recoveryErr = reads.recovery(ctx, h)
-	}()
-	go func() {
-		defer wg.Done()
-		if stopped {
-			stoppedSHA, computeErr = reads.stopped(ctx, h)
-		} else {
-			compute, computeErr = reads.compute(ctx, h)
-		}
 	}()
 	wg.Wait()
 	if costErr != nil || !current() || !cost.current(h.basis, previous) {
@@ -107,6 +101,11 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	}
 	if recovery.validUntil.Before(until) {
 		until = recovery.validUntil
+	}
+	if stopped {
+		stoppedSHA, computeErr = reads.stopped(ctx, h)
+	} else {
+		compute, computeErr = reads.compute(ctx, h)
 	}
 	computeSHA := ""
 	if stopped {

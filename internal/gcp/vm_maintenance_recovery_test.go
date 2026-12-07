@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func maintenanceDRFixture(t *testing.T, h *originalVMMaintenanceHistory, now time.Time) (growthStorageTarget, growthStorageSnapshot, []byte) {
@@ -120,8 +122,11 @@ func pinnedRecoverySDK(t *testing.T) (*ReadClient, *originalVMMaintenanceHistory
 // The recovery read at live provider speed: the provider check before a
 // restart's stop repeats it, and it decides most of that check's minutes.
 func TestOriginalVMMaintenanceRecoveryReadWithLiveTimingsThroughSDK(t *testing.T) {
-	withLiveTimings(t)
+	// The fixture is built at once; only the read runs at live speed, with
+	// the production evidence lifetime the restart uses.
 	c, h, _, _, _, _, _, _ := pinnedRecoverySDK(t)
+	c.evidenceTTL = observation.MaxEvidenceLifetime
+	withLiveTimings(t)
 	started := time.Now()
 	result, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h)
 	t.Log("recovery read elapsed:", time.Since(started).Round(time.Second))

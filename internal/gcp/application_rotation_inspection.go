@@ -72,7 +72,7 @@ func preparedApplicationRotationPreviewMatches(h *ApplicationHistory, p Original
 		return false
 	}
 	scope := h.source.approval.Scope()
-	if r.Account != scope.Account || r.Environment != scope.Environment || r.ApplyOperationID != scope.OperationID || r.Observation.Resources != h.grant.Configuration().Resources || r.ApplyCompletionSHA256 != backupHash(h.source.files["deployment-storage-admission-"+scope.OperationID+".deployment-terminal-result.json"]) || r.EnrollmentSHA256 != backupHash(h.source.files["deployment-host-enrollment-"+scope.OperationID+".receipt.json"]) {
+	if r.Account != scope.Account || r.Environment != scope.Environment || r.ApplyOperationID != scope.OperationID || r.Observation.Resources != h.grant.Configuration().Resources || r.ApplyCompletionSHA256 != backupHash(h.source.file("deployment-storage-admission-"+scope.OperationID+".deployment-terminal-result.json")) || r.EnrollmentSHA256 != backupHash(h.source.file("deployment-host-enrollment-"+scope.OperationID+".receipt.json")) {
 		return false
 	}
 	desired, err := host.RenderProvisionedAccess(h.configuration)

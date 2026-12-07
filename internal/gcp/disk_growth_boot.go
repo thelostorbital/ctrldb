@@ -42,7 +42,7 @@ func (s *diskGrowthSource) originalBootEvidence() (growthBootEvidence, error) {
 	}
 	pin := backupHash(payload.PublicKey)
 	verified, err := hostoperation.ParseRunnerInput(payload.RunnerInput, receipt.RecordedAt)
-	if err != nil || verified.RestoreRehearsal() || !s.approval.ValidAt(receipt.RecordedAt) || receipt.RecordedAt.After(s.completion.CompletedAt) || readback.Verification.Schema != "HostEnrollmentVerificationV1" || readback.Verification.SessionKeySHA256 != pin || readback.Verification.InputSHA256 != backupHash(payload.RunnerInput) || !bytes.Equal(readback.Verification.Result, s.files[prefix+".receipt.json"]) || verified.VerifyEnrollment(readback.Verification.Intent, readback.Verification.Result, pin, receipt.RecordedAt) != nil {
+	if err != nil || verified.RestoreRehearsal() || !s.approval.ValidAt(receipt.RecordedAt) || receipt.RecordedAt.After(s.completion.CompletedAt) || readback.Verification.Schema != "HostEnrollmentVerificationV1" || readback.Verification.SessionKeySHA256 != pin || readback.Verification.InputSHA256 != backupHash(payload.RunnerInput) || !bytes.Equal(readback.Verification.Result, s.file(prefix+".receipt.json")) || verified.VerifyEnrollment(readback.Verification.Intent, readback.Verification.Result, pin, receipt.RecordedAt) != nil {
 		return fail()
 	}
 	var runner hostoperation.RunnerInput

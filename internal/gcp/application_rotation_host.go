@@ -82,8 +82,8 @@ func applicationRotationHistoryRequest(h *ApplicationHistory, public ed25519.Pub
 	s := h.source
 	v := request.Review
 	op := s.approval.Scope().OperationID
-	completion := s.files["deployment-storage-admission-"+op+".deployment-terminal-result.json"]
-	enrollment := s.files["deployment-host-enrollment-"+op+".receipt.json"]
+	completion := s.file("deployment-storage-admission-" + op + ".deployment-terminal-result.json")
+	enrollment := s.file("deployment-host-enrollment-" + op + ".receipt.json")
 	desired, err := host.RenderProvisionedAccess(h.configuration)
 	if err != nil || len(completion) == 0 || len(enrollment) == 0 || v.Account != s.inputs.Account || v.ApplyOperationID != op || v.ApplyCompletionSHA256 != backupHash(completion) || v.EnrollmentSHA256 != backupHash(enrollment) || !v.Observation.MatchesOriginal(h.grant, desired, h.receipt, v.CreatedAt.Add(-time.Minute), v.CreatedAt) {
 		return fail()

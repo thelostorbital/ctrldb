@@ -71,6 +71,14 @@ func (s *diskGrowthSource) read(name string, destination any) bool {
 	return true
 }
 
+// file returns one recorded original file's bytes under filesMu: provider
+// reads that use this source may run at once (a VM maintenance provider check
+// reads cost, recovery and the VM concurrently).
+func (s *diskGrowthSource) file(name string) []byte {
+	defer s.lockFiles()()
+	return s.files[name]
+}
+
 // lockFiles holds filesMu (set by every production constructor) and returns
 // its release.
 func (s *diskGrowthSource) lockFiles() func() {
@@ -185,7 +193,7 @@ func readDiskGrowthSource(directory control.StateDirectory, operation string, no
 	}
 	sessionName := "deployment-host-session-" + operation + ".outcome.json"
 	stage = "original terminal intent and host session"
-	if !s.read("deployment-storage-admission-"+operation+".deployment-terminal-intent.json", &terminalIntent) || terminalIntent.Schema != "DeploymentTerminalIntentV1" || terminalIntent.OperationID != operation || terminalIntent.SessionSHA256 != c.SessionSHA256 || !bytes.Equal(terminalIntent.Dependencies, c.Dependencies) || terminalIntent.RecordedAt.After(c.CompletedAt) || !s.approval.ValidAt(terminalIntent.RecordedAt) || !s.read(sessionName, &session) || backupHash(s.files[sessionName]) != c.SessionSHA256 || session.Schema != "DeploymentHostSessionOutcomeV1" || session.Progress.HasFailureDiagnostic() || !session.Progress.AdmissionDispatched || !session.Progress.ClaimRecorded || !session.Progress.Initialized || !session.Progress.ProtectionReady || !session.Progress.PITRBytesRecorded || !session.Progress.Activated || session.Progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
+	if !s.read("deployment-storage-admission-"+operation+".deployment-terminal-intent.json", &terminalIntent) || terminalIntent.Schema != "DeploymentTerminalIntentV1" || terminalIntent.OperationID != operation || terminalIntent.SessionSHA256 != c.SessionSHA256 || !bytes.Equal(terminalIntent.Dependencies, c.Dependencies) || terminalIntent.RecordedAt.After(c.CompletedAt) || !s.approval.ValidAt(terminalIntent.RecordedAt) || !s.read(sessionName, &session) || backupHash(s.file(sessionName)) != c.SessionSHA256 || session.Schema != "DeploymentHostSessionOutcomeV1" || session.Progress.HasFailureDiagnostic() || !session.Progress.AdmissionDispatched || !session.Progress.ClaimRecorded || !session.Progress.Initialized || !session.Progress.ProtectionReady || !session.Progress.PITRBytesRecorded || !session.Progress.Activated || session.Progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
 		return fail()
 	}
 	s.host = HostDiskTarget{Account: s.inputs.Account, Project: s.inputs.Project, Zone: s.inputs.Zone}
@@ -384,7 +392,7 @@ func (s *diskGrowthSource) disk(kind string) (ComputeIdentity, HostDiskCapacity,
 	typePrefix := "projects/" + s.inputs.Project + "/zones/" + s.inputs.Zone + "/diskTypes/"
 	var records []json.RawMessage
 	for _, suffix := range []string{"intent", "result", "verification", "verified"} {
-		records = append(records, s.files[prefix+"."+suffix+".json"])
+		records = append(records, s.file(prefix+"."+suffix+".json"))
 	}
 	s.diskEvidence[kind], err = json.Marshal(struct {
 		Schema  string
@@ -530,6 +538,6 @@ func (s *diskGrowthSource) readVolume() bool {
 	if json.Unmarshal(verified.Ownership, &owner) != nil || owner.ObservedAt.Before(s.host.Instance.CreatedAt) || owner.ObservedAt.After(s.completion.CompletedAt) || !owner.ObservedAt.Before(r.ExpiresAt) || !owner.Descriptor.TimeCreated.Before(r.ExpiresAt) || !s.historicalVerificationOwner(verified.Ownership, owner.ObservedAt) {
 		return false
 	}
-	s.volume, s.volumeHash = r, backupHash(s.files[prefix+".verified.json"])
+	s.volume, s.volumeHash = r, backupHash(s.file(prefix+".verified.json"))
 	return true
 }

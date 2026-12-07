@@ -69,8 +69,8 @@ func readOriginalVMMaintenanceHistory(directory control.StateDirectory, reviewRa
 	}
 	s, r := basis.source, basis.recovery
 	op := s.approval.Scope().OperationID
-	terminal := s.files["deployment-storage-admission-"+op+".deployment-terminal-result.json"]
-	enrollment := s.files["deployment-host-enrollment-"+op+".receipt.json"]
+	terminal := s.file("deployment-storage-admission-" + op + ".deployment-terminal-result.json")
+	enrollment := s.file("deployment-host-enrollment-" + op + ".receipt.json")
 	if len(terminal) == 0 || len(enrollment) == 0 ||
 		review.Account != s.inputs.Account || review.Project != s.inputs.Project || review.ProjectNumber != s.number ||
 		review.Environment != s.approval.Scope().Environment || review.Zone != s.host.Zone ||

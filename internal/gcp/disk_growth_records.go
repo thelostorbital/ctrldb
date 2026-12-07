@@ -17,7 +17,11 @@ type diskGrowthRecordsSeal struct {
 // recovery dependencies. It retains the existing JSON representation, not a
 // new hash format. No seal is populated lazily during concurrent observations.
 func (s *diskGrowthSource) sealRecords() error {
-	if s == nil || len(s.files) == 0 || s.sealedRecords != nil {
+	if s == nil {
+		return errDiskGrowthSource
+	}
+	defer s.lockFiles()()
+	if len(s.files) == 0 || s.sealedRecords != nil {
 		return errDiskGrowthSource
 	}
 	files := make(map[string][]byte, len(s.files))

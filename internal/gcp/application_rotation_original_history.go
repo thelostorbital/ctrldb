@@ -71,7 +71,7 @@ func (h *originalApplicationRotationHistory) matches(a control.DeploymentApprova
 		return false
 	}
 	original, scope := s.approval.Scope(), a.Scope()
-	if scope.Account != original.Account || scope.Project != original.Project || scope.Environment != original.Environment || scope.OperationID == original.OperationID || r.ApplyOperationID != original.OperationID || r.Account != s.inputs.Account || r.Environment != original.Environment || r.Observation.Resources != application.grant.Configuration().Resources || r.ApplyCompletionSHA256 != backupHash(s.files["deployment-storage-admission-"+original.OperationID+".deployment-terminal-result.json"]) || r.EnrollmentSHA256 != backupHash(s.files["deployment-host-enrollment-"+original.OperationID+".receipt.json"]) {
+	if scope.Account != original.Account || scope.Project != original.Project || scope.Environment != original.Environment || scope.OperationID == original.OperationID || r.ApplyOperationID != original.OperationID || r.Account != s.inputs.Account || r.Environment != original.Environment || r.Observation.Resources != application.grant.Configuration().Resources || r.ApplyCompletionSHA256 != backupHash(s.file("deployment-storage-admission-"+original.OperationID+".deployment-terminal-result.json")) || r.EnrollmentSHA256 != backupHash(s.file("deployment-host-enrollment-"+original.OperationID+".receipt.json")) {
 		return false
 	}
 	desired, err := host.RenderProvisionedAccess(application.configuration)

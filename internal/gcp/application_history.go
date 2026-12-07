@@ -131,7 +131,7 @@ func ReadApplicationHistory(directory control.StateDirectory, operation string, 
 		Schema, OperationID, Account, RecordsSHA256, CompletionSHA256, EnrollmentSHA256, BootSHA256 string
 		Receipt                                                                                     hostoperation.AccessReceipt
 		Secrets                                                                                     map[string]EscrowSinkIdentity
-	}{"ApplicationHistoryV1", operation, s.inputs.Account, backupHash(records), backupHash(s.files["deployment-storage-admission-"+operation+".deployment-terminal-result.json"]), backupHash(s.files[prefix+".receipt.json"]), boot.grant.SHA256(), receipt, secrets})
+	}{"ApplicationHistoryV1", operation, s.inputs.Account, backupHash(records), backupHash(s.file("deployment-storage-admission-" + operation + ".deployment-terminal-result.json")), backupHash(s.file(prefix + ".receipt.json")), boot.grant.SHA256(), receipt, secrets})
 	if err != nil {
 		return fail()
 	}

@@ -85,7 +85,7 @@ func (s *diskGrowthSource) originalBackupWriter(kind string, host []byte) (IAMSe
 		hostPrefix := "deployment-host-identity-" + s.approval.Scope().OperationID + "-host-identity"
 		var records []json.RawMessage
 		for _, suffix := range []string{"intent", "result", "verification", "verified"} {
-			raw := s.files[hostPrefix+"."+suffix+".json"]
+			raw := s.file(hostPrefix + "." + suffix + ".json")
 			if len(raw) == 0 {
 				return fail()
 			}

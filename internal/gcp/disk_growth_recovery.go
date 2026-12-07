@@ -256,7 +256,7 @@ func readGrowthRestoreEnrollment(s *diskGrowthSource, review provision.RestoreRe
 	if err != nil || inputs.Executor.BundleSHA256 != q.BundleSHA256 || intent.Schema != "DeploymentHostEnrollmentIntentV1" || intent.ControllerKeySHA256 != pin || !intent.SessionExpiresAt.Equal(q.ExpiresAt) || !storageSHA256Pattern.MatchString(intent.VolumeSHA256) || !storageSHA256Pattern.MatchString(intent.RuntimeSHA256) || result.RecordedAt.Before(approvedAt(s.approval)) || !result.RecordedAt.Before(intent.Deadline) || q.ExpiresAt.After(s.approval.ValidUntil()) || intent.Deadline.After(s.approval.ValidUntil()) || verified.Schema != "RestoreHostEnrollmentVerifiedV1" || v.Schema != "HostEnrollmentVerificationV1" || v.SessionKeySHA256 != pin || v.InputSHA256 != backupHash(payload.RunnerInput) || checked.VerifyEnrollment(v.Intent, v.Result, pin, result.RecordedAt) != nil || !s.historicalVerificationOwner(verified.Ownership, result.RecordedAt) {
 		return fail()
 	}
-	if session.Schema != "RestoreHostSessionIntentV1" || session.EnrollmentSHA256 != backupHash(s.files[prefix+".verified.json"]) || !session.ExpiresAt.Equal(q.ExpiresAt) {
+	if session.Schema != "RestoreHostSessionIntentV1" || session.EnrollmentSHA256 != backupHash(s.file(prefix+".verified.json")) || !session.ExpiresAt.Equal(q.ExpiresAt) {
 		return fail()
 	}
 	var outcome hosttransport.EnrollmentOutcome
@@ -460,7 +460,7 @@ func readGrowthRestoreStorage(s *diskGrowthSource, public []byte, desired host.P
 			return false
 		}
 		protectionName := "restore-host-session-" + s.approval.Scope().OperationID + ".storage-" + step + "-protection.json"
-		if !s.read(protectionName, &protection) || protection.Schema != "RestoreCopyProtectionV1" || len(protection.Bucket) == 0 || bytes.Equal(protection.Bucket, []byte("null")) || len(protection.Copied) == 0 || len(protection.Copied) > restoreMaxCopyObjects || backupHash(s.files[protectionName]) != permit.Protection.ProtectionSHA256 {
+		if !s.read(protectionName, &protection) || protection.Schema != "RestoreCopyProtectionV1" || len(protection.Bucket) == 0 || bytes.Equal(protection.Bucket, []byte("null")) || len(protection.Copied) == 0 || len(protection.Copied) > restoreMaxCopyObjects || backupHash(s.file(protectionName)) != permit.Protection.ProtectionSHA256 {
 			return false
 		}
 		if step == "admit" {

@@ -29,7 +29,7 @@ func (s *diskGrowthSource) originalInitialBucket(kind string) (control.BucketDes
 		if !s.read(name, &record) || decodeControlCreationRecord(record.Verification, &verification) != nil || verification.ObservedAt.After(s.completion.CompletedAt) {
 			return fail()
 		}
-		original, err := controlSubmissionFromCreation(s.files[name], s.approval, at)
+		original, err := controlSubmissionFromCreation(s.file(name), s.approval, at)
 		if err != nil {
 			return fail()
 		}
@@ -41,7 +41,7 @@ func (s *diskGrowthSource) originalInitialBucket(kind string) (control.BucketDes
 		if !s.read(name, &record) || decodeAuditCreationRecord(record.Verification, &verification) != nil || verification.ObservedAt.After(s.completion.CompletedAt) {
 			return fail()
 		}
-		original, err := auditSubmissionFromCreation(s.files[name], s.approval, at)
+		original, err := auditSubmissionFromCreation(s.file(name), s.approval, at)
 		if err != nil {
 			return fail()
 		}

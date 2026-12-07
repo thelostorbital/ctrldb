@@ -201,8 +201,8 @@ func observeOriginalApplicationRotationPreview(ctx context.Context, h *Applicati
 	now := last
 	review := hostoperation.ApplicationRotationReview{
 		Schema: "ApplicationRotationReviewV2", Account: o.Account, Environment: h.source.approval.Scope().Environment, OperationID: o.OperationID, ApplyOperationID: o.ApplyOperationID,
-		ApplyCompletionSHA256: backupHash(h.source.files["deployment-storage-admission-"+o.ApplyOperationID+".deployment-terminal-result.json"]),
-		EnrollmentSHA256:      backupHash(h.source.files["deployment-host-enrollment-"+o.ApplyOperationID+".receipt.json"]),
+		ApplyCompletionSHA256: backupHash(h.source.file("deployment-storage-admission-" + o.ApplyOperationID + ".deployment-terminal-result.json")),
+		EnrollmentSHA256:      backupHash(h.source.file("deployment-host-enrollment-" + o.ApplyOperationID + ".receipt.json")),
 		Profile:               o.Profile, ActiveUser: selected.User, StandbyUser: selected.StandbyUser, Secret: selected.Secret,
 		SecretMetadataSHA256: secret.metadata.StateSHA256(), ProtectionSHA256: protection.Access.SHA256(), Observation: observation,
 		CreatedAt: now, ValidUntil: now.Add(o.ReviewValidity), Lifecycle: &o.Lifecycle,

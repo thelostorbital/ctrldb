@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -175,6 +176,23 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal("restore approval", err)
 		}
+		// The lock fixture admits the rehearsal's release of its own lock.
+		unlockRelease, err := lockStorageFactoryState(f.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releaseState, err := readStorageFactoryState(f.Path)
+		if err == nil {
+			releaseState.RestoreRelease = &teardownSDKFixture{Operation: operation}
+			raw, marshalErr := json.Marshal(releaseState)
+			if marshalErr != nil || os.WriteFile(f.Path, raw, 0600) != nil {
+				err = errors.New("provider state write")
+			}
+		}
+		unlockRelease()
+		if err != nil {
+			t.Fatal(err)
+		}
 		// Each provider request of the rehearsal, with its answer status.
 		t.Setenv("CTRLDB_COMPOSITE_FAKE_LOG", "1")
 		// The target VM's host, served once the rehearsal prepares it.
@@ -333,4 +351,23 @@ func (p *restoreTargetProvider) vmNamed(name string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// restoreReleaseCheck admits a restore rehearsal's release only once and only
+// as the exact released record of its own held lock.
+func restoreReleaseCheck(t *testing.T, s *storageFactorySDKState, r sdkDeploymentLockInsertTarget, record control.LockRecordV2) {
+	t.Helper()
+	if slices.Contains(s.Events, "restore-release") {
+		t.Fatal("repeated restore release")
+	}
+	pinned := objectURL(r.Bucket, r.Object) + "#" + strconv.FormatUint(r.ExpectedGeneration, 10)
+	raw, err := os.ReadFile(filepath.Join(s.SDK, "responses", "storage_cat_"+strings.ReplaceAll(pinned, "/", "_")))
+	held, parseErr := control.ParseLockRecordV2(raw)
+	if err != nil || parseErr != nil || held.State != control.LockStateHeld || held.OperationID != s.RestoreRelease.Operation {
+		t.Fatal("restore released something other than its own held lock")
+	}
+	expected, err := control.ReleasedLockRecordV2(held, record.CLIVersion)
+	if err != nil || expected.RecordSHA256 != record.RecordSHA256 {
+		t.Fatal("foreign restore release")
+	}
 }

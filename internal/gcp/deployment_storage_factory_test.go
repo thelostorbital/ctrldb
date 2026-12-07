@@ -22,16 +22,18 @@ import (
 )
 
 type storageFactorySDKState struct {
-	Completion                     *deploymentCompletionSDKState
-	PricingPages                   map[string]json.RawMessage
-	PricingReads                   int
-	GrowthReadReplies              map[string]json.RawMessage
-	GrowthReadCounts               map[string]int
-	GrowthIAM                      map[string]json.RawMessage
-	GrowthCredential               *growthCredentialSDKFixture
-	GrowthResize                   *growthResizeSDKFixture
-	Teardown                       *teardownSDKFixture
-	FailedClose                    *teardownSDKFixture
+	Completion        *deploymentCompletionSDKState
+	PricingPages      map[string]json.RawMessage
+	PricingReads      int
+	GrowthReadReplies map[string]json.RawMessage
+	GrowthReadCounts  map[string]int
+	GrowthIAM         map[string]json.RawMessage
+	GrowthCredential  *growthCredentialSDKFixture
+	GrowthResize      *growthResizeSDKFixture
+	Teardown          *teardownSDKFixture
+	FailedClose       *teardownSDKFixture
+	// RestoreRelease admits a restore rehearsal's release of its own lock.
+	RestoreRelease                 *teardownSDKFixture
 	MaintenancePower               *maintenancePowerSDKFixture
 	MaintenanceDirectory           string
 	MaintenanceCredentials         bool
@@ -429,7 +431,10 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if err != nil {
 				exit(95)
 			}
-			if record.State == control.LockStateReleased && state.FailedClose != nil && previous != 0 {
+			if record.State == control.LockStateReleased && state.RestoreRelease != nil && previous != 0 {
+				restoreReleaseCheck(t, &state, request, record)
+				event = "restore-release"
+			} else if record.State == control.LockStateReleased && state.FailedClose != nil && previous != 0 {
 				failedCloseReleaseCheck(t, &state, request, record)
 				event = "failed-close-release"
 			} else if record.State == control.LockStateReleased && state.Teardown != nil && previous != 0 {

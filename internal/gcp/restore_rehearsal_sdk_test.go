@@ -5,7 +5,9 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +87,36 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The application identities exist before planning: the operator
+		// creates them, so the provider lists them beside apply's own.
+		applications, err := provision.ApplicationServiceAccounts(configuration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := lockStorageFactoryState(f.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := readStorageFactoryState(f.Path)
+		if err != nil {
+			unlock()
+			t.Fatal(err)
+		}
+		for i, email := range applications {
+			listed := false
+			for _, identity := range state.Identities {
+				listed = listed || identity.Email == email
+			}
+			if !listed {
+				state.Identities["application-"+email] = provisionedIdentityWire{IAMServiceAccountObservation: IAMServiceAccountObservation{Email: email, Name: "projects/" + configuration.Project() + "/serviceAccounts/" + email, ProjectID: configuration.Project(), UniqueID: fmt.Sprintf("2%020d", i), Etag: "MDEwMjE5MjA="}}
+			}
+		}
+		raw, err := json.Marshal(state)
+		if err != nil || os.WriteFile(f.Path, raw, 0600) != nil {
+			unlock()
+			t.Fatal("provider state", err)
+		}
+		unlock()
 		g, v := manifest.Spec.GCP, manifest.Spec.PBM.Verification.Network
 		scriptRestoreReviewInventory(t, f.State.SDK, target.Configuration, wire.PricingShape, g.Subnet, g.NetworkProvisioning.CIDR, v.Subnet, v.CIDR)
 		encoded, summary, err := c.ReviewRestoreRehearsal(ctx, RestoreReviewOptions{Directory: f.Options.Directory, ApplyOperationID: result.Completion.OperationID, OperationID: operation})

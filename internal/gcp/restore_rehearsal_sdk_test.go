@@ -193,8 +193,6 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Each provider request of the rehearsal, with its answer status.
-		t.Setenv("CTRLDB_COMPOSITE_FAKE_LOG", "1")
 		// The target VM's host, served once the rehearsal prepares it.
 		inputs, err := reviewedPlan.HostBootstrap(review.CreatedAt)
 		if err != nil {

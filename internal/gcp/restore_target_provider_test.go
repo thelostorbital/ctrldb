@@ -3,6 +3,9 @@
 package gcp
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // restoreTargetTime is Cloud Storage's timestamp form (milliseconds).
@@ -54,6 +59,7 @@ type restoreTargetProvider struct {
 	gone       map[string]bool           // deleted compute resource paths
 	roles      map[string]map[string]any // the target's custom roles by path
 	serial     map[string]string         // first-boot serial output by VM ID
+	loginCA    []byte                    // OS Login's certificate authority key
 	nextID     int
 }
 
@@ -316,6 +322,27 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && strings.HasSuffix(path, "/serialPort") && p.serial[path[strings.LastIndex(strings.TrimSuffix(path, "/serialPort"), "/")+1:len(path)-len("/serialPort")]] != "":
 		contents := p.serial[path[strings.LastIndex(strings.TrimSuffix(path, "/serialPort"), "/")+1:len(path)-len("/serialPort")]]
 		return respond(200, compositeProject(map[string]any{"kind": "compute#serialPortOutput", "contents": contents, "start": "0", "next": strconv.Itoa(len(contents))}, r.URL.Query().Get("fields")))
+	case r.URL.Host == "oslogin.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(path, ":signSshPublicKey"):
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			return respond(400, compositeGoogleError(400, "certificate request"))
+		}
+		var request struct {
+			SSHPublicKey    string `json:"sshPublicKey"`
+			ServiceAccount  string `json:"serviceAccount"`
+			ComputeInstance string `json:"computeInstance"`
+		}
+		if json.Unmarshal(raw, &request) != nil || !p.ownsInstance(request.ComputeInstance) {
+			// Not the target VM: the deployment's own certificate fixture.
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			return nil, nil, false
+		}
+		certificate, err := p.signLogin(request.SSHPublicKey)
+		if err != nil {
+			return respond(400, compositeGoogleError(400, err.Error()))
+		}
+		p.changes = append(p.changes, "sign login certificate")
+		return respond(200, map[string]string{"signedSshPublicKey": certificate})
 	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && p.operations[path] != nil:
 		return respond(200, p.operations[path])
 	case r.URL.Host == "compute.googleapis.com" && p.compute[path] != nil:
@@ -510,4 +537,35 @@ func (p *restoreTargetProvider) publishSerial(id, contents string) {
 		p.serial = map[string]string{}
 	}
 	p.serial[id] = contents
+}
+
+// ownsInstance reports whether an OS Login compute instance reference
+// ("projects/P/zones/Z/instances/ID") names a target VM of this provider.
+func (p *restoreTargetProvider) ownsInstance(ref string) bool {
+	id := ref[strings.LastIndex(ref, "/")+1:]
+	for path, resource := range p.compute {
+		if strings.Contains(path, "/instances/") && fmt.Sprint(resource["id"]) == id {
+			return true
+		}
+	}
+	return false
+}
+
+// signLogin issues a short OS Login user certificate for the operator, as the
+// deployment's own certificate fixture does.
+func (p *restoreTargetProvider) signLogin(public string) (string, error) {
+	ca, err := ssh.NewSignerFromKey(ed25519.PrivateKey(p.loginCA))
+	if err != nil {
+		return "", err
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(public))
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	cert := &ssh.Certificate{Key: key, CertType: ssh.UserCert, KeyId: "synthetic-oslogin", ValidPrincipals: []string{"operator_example_invalid"}, ValidAfter: uint64(now.Add(-time.Second).Unix()), ValidBefore: uint64(now.Add(4 * time.Minute).Unix())}
+	if err := cert.SignCert(rand.Reader, ca); err != nil {
+		return "", err
+	}
+	return string(ssh.MarshalAuthorizedKey(cert)), nil
 }

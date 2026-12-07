@@ -23,19 +23,29 @@ func identitySDKReply(t *testing.T, state *storageFactorySDKState, program strin
 	if state.Identities == nil {
 		state.Identities = map[string]provisionedIdentityWire{}
 	}
-	if _, ok := state.Identities[target.ResourceID]; ok {
-		t.Fatal("identity replay")
+	email := body.AccountID + "@" + target.Project + ".iam.gserviceaccount.com"
+	for _, existing := range state.Identities {
+		if existing.Email == email {
+			t.Fatal("identity replay")
+		}
 	}
-	uid := "6001"
+	key, uid := target.ResourceID, "6001"
 	if target.ResourceID == "transfer-identity" {
 		uid = "6002"
 		if state.Identities["host-identity"].UniqueID != "6001" {
 			t.Fatal("missing original host")
 		}
 	}
-	email := body.AccountID + "@" + target.Project + ".iam.gserviceaccount.com"
+	// A restore rehearsal's isolated target has its own host identity beside
+	// the original deployment's.
+	if _, ok := state.Identities[key]; ok && target.ResourceID == "host-identity" {
+		key, uid = "restore-host-identity", "6003"
+	}
+	if _, ok := state.Identities[key]; ok {
+		t.Fatal("identity replay")
+	}
 	original := provisionedIdentityWire{IAMServiceAccountObservation: IAMServiceAccountObservation{Email: email, Name: "projects/" + target.Project + "/serviceAccounts/" + email, ProjectID: target.Project, UniqueID: uid, Etag: "AQAB"}, DisplayName: body.ServiceAccount.DisplayName, Description: body.ServiceAccount.Description, OAuthClientID: uid}
-	state.Identities[target.ResourceID] = original
+	state.Identities[key] = original
 	observed := original
 	if state.Fault == "network-identity-replaced" {
 		observed.UniqueID = "6999"

@@ -36,13 +36,27 @@ type restoreTargetProvider struct {
 }
 
 func (p *restoreTargetProvider) RoundTrip(r *http.Request) (*http.Response, error) {
-	respond := func(status int, body any) (*http.Response, error) {
+	response, err, served := p.serve(r)
+	if !served {
+		return p.next.RoundTrip(r)
+	}
+	if os.Getenv("CTRLDB_COMPOSITE_FAKE_LOG") != "" && response != nil {
+		p.t.Logf("restore target: %s %s%s?%s -> %d", r.Method, r.URL.Host, r.URL.Path, r.URL.RawQuery, response.StatusCode)
+	}
+	return response, err
+}
+
+// serve answers a request for the target's own resources; served is false
+// for every other request.
+func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ error, served bool) {
+	served = true
+	respond := func(status int, body any) (*http.Response, error, bool) {
 		if status == http.StatusNoContent {
-			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil, true
 		}
 		response := compositeJSON(status, body)
 		response.Request = r
-		return response, nil
+		return response, nil, true
 	}
 	path := r.URL.Path
 	bucketPath := "/storage/v1/b/" + p.bucket
@@ -68,7 +82,7 @@ func (p *restoreTargetProvider) RoundTrip(r *http.Request) (*http.Response, erro
 		}
 		switch r.Method {
 		case http.MethodGet:
-			return respond(200, p.created)
+			return respond(200, compositeProject(p.created, r.URL.Query().Get("fields")))
 		case http.MethodDelete:
 			if len(p.objects) != 0 || r.URL.Query().Get("ifMetagenerationMatch") != fmt.Sprint(p.created["metageneration"]) {
 				return respond(412, compositeGoogleError(412, "bucket not empty or changed"))
@@ -110,7 +124,7 @@ func (p *restoreTargetProvider) RoundTrip(r *http.Request) (*http.Response, erro
 		}
 		switch r.Method {
 		case http.MethodGet:
-			return respond(200, object)
+			return respond(200, compositeProject(object, r.URL.Query().Get("fields")))
 		case http.MethodDelete:
 			delete(p.objects, name)
 			p.changes = append(p.changes, "delete object "+name)
@@ -139,7 +153,7 @@ func (p *restoreTargetProvider) RoundTrip(r *http.Request) (*http.Response, erro
 		p.changes = append(p.changes, "delete identity")
 		return respond(200, map[string]any{})
 	}
-	return p.next.RoundTrip(r)
+	return nil, nil, false
 }
 
 // deleteIdentity removes the restore target's identity (never the original

@@ -35,6 +35,10 @@ configuration must still match after the matrix. A replaced policy or bucket,
 missing tag, changed rule, unsupported condition or matching exception stops
 the proof.
 
+After apply, `ctrldb provision verify` re-reads both buckets' tag bindings and
+reports `failed` if either bucket no longer carries the binding apply recorded,
+because without it the deny policy no longer matches that bucket.
+
 These rows record `PolicyBoundDeny` evidence with source
 `original-policy-and-regional-tag-v1`; they have no simulated `Decision` field.
 The observer does not spend a separate Policy Troubleshooter request on each

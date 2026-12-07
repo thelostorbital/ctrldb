@@ -19,14 +19,16 @@ import (
 
 // verifyFollowUpProvider adds, in front of the completed-apply composite, the
 // provider state that appears after apply: the DR job's first run and its
-// copied objects, and the host's heartbeat. A drift mode changes one answer.
-// It records every request so the test can prove verify wrote nothing.
+// copied objects, and the host's heartbeat; and it serves apply's firewall
+// rules as apply read them back. A drift mode changes one answer. It records
+// every request so the test can prove verify wrote nothing.
 type verifyFollowUpProvider struct {
-	base  http.RoundTripper
-	now   func() time.Time
-	mu    sync.Mutex
-	mode  string
-	calls []string
+	base      http.RoundTripper
+	now       func() time.Time
+	mu        sync.Mutex
+	mode      string
+	calls     []string
+	firewalls map[string]json.RawMessage // by provider ID
 }
 
 const verifyRunName = "transferOperations/transferJobs-ctrldb-verify-1"
@@ -53,6 +55,28 @@ func (p *verifyFollowUpProvider) RoundTrip(r *http.Request) (*http.Response, err
 	started := now.Add(-30 * time.Minute)
 	path := r.URL.Path
 	switch {
+	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && strings.Contains(path, "/global/firewalls/"):
+		id := path[strings.LastIndex(path, "/")+1:]
+		created, ok := p.firewalls[id]
+		switch {
+		case mode == "firewalls-denied":
+			return reply(403, compositeGoogleError(403, "permission denied"))
+		case !ok || mode == "firewall-deleted":
+			return reply(404, compositeGoogleError(404, "not found"))
+		}
+		var rule map[string]any
+		if json.Unmarshal(created, &rule) != nil {
+			return reply(500, compositeGoogleError(500, "firewall"))
+		}
+		rule["kind"] = "compute#firewall"
+		if mode == "firewall-opened" {
+			rule["sourceRanges"] = []string{"0.0.0.0/0"}
+		}
+		return reply(200, rule)
+	case strings.HasSuffix(r.URL.Host, "cloudresourcemanager.googleapis.com") && r.Method == http.MethodGet && path == "/v3/tagBindings" && mode == "tag-binding-removed":
+		return reply(200, map[string]any{"tagBindings": []any{}})
+	case strings.HasSuffix(r.URL.Host, "cloudresourcemanager.googleapis.com") && r.Method == http.MethodGet && path == "/v3/tagBindings" && mode == "tag-bindings-denied":
+		return reply(403, compositeGoogleError(403, "permission denied"))
 	case r.URL.Host == "storagetransfer.googleapis.com" && r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/transferOperations/"):
 		if mode == "dr-run-denied" {
 			return reply(403, compositeGoogleError(403, "permission denied"))
@@ -175,7 +199,14 @@ func runDeploymentVerifySDK(t *testing.T, speed func(*testing.T)) {
 			speed(t)
 		}
 		c := f.Client
-		provider := &verifyFollowUpProvider{base: c.googleIdentity.base, now: func() time.Time { return c.clock() }}
+		records, err := readVerifyRecords(f.Options.Directory, result.Completion.OperationID)
+		if err != nil {
+			t.Fatal("apply records", err)
+		}
+		provider := &verifyFollowUpProvider{base: c.googleIdentity.base, now: func() time.Time { return c.clock() }, firewalls: map[string]json.RawMessage{}}
+		for _, firewall := range records.firewalls {
+			provider.firewalls[firewall.resource.ID] = firewall.created
+		}
 		c.googleIdentity.base = provider
 		before, err := os.ReadFile(f.Path)
 		if err != nil {
@@ -195,7 +226,7 @@ func runDeploymentVerifySDK(t *testing.T, speed func(*testing.T)) {
 			}
 			started := time.Now()
 			v, err := c.VerifyDeployment(context.Background(), options)
-			t.Log(mode, "verify elapsed:", time.Since(started), "dr:", v.DRCopy.State, v.DRCopy.Detail, "heartbeat:", v.Heartbeat.State, "alerts:", v.Alerts.State, v.Alerts.Detail, "err:", err)
+			t.Log(mode, "verify elapsed:", time.Since(started), "dr:", v.DRCopy.State, v.DRCopy.Detail, "heartbeat:", v.Heartbeat.State, "alerts:", v.Alerts.State, v.Alerts.Detail, "firewalls:", v.Firewalls.State, v.Firewalls.Detail, "backup tags:", v.BackupTags.State, v.BackupTags.Detail, "err:", err)
 			return v, err
 		}
 		v, err := run("healthy")
@@ -218,13 +249,22 @@ func runDeploymentVerifySDK(t *testing.T, speed func(*testing.T)) {
 			"dr-object-missing": func(v DeploymentVerification) bool {
 				return v.DRCopy.State == "failed" && strings.Contains(v.DRCopy.Detail, "missing or different")
 			},
+			"firewall-deleted": func(v DeploymentVerification) bool {
+				return v.Firewalls.State == "failed" && strings.Contains(v.Firewalls.Detail, "is missing") && v.BackupTags.State == "verified"
+			},
+			"firewall-opened": func(v DeploymentVerification) bool {
+				return v.Firewalls.State == "failed" && strings.Contains(v.Firewalls.Detail, "differs")
+			},
+			"tag-binding-removed": func(v DeploymentVerification) bool {
+				return v.BackupTags.State == "failed" && strings.Contains(v.BackupTags.Detail, "no longer has its backup tag binding") && v.Firewalls.State == "verified"
+			},
 		} {
 			v, err := run(mode)
 			if err != nil || !v.Failed() || v.Verified() || !failed(v) {
 				t.Fatal("drift not reported", mode, err)
 			}
 		}
-		for mode, step := range map[string]string{"policies-denied": "alert policies read", "dr-run-denied": "DR copy run read"} {
+		for mode, step := range map[string]string{"policies-denied": "alert policies read", "dr-run-denied": "DR copy run read", "firewalls-denied": "firewall read", "tag-bindings-denied": "backup tag bindings read"} {
 			if _, err := run(mode); !errors.Is(err, errDeploymentVerify) || !strings.HasSuffix(err.Error(), ": "+step) {
 				t.Fatal("unreadable provider answer not refused with its step", mode, err)
 			}

@@ -211,7 +211,7 @@ target mismatch return exit 3 without a partial inventory. Exit 0 means the
 scoped inventory was read; it does not establish ownership, deletion authority,
 database health, or backup protection. Resources outside the listed kinds are
 not covered. Use the completed operation's `provision verify` checks for its
-DR copy, heartbeat and alert policies.
+DR copy, heartbeat, alert policies, firewall rules and backup tag bindings.
 
 ## Inspect notification channels
 
@@ -533,7 +533,7 @@ ctrldb provision verify --state-dir /abs/state --apply-operation op-<id> \
 ```
 
 `--state-dir` and `--gcloud` must be absolute paths. Verify reads the completed
-apply's own records and reports three checks:
+apply's own records and reports five checks:
 
 - **DR copy:** the recorded job's first run copied every home backup object
   from before it started
@@ -542,6 +542,14 @@ apply's own records and reports three checks:
   minutes old.
 - **Alerts:** exactly the alert policies apply installed are present and
   enabled. No notification is sent.
+- **Firewalls:** both rules apply created (the application rule and the
+  administrator access rule) still exist under their recorded IDs and admit
+  exactly what they admitted when apply read them back: network, direction,
+  priority, sources, targets, protocols and ports, enabled, with logging.
+  For example, a source range `0.0.0.0/0` added later is reported failed.
+- **Backup tags:** the home and DR backup buckets still carry the tag
+  bindings apply recorded; their deny policies protect a bucket only through
+  that binding.
 
 Each check is `verified`, `pending` or `failed`. It exits 0 when all are
 verified, 8 while any is still pending (run it again later; the first DR run

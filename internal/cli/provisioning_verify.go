@@ -40,6 +40,8 @@ func (run *invocation) provisioningVerify(args []string) int {
 	run.outputf("  DR copy:      %s; %s", v.DRCopy.State, v.DRCopy.Detail)
 	run.outputf("  heartbeat:    %s; %s", v.Heartbeat.State, v.Heartbeat.Detail)
 	run.outputf("  alerts:       %s; %s", v.Alerts.State, v.Alerts.Detail)
+	run.outputf("  firewalls:    %s; %s", v.Firewalls.State, v.Firewalls.Detail)
+	run.outputf("  backup tags:  %s; %s", v.BackupTags.State, v.BackupTags.Detail)
 	switch {
 	case v.Failed():
 		run.errorf("a follow-up check failed; the deployment was left in place; follow the incident procedure")

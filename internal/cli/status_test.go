@@ -23,7 +23,7 @@ func (f statusReaderFunc) StatusDeployment(c context.Context, o gcp.VerifyOption
 func cliStatusFixture() gcp.DeploymentStatus {
 	at := fixedNow.Add(-time.Minute)
 	s := gcp.DeploymentStatus{Schema: "DeploymentStatusV1", Environment: "staging", Project: "example-project", ProjectNumber: "123456789012", OperationID: "op-1111111111111111", Instance: "example-vm", InstanceID: "987654321", Zone: "us-central1-a", ObservedAt: at, ValidUntil: fixedNow.Add(time.Minute), ProtectionGaps: []string{}}
-	s.Followup = gcp.DeploymentVerification{Schema: "DeploymentVerificationV1", Environment: s.Environment, OperationID: s.OperationID, CheckedAt: at, DRCopy: gcp.DRCopyCheck{State: "verified"}, Heartbeat: gcp.VerifyCheck{State: "verified"}, Alerts: gcp.VerifyCheck{State: "verified"}}
+	s.Followup = gcp.DeploymentVerification{Schema: "DeploymentVerificationV1", Environment: s.Environment, OperationID: s.OperationID, CheckedAt: at, DRCopy: gcp.DRCopyCheck{State: "verified"}, Heartbeat: gcp.VerifyCheck{State: "verified"}, Alerts: gcp.VerifyCheck{State: "verified"}, Firewalls: gcp.VerifyCheck{State: "verified"}, BackupTags: gcp.VerifyCheck{State: "verified"}}
 	for _, name := range []string{"vm", "mongodb-primary", "pbm-agent", "backup-storage", "pitr-running", "pitr-lag", "backup-age", "scheduled-backup-age", "root-disk-usage", "data-disk-usage", "memory-usage", "tls-expiry", "health-probe", "scheduled-backup-result", "cpu-usage"} {
 		value := 1.0
 		s.Checks = append(s.Checks, gcp.StatusCheck{Name: name, State: "healthy", ObservedAt: &at, Value: &value})

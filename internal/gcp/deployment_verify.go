@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
@@ -36,7 +39,8 @@ type VerifyCheck struct {
 
 // DeploymentVerification is the follow-up proof apply no longer waits for:
 // the DR mirror's first run, the host's own heartbeat and the installed alert
-// policies. A pending or failed check is reported; nothing is torn down,
+// policies, and that apply's firewall rules and backup tag bindings are still
+// in place. A pending or failed check is reported; nothing is torn down,
 // retried or replaced.
 type DeploymentVerification struct {
 	Schema      string      `json:"schema"`
@@ -46,16 +50,27 @@ type DeploymentVerification struct {
 	DRCopy      DRCopyCheck `json:"drCopy"`
 	Heartbeat   VerifyCheck `json:"heartbeat"`
 	Alerts      VerifyCheck `json:"alerts"`
+	Firewalls   VerifyCheck `json:"firewalls"`
+	BackupTags  VerifyCheck `json:"backupTags"`
 }
 
 // Verified reports whether every follow-up check passed.
 func (v DeploymentVerification) Verified() bool {
-	return v.DRCopy.State == "verified" && v.Heartbeat.State == "verified" && v.Alerts.State == "verified"
+	return v.DRCopy.State == "verified" && v.Heartbeat.State == "verified" && v.Alerts.State == "verified" &&
+		v.Firewalls.State == "verified" && v.BackupTags.State == "verified"
 }
 
 // Failed reports whether any follow-up check failed.
 func (v DeploymentVerification) Failed() bool {
-	return v.DRCopy.State == "failed" || v.Heartbeat.State == "failed" || v.Alerts.State == "failed"
+	return v.DRCopy.State == "failed" || v.Heartbeat.State == "failed" || v.Alerts.State == "failed" ||
+		v.Firewalls.State == "failed" || v.BackupTags.State == "failed"
+}
+
+// verifyFirewall is one firewall rule apply created, with the provider's
+// readback apply verified after creating it.
+type verifyFirewall struct {
+	resource provision.TeardownResource
+	created  json.RawMessage
 }
 
 type verifyRecords struct {
@@ -65,6 +80,8 @@ type verifyRecords struct {
 	dr            DeploymentDRTransfer
 	monitoring    DeploymentMonitoring
 	completedAt   time.Time
+	firewalls     []verifyFirewall
+	tagBindings   []provision.TeardownResource
 }
 
 func readVerifyRecords(directory control.StateDirectory, operation string) (verifyRecords, error) {
@@ -95,6 +112,37 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 	if !read(gate+".monitoring-installed.json", &r.monitoring) || r.monitoring.Schema != "DeploymentMonitoringV2" || !monitoringVMLabel.MatchString(r.monitoring.VM) {
 		return fail("monitoring")
 	}
+	// The same recorded identities teardown would remove.
+	resources, _, err := readTeardownRecords(directory, operation, false)
+	if err != nil {
+		return fail("resource inventory")
+	}
+	for _, resource := range resources {
+		switch resource.Kind {
+		case "compute-firewall-application":
+			var firewall DeploymentApplicationFirewall
+			if !read(gate+".application-firewall-verified.json", &firewall) || firewall.ID != resource.ID || len(firewall.Readback) == 0 {
+				return fail("application firewall")
+			}
+			r.firewalls = append(r.firewalls, verifyFirewall{resource, firewall.Readback})
+		case "compute-firewall-admin":
+			var verified struct {
+				Schema string
+				Proof  json.RawMessage
+			}
+			var proof struct{ Readback map[string]json.RawMessage }
+			if !read("deployment-admin-firewall-"+operation+"-admin-firewall.verified.json", &verified) || !strings.HasSuffix(verified.Schema, "VerifiedV1") ||
+				json.Unmarshal(verified.Proof, &proof) != nil || len(proof.Readback["Firewall"]) == 0 {
+				return fail("admin firewall")
+			}
+			r.firewalls = append(r.firewalls, verifyFirewall{resource, proof.Readback["Firewall"]})
+		case "tag-binding":
+			r.tagBindings = append(r.tagBindings, resource)
+		}
+	}
+	if len(r.firewalls) != 2 || len(r.tagBindings) != 2 {
+		return fail("resource inventory")
+	}
 	var plan struct {
 		Manifest json.RawMessage `json:"manifest"`
 	}
@@ -119,6 +167,8 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil {
 		return v, verifyRefusal("inputs")
 	}
+	// Verify observes the provider now; it never serves an earlier read.
+	ctx = withFreshReads(ctx)
 	records, err := readVerifyRecords(o.Directory, o.ApplyOperationID)
 	if err != nil {
 		return v, err
@@ -176,7 +226,126 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 		return v, verifyRefusal("alert policies response")
 	}
 	v.Alerts = alertPoliciesCheck(records.monitoring.Policies, listed)
+	v.Firewalls = VerifyCheck{State: "verified", Detail: "both firewall rules apply created are present and unchanged"}
+	base := teardownTarget{Account: scope.Account, Project: scope.Project}
+	for _, firewall := range records.firewalls {
+		target, err := teardownReadTarget(base, firewall.resource)
+		if err != nil {
+			return v, verifyRefusal("firewall target")
+		}
+		observed, err := c.readTeardownFirewall(ctx, target)
+		if err != nil {
+			return v, verifyRefusal("firewall read")
+		}
+		if check := firewallCheck(firewall, observed); check.State != "verified" {
+			v.Firewalls = check
+			break
+		}
+	}
+	v.BackupTags = VerifyCheck{State: "verified", Detail: "the backup and DR buckets keep the tag bindings their deny policies depend on"}
+	for _, binding := range records.tagBindings {
+		bucket, ok := verifyBindingBucket(binding)
+		if !ok {
+			return v, verifyRefusal("backup tag binding target")
+		}
+		raw, err := c.readTagBindings(ctx, common, bucket, binding.Location)
+		if err != nil {
+			return v, verifyRefusal("backup tag bindings read")
+		}
+		var listed []map[string]any
+		if decodeNetworkProviderJSON(raw, &listed) != nil {
+			return v, verifyRefusal("backup tag bindings response")
+		}
+		if !slices.ContainsFunc(listed, func(b map[string]any) bool { return b["name"] == binding.Name && b["tagValue"] == binding.ID }) {
+			v.BackupTags = VerifyCheck{State: "failed", Detail: "bucket " + bucket + " no longer has its backup tag binding; its deny policy no longer protects it"}
+			break
+		}
+	}
 	return v, nil
+}
+
+// verifyBindingBucket is the bucket a recorded backup tag binding is on; the
+// binding's name is "tagBindings/" + the escaped bucket resource + "/" + the
+// tag value.
+func verifyBindingBucket(b provision.TeardownResource) (string, bool) {
+	escaped, prefixed := strings.CutPrefix(b.Name, "tagBindings/")
+	escaped, suffixed := strings.CutSuffix(escaped, "/"+b.ID)
+	if !prefixed || !suffixed {
+		return "", false
+	}
+	parent, err := url.PathUnescape(escaped)
+	if err != nil {
+		return "", false
+	}
+	bucket, ok := strings.CutPrefix(parent, "//storage.googleapis.com/projects/_/buckets/")
+	return bucket, ok && storageBucketNamePattern.MatchString(bucket)
+}
+
+// firewallRule is what a firewall rule admits: the fields compared between
+// the rule apply created and the rule now in place, with lists in order.
+type firewallRule struct {
+	Network               string          `json:"network"`
+	Direction             string          `json:"direction"`
+	Priority              int             `json:"priority"`
+	Disabled              bool            `json:"disabled"`
+	SourceRanges          []string        `json:"sourceRanges"`
+	SourceTags            []string        `json:"sourceTags"`
+	SourceServiceAccounts []string        `json:"sourceServiceAccounts"`
+	TargetTags            []string        `json:"targetTags"`
+	TargetServiceAccounts []string        `json:"targetServiceAccounts"`
+	Allowed               []firewallPorts `json:"allowed"`
+	Denied                []firewallPorts `json:"denied"`
+	LogConfig             struct {
+		Enable bool `json:"enable"`
+	} `json:"logConfig"`
+}
+
+type firewallPorts struct {
+	Protocol string   `json:"IPProtocol"`
+	Ports    []string `json:"ports"`
+}
+
+func parseFirewallRule(raw []byte) (string, bool) {
+	var r firewallRule
+	if json.Unmarshal(raw, &r) != nil {
+		return "", false
+	}
+	for _, list := range []*[]string{&r.SourceRanges, &r.SourceTags, &r.SourceServiceAccounts, &r.TargetTags, &r.TargetServiceAccounts} {
+		if len(*list) == 0 {
+			*list = nil
+		}
+		slices.Sort(*list)
+	}
+	for _, rules := range []*[]firewallPorts{&r.Allowed, &r.Denied} {
+		if len(*rules) == 0 {
+			*rules = nil
+		}
+		for i := range *rules {
+			if len((*rules)[i].Ports) == 0 {
+				(*rules)[i].Ports = nil
+			}
+			slices.Sort((*rules)[i].Ports)
+		}
+	}
+	out, err := json.Marshal(r)
+	return string(out), err == nil
+}
+
+// firewallCheck requires the recorded rule, by identity, admitting exactly
+// what it admitted when apply created it.
+func firewallCheck(f verifyFirewall, observed teardownObservation) VerifyCheck {
+	if !observed.Exists {
+		return VerifyCheck{State: "failed", Detail: "firewall rule " + f.resource.Name + " is missing"}
+	}
+	if _, err := teardownIdentify(f.resource, observed); err != nil {
+		return VerifyCheck{State: "failed", Detail: "firewall rule " + f.resource.Name + " was replaced by another rule"}
+	}
+	created, okCreated := parseFirewallRule(f.created)
+	current, okCurrent := parseFirewallRule(observed.Resource)
+	if !okCreated || !okCurrent || created != current {
+		return VerifyCheck{State: "failed", Detail: "firewall rule " + f.resource.Name + " differs from the rule apply created"}
+	}
+	return VerifyCheck{State: "verified", Detail: "both firewall rules apply created are present and unchanged"}
 }
 
 // heartbeatCheck accepts a heartbeat that is recent and not from the future.

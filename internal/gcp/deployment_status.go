@@ -67,7 +67,7 @@ func (s DeploymentStatus) FreshAt(now time.Time) bool {
 		}
 		seen[check.Name] = true
 	}
-	for _, state := range []string{s.Followup.DRCopy.State, s.Followup.Heartbeat.State, s.Followup.Alerts.State} {
+	for _, state := range []string{s.Followup.DRCopy.State, s.Followup.Heartbeat.State, s.Followup.Alerts.State, s.Followup.Firewalls.State, s.Followup.BackupTags.State} {
 		if !slices.Contains([]string{"verified", "pending", "failed"}, state) {
 			return false
 		}

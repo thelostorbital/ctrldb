@@ -70,6 +70,8 @@ func (run *invocation) status(args []string) int {
 	run.outputf("  first DR copy: %s; %s", status.Followup.DRCopy.State, status.Followup.DRCopy.Detail)
 	run.outputf("  heartbeat: %s; %s", status.Followup.Heartbeat.State, status.Followup.Heartbeat.Detail)
 	run.outputf("  alert policies: %s; %s", status.Followup.Alerts.State, status.Followup.Alerts.Detail)
+	run.outputf("  firewall rules: %s; %s", status.Followup.Firewalls.State, status.Followup.Firewalls.Detail)
+	run.outputf("  backup tag bindings: %s; %s", status.Followup.BackupTags.State, status.Followup.BackupTags.Detail)
 	for _, gap := range status.ProtectionGaps {
 		run.outputf("  recorded protection gap: %s", gap)
 	}

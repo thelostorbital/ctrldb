@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,15 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		}
 		ctx := context.Background()
 		c := f.Client
+		// Provider inventory reads the completed-apply composite does not model
+		// are answered by the SDK fixture's scripted inventory.
+		value, ok := compositeFakes.Load(f.Path)
+		if !ok {
+			t.Fatal("composite fake")
+		}
+		inventory := &gcloudEmulation{t: t, config: f.State.SDK}
+		inventory.register()
+		c.googleIdentity.base = &restoreInventoryRouter{composite: value.(*compositeGoogleFake), inventory: inventory, base: c.googleIdentity.base}
 		// The host's backups in the home bucket, in front of the composite.
 		source, err := readRestoreSource(f.Options.Directory, result.Completion.OperationID)
 		if err != nil {
@@ -105,4 +115,40 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 			t.Fatal("restore rehearsal", err, "released:", rehearsal.Released, "restores:", len(rehearsal.Restores))
 		}
 	})
+}
+
+// restoreInventoryRouter sends a read that the completed-apply composite does
+// not model, and the gcloud emulation does, to the emulation's scripted
+// answers; everything else goes to the composite.
+type restoreInventoryRouter struct {
+	composite *compositeGoogleFake
+	inventory *gcloudEmulation
+	base      http.RoundTripper
+}
+
+func (p *restoreInventoryRouter) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet && !p.composite.handles(r) && p.inventory.handles(r) {
+		return p.inventory.RoundTrip(r)
+	}
+	return p.base.RoundTrip(r)
+}
+
+// handles reports whether the composite models r's method, host and path.
+func (f *compositeGoogleFake) handles(r *http.Request) bool {
+	for _, h := range f.handlers {
+		if h.method == r.Method && h.host.MatchString(r.URL.Host) && h.path.MatchString(r.URL.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// handles reports whether the emulation has a route for r.
+func (e *gcloudEmulation) handles(r *http.Request) bool {
+	for _, route := range e.routes {
+		if route.method == r.Method && route.host.MatchString(r.URL.Host) && route.path.MatchString(r.URL.Path) {
+			return true
+		}
+	}
+	return false
 }

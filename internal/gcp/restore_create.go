@@ -81,6 +81,9 @@ type restoreOperations struct {
 	uncertain func()
 }
 
+// restoreCreateStage names the check of a creation step that refused.
+func restoreCreateStage(stage string) error { return fmt.Errorf("%w: %s", errRestoreCreate, stage) }
+
 // unidentified refuses a creation that was dispatched and answered but whose
 // answer does not identify what was created: it may exist outside the
 // cleanup inventory, so the target cannot be proven deleted.
@@ -210,7 +213,8 @@ func createRestoreTarget(ctx context.Context, ops restoreOperations, in restoreC
 		}
 		ops.stage(step.name)
 		if err := step.run(); err != nil {
-			return s, fmt.Errorf("%w: %s", errRestoreCreate, step.name)
+			// A named check carries its stage after the step's name.
+			return s, fmt.Errorf("%w: %s%s", errRestoreCreate, step.name, strings.TrimPrefix(err.Error(), errRestoreCreate.Error()))
 		}
 	}
 	return s, ops.record("restore-target-verified", struct {
@@ -450,11 +454,11 @@ func (s *restoreTargetState) createCompute(ctx context.Context, ops restoreOpera
 	s.Inventory = append(s.Inventory, r)
 	readTarget, err := teardownReadTarget(base, r)
 	if err != nil {
-		return errRestoreCreate
+		return restoreCreateStage("read target")
 	}
 	// The original insertion operation must finish without error first.
 	if err := teardownComputeOperation(ctx, ops.teardown(), base, readTarget, raw); err != nil {
-		return errRestoreCreate
+		return restoreCreateStage("operation")
 	}
 	// Pin creation time from the original numeric target before the two
 	// consistency reads. A failed read leaves the provisional inventory entry
@@ -462,24 +466,24 @@ func (s *restoreTargetState) createCompute(ctx context.Context, ops restoreOpera
 	first, err := ops.read(readTarget)
 	var initial teardownComputeIdentity
 	if err != nil || !first.Exists || json.Unmarshal(first.Resource, &initial) != nil || initial.ID != resourceID || initial.Name != name {
-		return errRestoreCreate
+		return restoreCreateStage("first read")
 	}
 	created, err := time.Parse(time.RFC3339Nano, initial.Created)
 	if err != nil || created.Before(sent) || created.After(ops.now()) {
-		return errRestoreCreate
+		return restoreCreateStage("creation time")
 	}
 	r.Created = initial.Created
 	s.Inventory[len(s.Inventory)-1] = r
 	readback, err := restoreObserve(ops, base, r)
 	if err != nil {
-		return err
+		return restoreCreateStage("readback")
 	}
 	var identity teardownComputeIdentity
 	if json.Unmarshal(readback, &identity) != nil || identity.ID != resourceID || identity.Name != name {
-		return errRestoreCreate
+		return restoreCreateStage("identity")
 	}
 	if !s.computeProperties(step, in, readback) {
-		return errRestoreCreate
+		return restoreCreateStage("properties")
 	}
 	switch step {
 	case "restore-firewall":

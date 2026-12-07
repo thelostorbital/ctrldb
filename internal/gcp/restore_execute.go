@@ -156,12 +156,18 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	mu.Lock()
 	uncertain := ambiguous
 	mu.Unlock()
+	// An earlier failure is reported with any cleanup or release problem, so
+	// the investigation starts from what stopped the rehearsal.
+	failure := errors.Join(createErr, sessionErr)
+	earlier := ""
+	if failure != nil {
+		earlier = "; it stopped at: " + failure.Error()
+	}
 	if err != nil || uncertain {
 		_ = owner.manager.Stop(context.Background())
-		return result, fmt.Errorf("%w: target cleanup incomplete or a creation was ambiguous", errRestoreRehearsal)
+		return result, fmt.Errorf("%w: target cleanup incomplete or a creation was ambiguous%s", errRestoreRehearsal, earlier)
 	}
 	outcome := "verified"
-	failure := errors.Join(createErr, sessionErr)
 	if failure != nil {
 		outcome = "failed-cleaned"
 	}
@@ -177,7 +183,7 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	released, releaseErr := owner.manager.Release(ctx)
 	if releaseErr != nil || released.SHA256 == "" {
 		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
-		return result, fmt.Errorf("%w: lock release uncertain", errRestoreRehearsal)
+		return result, fmt.Errorf("%w: lock release uncertain%s", errRestoreRehearsal, earlier)
 	}
 	if journal.write("deployment-terminal-result", struct {
 		Schema, OperationID, Outcome, ReleasedSHA256 string

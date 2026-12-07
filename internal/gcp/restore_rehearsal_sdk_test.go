@@ -4,11 +4,14 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -34,6 +37,46 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		addRestoreReviewBackups(backups, source.source.Prefix, c.clock().UTC())
 		c.googleIdentity.base = backups
 		operation := "op-" + strings.Repeat("7", 16)
+		// The review's provider inventory for the derived isolated target.
+		var wire struct {
+			Manifest     json.RawMessage
+			PricingShape observation.MachineType
+		}
+		var manifest struct {
+			Spec struct {
+				GCP struct {
+					Subnet              string `json:"subnet"`
+					NetworkProvisioning struct {
+						CIDR string `json:"cidr"`
+					} `json:"networkProvisioning"`
+				} `json:"gcp"`
+				PBM struct {
+					Verification struct {
+						Network struct {
+							Subnet string `json:"subnet"`
+							CIDR   string `json:"cidr"`
+						} `json:"network"`
+					} `json:"verification"`
+				} `json:"pbm"`
+			} `json:"spec"`
+		}
+		if json.Unmarshal(f.Plan.JSON(), &wire) != nil || json.Unmarshal(wire.Manifest, &manifest) != nil {
+			t.Fatal("plan manifest")
+		}
+		document, err := config.DecodeManifest(wire.Manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		configuration, err := config.ProvisioningConfigurationFromManifest(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := provision.DeriveRestoreTarget(configuration, operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, v := manifest.Spec.GCP, manifest.Spec.PBM.Verification.Network
+		scriptRestoreReviewInventory(t, f.State.SDK, target.Configuration, wire.PricingShape, g.Subnet, g.NetworkProvisioning.CIDR, v.Subnet, v.CIDR)
 		encoded, summary, err := c.ReviewRestoreRehearsal(ctx, RestoreReviewOptions{Directory: f.Options.Directory, ApplyOperationID: result.Completion.OperationID, OperationID: operation})
 		if err != nil {
 			t.Fatal("restore review", err)

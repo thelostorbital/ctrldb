@@ -257,48 +257,7 @@ func restoreReviewFixture(t *testing.T) restoreReviewSDKFixture {
 	client.evidenceTTL = observation.MaxEvidenceLifetime
 	client.pricingTTL = observation.MaxPricingEvidenceLifetime
 	scriptResponse(t, sdk, "projects_describe", `{"projectId":"`+c.Project()+`","projectNumber":"`+number+`","lifecycleState":"ACTIVE"}`, 0)
-	compute := "https://compute.googleapis.com/compute/v1/projects/" + c.Project()
-	region := compute + "/regions/" + c.Region()
-	zone := compute + "/zones/" + c.Zone()
-	rows := func(values ...map[string]any) string {
-		raw, err := json.Marshal(values)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	scriptResponse(t, sdk, "compute_regions_list", rows(map[string]any{"name": c.Region(), "status": "UP", "selfLink": region}), 0)
-	scriptResponse(t, sdk, "compute_zones_list", rows(map[string]any{"name": c.Zone(), "region": region, "status": "UP", "selfLink": zone}), 0)
-	shape := wire.PricingShape
-	scriptResponse(t, sdk, "compute_machine-types_list", rows(map[string]any{"name": shape.Name, "zone": zone, "guestCpus": shape.GuestCPUs, "memoryMb": shape.MemoryMiB, "isSharedCpu": false, "selfLink": zone + "/machineTypes/" + shape.Name}), 0)
-	scriptResponse(t, sdk, "compute_networks_list", rows(map[string]any{"name": c.Network(), "selfLink": compute + "/global/networks/" + c.Network()}), 0)
-	subnet := func(name, cidr string) map[string]any {
-		row := map[string]any{"name": name, "region": region, "selfLink": region + "/subnetworks/" + name}
-		if cidr != "" {
-			row["ipCidrRange"] = cidr
-		}
-		return row
-	}
-	scriptResponse(t, sdk, "compute_networks_subnets_list", rows(subnet(manifest.Spec.GCP.Subnet, manifest.Spec.GCP.NetworkProvisioning.CIDR), subnet(manifest.Spec.PBM.Verification.Network.Subnet, manifest.Spec.PBM.Verification.Network.CIDR)), 0)
-	accounts, err := provision.PrerequisiteServiceAccounts(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var identities []map[string]any
-	for i, account := range accounts {
-		identities = append(identities, map[string]any{"email": account, "projectId": c.Project(), "uniqueId": fmt.Sprintf("1%020d", i)})
-	}
-	scriptResponse(t, sdk, "iam_service-accounts_list", rows(identities...), 0)
-	var services []map[string]any
-	for _, name := range observation.ProvisioningInventoryAPIs() {
-		services = append(services, map[string]any{"config": map[string]any{"name": name}, "state": "ENABLED"})
-	}
-	scriptResponse(t, sdk, "services_list", rows(services...), 0)
-	for _, key := range []string{"compute_firewall-rules_list", "compute_routers_list", "compute_addresses_list", "compute_instances_list", "compute_disks_list", "compute_snapshots_list", "compute_resource-policies_list", "storage_buckets_list", "secrets_list", "iam_roles_list"} {
-		scriptResponse(t, sdk, key, "[]", 0)
-	}
-	scriptResponse(t, sdk, "compute_project-info_describe", projectBootFixture, 0)
-	scriptResponse(t, sdk, "compute_project-zonal-metadata_describe", `{"fingerprint":"YWJjZA==","zone":"`+zone+`"}`, 0)
+	scriptRestoreReviewInventory(t, sdk, c, wire.PricingShape, manifest.Spec.GCP.Subnet, manifest.Spec.GCP.NetworkProvisioning.CIDR, manifest.Spec.PBM.Verification.Network.Subnet, manifest.Spec.PBM.Verification.Network.CIDR)
 
 	provider := &restoreReviewProvider{next: client.googleIdentity.base, bucket: manifest.Spec.PBM.Bucket, prefix: manifest.Spec.PBM.Prefix + "/", content: map[string][]byte{}, pages: refreshedCostPages(t, parts)}
 	chosen, lastWrite, total := addRestoreReviewBackups(provider, manifest.Spec.PBM.Prefix, now)
@@ -336,6 +295,55 @@ func addRestoreReviewBackups(provider *restoreReviewProvider, prefix string, now
 	total += int64(len(oplog))
 	sortRestoreObjects(provider.objects)
 	return chosen, lastWrite, total
+}
+
+// scriptRestoreReviewInventory answers the restore review's provider
+// inventory for target configuration c: its region, zone, machine type,
+// network and both subnets, the prerequisite identities and enabled APIs,
+// and no other resources of the listed kinds.
+func scriptRestoreReviewInventory(t *testing.T, sdk string, c config.ProvisioningConfiguration, shape observation.MachineType, appSubnet, appCIDR, restoreSubnet, restoreCIDR string) {
+	t.Helper()
+	compute := "https://compute.googleapis.com/compute/v1/projects/" + c.Project()
+	region := compute + "/regions/" + c.Region()
+	zone := compute + "/zones/" + c.Zone()
+	rows := func(values ...map[string]any) string {
+		raw, err := json.Marshal(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	scriptResponse(t, sdk, "compute_regions_list", rows(map[string]any{"name": c.Region(), "status": "UP", "selfLink": region}), 0)
+	scriptResponse(t, sdk, "compute_zones_list", rows(map[string]any{"name": c.Zone(), "region": region, "status": "UP", "selfLink": zone}), 0)
+	scriptResponse(t, sdk, "compute_machine-types_list", rows(map[string]any{"name": shape.Name, "zone": zone, "guestCpus": shape.GuestCPUs, "memoryMb": shape.MemoryMiB, "isSharedCpu": false, "selfLink": zone + "/machineTypes/" + shape.Name}), 0)
+	scriptResponse(t, sdk, "compute_networks_list", rows(map[string]any{"name": c.Network(), "selfLink": compute + "/global/networks/" + c.Network()}), 0)
+	subnet := func(name, cidr string) map[string]any {
+		row := map[string]any{"name": name, "region": region, "selfLink": region + "/subnetworks/" + name}
+		if cidr != "" {
+			row["ipCidrRange"] = cidr
+		}
+		return row
+	}
+	scriptResponse(t, sdk, "compute_networks_subnets_list", rows(subnet(appSubnet, appCIDR), subnet(restoreSubnet, restoreCIDR)), 0)
+	accounts, err := provision.PrerequisiteServiceAccounts(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var identities []map[string]any
+	for i, account := range accounts {
+		identities = append(identities, map[string]any{"email": account, "projectId": c.Project(), "uniqueId": fmt.Sprintf("1%020d", i)})
+	}
+	scriptResponse(t, sdk, "iam_service-accounts_list", rows(identities...), 0)
+	var services []map[string]any
+	for _, name := range observation.ProvisioningInventoryAPIs() {
+		services = append(services, map[string]any{"config": map[string]any{"name": name}, "state": "ENABLED"})
+	}
+	scriptResponse(t, sdk, "services_list", rows(services...), 0)
+	for _, key := range []string{"compute_firewall-rules_list", "compute_routers_list", "compute_addresses_list", "compute_instances_list", "compute_disks_list", "compute_snapshots_list", "compute_resource-policies_list", "storage_buckets_list", "secrets_list", "iam_roles_list"} {
+		scriptResponse(t, sdk, key, "[]", 0)
+	}
+	scriptResponse(t, sdk, "compute_project-info_describe", projectBootFixture, 0)
+	scriptResponse(t, sdk, "compute_project-zonal-metadata_describe", `{"fingerprint":"YWJjZA==","zone":"`+zone+`"}`, 0)
 }
 
 func sortRestoreObjects(objects []RestoreObject) {

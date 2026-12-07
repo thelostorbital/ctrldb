@@ -173,6 +173,16 @@ func restoreReviewStep(name string, step int, cause error) error {
 	return refusalError{errRestoreReview, named.stage}
 }
 
+// planRejection names a plan's own fixed rejection reason in a refusal, for
+// example "selected machine type is unavailable or deprecated".
+func planRejection(err error) error {
+	reason, ok := strings.CutPrefix(err.Error(), provision.ErrPlanRejected.Error()+": ")
+	if !ok || !errors.Is(err, provision.ErrPlanRejected) {
+		return err
+	}
+	return stagedError{err, reason}
+}
+
 // ReviewRestoreRehearsal builds the canonical review of one isolated restore
 // rehearsal. It mutates nothing and authorizes nothing.
 func (c *ReadClient) ReviewRestoreRehearsal(ctx context.Context, o RestoreReviewOptions) ([]byte, RestoreReviewSummary, error) {
@@ -258,7 +268,7 @@ func (c *ReadClient) ReviewRestoreRehearsal(ctx context.Context, o RestoreReview
 	now := c.clock().UTC()
 	plan, err := provision.CompileRestoreTarget(provision.Request{HostExecutor: &executor, Configuration: target.Configuration, Inventory: inventory, Account: scope.Account, Now: now, BootImage: image.Pin().JSON(), BootMetadata: metadata.JSON(), PublicBootSource: image.JSON()})
 	if err != nil {
-		return fail(17, err)
+		return fail(17, planRejection(err))
 	}
 	cost, subtotal, err := c.priceRestoreTarget(ctx, plan, scope.Account, target.Configuration.Project(), target.Configuration.Region())
 	if err != nil {

@@ -261,8 +261,15 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	}
 	target := osloginCertificateTarget{Account: s.inputs.Account, Project: s.inputs.Project, Region: s.inputs.Region, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, ServiceAccount: s.inputs.ServiceAccount, PublicKey: string(login.PublicKey())}
 	now := c.clock().UTC()
-	if !target.valid() || !profile.FreshFor(s.inputs.Account, s.inputs.Project, now) || !pin.FreshFor(s.pin, now) || !s.env.stageCurrent(ctx) {
-		return errDeploymentHostInstallation
+	switch {
+	case !target.valid():
+		return refusalError{errDeploymentHostInstallation, "authorization > certificate target"}
+	case !profile.FreshFor(s.inputs.Account, s.inputs.Project, now):
+		return refusalError{errDeploymentHostInstallation, "authorization > login profile"}
+	case !pin.FreshFor(s.pin, now):
+		return refusalError{errDeploymentHostInstallation, "authorization > host key"}
+	case !s.env.stageCurrent(ctx):
+		return refusalError{errDeploymentHostInstallation, "authorization > ownership or approval"}
 	}
 	if err = s.journal.write(prefix+"sign-intent", struct {
 		Schema, PublicKeySHA256, ProfileSHA256 string

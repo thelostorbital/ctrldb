@@ -275,7 +275,8 @@ func (e *restoreHostEnvironment) restoreInstallHost(ctx context.Context, executa
 	})
 	if err != nil || a.outcome.Receipt == nil {
 		e.poison()
-		return nil, errRestoreHost
+		// A named installer refusal carries its stage.
+		return nil, refusalError{errRestoreHost, refusalStage("install", err)}
 	}
 	return a, e.complete("restore-install", a, owner, struct {
 		Schema       string

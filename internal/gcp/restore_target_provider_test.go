@@ -48,7 +48,8 @@ type restoreTargetProvider struct {
 	// name), and the operations they produced by path.
 	compute    map[string]map[string]any
 	operations map[string]map[string]any
-	gone       map[string]bool // deleted compute resource paths
+	gone       map[string]bool           // deleted compute resource paths
+	roles      map[string]map[string]any // the target's custom roles by path
 	nextID     int
 }
 
@@ -249,6 +250,51 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 		return respond(404, compositeGoogleError(404, "no such source generation"))
 	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && restoreComputeInsert.MatchString(path):
 		return respond(p.computeInsert(r, restoreComputeInsert.FindStringSubmatch(path)))
+	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(path, "/setDeletionProtection") && p.compute[strings.TrimSuffix(path, "/setDeletionProtection")] != nil:
+		resource := p.compute[strings.TrimSuffix(path, "/setDeletionProtection")]
+		protect := r.URL.Query().Get("deletionProtection") != "false"
+		resource["deletionProtection"] = protect
+		collection := strings.TrimSuffix(path, "/setDeletionProtection")
+		collection = collection[:strings.LastIndex(collection, "/")]
+		scope := strings.TrimPrefix(collection[:strings.LastIndex(collection, "/")], "/compute/v1/projects/"+p.project+"/")
+		p.changes = append(p.changes, fmt.Sprintf("protect instance %v %v", resource["name"], protect))
+		return respond(200, p.computeOperation(scope, "https://www.googleapis.com/compute/v1/projects/"+p.project+"/"+scope, "instances", fmt.Sprint(resource["name"]), fmt.Sprint(resource["id"]), "setDeletionProtection", r.URL.Query().Get("requestId")))
+	case r.URL.Host == "iam.googleapis.com" && r.Method == http.MethodPost && path == "/v1/projects/"+p.project+"/roles":
+		var request struct {
+			RoleID string         `json:"roleId"`
+			Role   map[string]any `json:"role"`
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil || request.RoleID == "" || request.Role == nil {
+			return respond(400, compositeGoogleError(400, "unexpected role creation"))
+		}
+		name := "projects/" + p.project + "/roles/" + request.RoleID
+		if p.roles == nil {
+			p.roles = map[string]map[string]any{}
+		}
+		if p.roles["/v1/"+name] != nil {
+			return respond(409, compositeGoogleError(409, "role exists"))
+		}
+		role := request.Role
+		role["name"], role["etag"], role["deleted"] = name, "BwX0", false
+		if role["stage"] == nil {
+			role["stage"] = "GA"
+		}
+		p.roles["/v1/"+name] = role
+		p.changes = append(p.changes, "create role "+request.RoleID)
+		return respond(200, role)
+	case r.URL.Host == "iam.googleapis.com" && p.roles[path] != nil:
+		role := p.roles[path]
+		switch r.Method {
+		case http.MethodGet:
+			return respond(200, role)
+		case http.MethodDelete:
+			if role["deleted"] == true {
+				return respond(400, compositeGoogleError(400, "role already deleted"))
+			}
+			role["deleted"], role["etag"] = true, "BwX1"
+			p.changes = append(p.changes, "delete role "+path)
+			return respond(200, role)
+		}
 	case r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodGet && p.operations[path] != nil:
 		return respond(200, p.operations[path])
 	case r.URL.Host == "compute.googleapis.com" && p.compute[path] != nil:

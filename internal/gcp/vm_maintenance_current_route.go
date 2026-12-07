@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -36,8 +37,9 @@ type maintenanceCurrentRoute struct {
 // confirming re-read, the start of the check that established the route
 // (owner decision 2026-12-05). Everything else is judged at now.
 func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growthStorageTarget, metadata []byte, input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification, configurationSHA, replica, member string, now, evidenceAt time.Time) (maintenanceCurrentRoute, error) {
-	fail := func() (maintenanceCurrentRoute, error) {
-		return maintenanceCurrentRoute{}, errVMMaintenanceCurrentRoute
+	// Refusals are numbered in source order ("route selection step N").
+	fail := func(step int) (maintenanceCurrentRoute, error) {
+		return maintenanceCurrentRoute{}, refusalError{errVMMaintenanceCurrentRoute, fmt.Sprintf("route selection step %d", step)}
 	}
 	backup, window, bridge := input.Completed, input.Window, input.Bridge
 	metadataID, idErr := hex.DecodeString(backup.MetadataID)
@@ -50,15 +52,15 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		backup.Name != "ctrldb-"+backup.OperationID || backup.Size <= 0 || backup.StartedAt.Location() != time.UTC ||
 		backup.CompletedAt.Location() != time.UTC || backup.ObservedAt.Location() != time.UTC || backup.StartedAt.After(backup.CompletedAt) ||
 		backup.CompletedAt.After(backup.ObservedAt) || !strings.HasSuffix(member, ":27017") {
-		return fail()
+		return fail(1)
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
-		return fail()
+		return fail(2)
 	}
 	live, err := parseGrowthStorage(raw, target, now)
 	if err != nil {
-		return fail()
+		return fail(3)
 	}
 	prefix := strings.TrimSuffix(target.Prefix, "/")
 	metadataName := prefix + "/" + backup.Name + ".pbm.json"
@@ -70,30 +72,30 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		}
 	}
 	if metadataObject.Name == "" || len(metadata) == 0 || len(metadata) > 1<<20 {
-		return fail()
+		return fail(4)
 	}
 	parsed, err := parseRetentionMetadata(metadata, growthMetadataObject(metadataObject), target.Bucket, prefix, replica, member, now)
 	if err != nil || parsed.Name != backup.Name || parsed.CompletedAt != backup.CompletedAt ||
 		parsed.RestoreTime.Unix() != int64(backup.LastWrite.Seconds) || parsed.RestoreIncrement != backup.LastWrite.Increment {
-		return fail()
+		return fail(5)
 	}
 	var m retentionPBMMetadata
 	if decodeVersionJSON(metadata, &m) != nil || m.OPID != backup.OperationID || m.Size != backup.Size ||
 		m.Start != backup.StartedAt.Unix() || m.Completed != backup.CompletedAt.Unix() ||
 		m.First != (retentionPBMTime{backup.FirstWrite.Seconds, backup.FirstWrite.Increment}) ||
 		m.Last != (retentionPBMTime{backup.LastWrite.Seconds, backup.LastWrite.Increment}) {
-		return fail()
+		return fail(6)
 	}
 	root := prefix + "/" + backup.Name + "/" + replica + "/"
 	for _, name := range []string{m.Replsets[0].BackupName, m.Replsets[0].OplogName} {
 		if !strings.HasPrefix(name, backup.Name+"/"+replica+"/") || path.Clean(name) != name || strings.Contains(name, "../") {
-			return fail()
+			return fail(7)
 		}
 	}
 	dumpName := prefix + "/" + m.Replsets[0].BackupName
 	oplogName := prefix + "/" + m.Replsets[0].OplogName
 	if dumpName == oplogName || strings.HasPrefix(dumpName, oplogName+"/") || strings.HasPrefix(oplogName, dumpName+"/") {
-		return fail()
+		return fail(8)
 	}
 	route := growthRecoveryRoute{Bucket: live.BucketState, MetadataSHA256: backupHash(metadata), Base: backup.LastWrite, Point: window.End.Seconds,
 		Files: []RestoreObject{metadataObject}}
@@ -107,11 +109,11 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		switch {
 		case strings.HasPrefix(object.Name, prefix+"/"+backup.Name+"/"):
 			if !strings.HasPrefix(object.Name, root) {
-				return fail()
+				return fail(9)
 			}
 			size, err := strconv.ParseInt(object.Size, 10, 64)
 			if err != nil || size <= 0 {
-				return fail()
+				return fail(10)
 			}
 			route.Files = append(route.Files, object)
 			dump = dump || object.Name == dumpName
@@ -119,7 +121,7 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		case strings.HasPrefix(object.Name, prefix+"/pbmPitr/"+replica+"/"):
 			chunk, err := parseRetentionChunk(growthMetadataObject(object), prefix, replica, now)
 			if err != nil {
-				return fail()
+				return fail(11)
 			}
 			end := retentionPBMTime{uint32(chunk.End.Unix()), chunk.EndIncrement}
 			start := retentionPBMTime{uint32(chunk.Start.Unix()), chunk.StartIncrement}
@@ -130,7 +132,7 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		}
 	}
 	if !dump || !oplog || len(chunks) != window.Chunks {
-		return fail()
+		return fail(12)
 	}
 	slices.SortFunc(chunks, func(a, b candidateChunk) int {
 		ca, cb := a.chunk, b.chunk
@@ -152,12 +154,12 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		object, chunk := candidate.object, candidate.chunk
 		size, sizeErr := strconv.ParseInt(object.Size, 10, 64)
 		if sizeErr != nil || size <= 0 || bytes > window.Bytes-size {
-			return fail()
+			return fail(13)
 		}
 		start := retentionPBMTime{uint32(chunk.Start.Unix()), chunk.StartIncrement}
 		chunkEnd := retentionPBMTime{uint32(chunk.End.Unix()), chunk.EndIncrement}
 		if cursor.before(start) || end.before(chunkEnd) {
-			return fail()
+			return fail(14)
 		}
 		if cursor.before(chunkEnd) {
 			cursor = chunkEnd
@@ -172,12 +174,12 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		route.Files = append(route.Files, object)
 	}
 	if cursor != end || bytes != window.Bytes || bridgeMatches != 1 {
-		return fail()
+		return fail(15)
 	}
 	slices.SortFunc(route.Files, func(a, b RestoreObject) int { return strings.Compare(a.Name, b.Name) })
 	receiptRaw, err := json.Marshal(receipt)
 	if err != nil {
-		return fail()
+		return fail(16)
 	}
 	return maintenanceCurrentRoute{route, window.End, input.SHA256(), backupHash(receiptRaw)}, nil
 }

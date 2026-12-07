@@ -153,7 +153,10 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	defer clear(homeMetadata)
 	homeRoute, err := selectCurrentMaintenanceRoute(homeBefore, homeTarget, homeMetadata, input, receipt,
 		desired.SHA256(), r.replica, r.review.Source.Member, started, evidenceAt)
-	if err != nil || !current() {
+	if err != nil {
+		return CurrentVMMaintenanceRouteObservation{}, refusalError{errVMMaintenanceCurrentRouteRead, refusalStage("step 11", err)}
+	}
+	if !current() {
 		return fail(11)
 	}
 	homeAfter, err := read.homeStorage(ctx, homeTarget)

@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// restoreTargetTime is Cloud Storage's timestamp form (milliseconds).
+const restoreTargetTime = "2006-01-02T15:04:05.000Z07:00"
+
 // restoreTargetProvider models the isolated restore target's own resources in
 // front of the completed-apply composite: the copy bucket with its objects and
 // IAM policy, and deletion of the target's host identity. Every other request
@@ -69,7 +72,7 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body["name"] != p.bucket || r.URL.Query().Get("project") != p.project || p.created != nil {
 			return respond(400, compositeGoogleError(400, "unexpected bucket creation"))
 		}
-		now := time.Now().UTC().Format(time.RFC3339Nano)
+		now := time.Now().UTC().Format(restoreTargetTime)
 		body["kind"], body["id"], body["projectNumber"], body["generation"], body["metageneration"] = "storage#bucket", p.bucket, "123456789", "1800000000000001", "1"
 		body["timeCreated"], body["updated"], body["locationType"] = now, now, "region"
 		p.created, p.objects = body, map[string]map[string]any{}
@@ -140,7 +143,7 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 			if o.Name != source || o.Generation != q.Get("sourceGeneration") {
 				continue
 			}
-			copied := map[string]any{"kind": "storage#object", "bucket": p.bucket, "name": o.Name, "size": o.Size, "crc32c": o.CRC32C, "generation": fmt.Sprint(1800000000100000 + len(p.objects)), "metageneration": "1", "storageClass": "STANDARD", "timeCreated": time.Now().UTC().Format(time.RFC3339Nano)}
+			copied := map[string]any{"kind": "storage#object", "bucket": p.bucket, "name": o.Name, "size": o.Size, "crc32c": o.CRC32C, "generation": fmt.Sprint(1800000000100000 + len(p.objects)), "metageneration": "1", "storageClass": "STANDARD", "timeCreated": time.Now().UTC().Format(restoreTargetTime)}
 			p.objects[destination] = copied
 			p.changes = append(p.changes, "copy "+o.Name)
 			return respond(200, map[string]any{"kind": "storage#rewriteResponse", "done": true, "totalBytesRewritten": o.Size, "objectSize": o.Size, "resource": copied})

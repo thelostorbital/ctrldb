@@ -90,6 +90,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		// The isolated target's own resources, in front of the backups.
 		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket, account: f.Options.Approval.Scope().Account}
 		c.googleIdentity.base = targetProvider
+		t.Log("restore target address", target.Configuration.PrivateAddress(), "subnet", target.Subnet, target.Configuration.Subnet())
 		// The prerequisite identities (application and backup policy) exist
 		// before planning: the operator provides them, so the provider lists
 		// them beside apply's own.

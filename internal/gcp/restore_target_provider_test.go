@@ -83,6 +83,10 @@ func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int,
 		body["status"] = "READY"
 	}
 	p.compute[prefix+id], p.compute[prefix+name] = body, body
+	if os.Getenv("CTRLDB_COMPOSITE_FAKE_LOG") != "" {
+		raw, _ := json.Marshal(body)
+		p.t.Logf("restore target: created %s %s", collection, raw)
+	}
 	op := p.computeOperation(scope, base, collection, name, id, "insert", r.URL.Query().Get("requestId"))
 	p.changes = append(p.changes, "create "+collection+" "+name)
 	return 200, op

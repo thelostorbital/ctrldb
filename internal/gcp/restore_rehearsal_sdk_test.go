@@ -87,6 +87,9 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The isolated target's own resources, in front of the backups.
+		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket}
+		c.googleIdentity.base = targetProvider
 		// The prerequisite identities (application and backup policy) exist
 		// before planning: the operator provides them, so the provider lists
 		// them beside apply's own.
@@ -146,6 +149,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 		for _, o := range rehearsal.Cleanup {
 			t.Log("cleanup", o.State, o.Kind, o.Name)
 		}
+		t.Log("restore target changes:", targetProvider.changes)
 		if err != nil || !rehearsal.Released || len(rehearsal.Restores) != 2 {
 			t.Fatal("restore rehearsal", err, "released:", rehearsal.Released, "restores:", len(rehearsal.Restores))
 		}

@@ -104,10 +104,11 @@ func restoreHostPeer(lastWrite uint32) deploymentApplySessionPeer {
 					if !storageChain.Complete() || (frame.Kind == "restore-pitr") != (base != nil) {
 						return errors.New("restore ordering")
 					}
-					permit, err := hostoperation.VerifyRestoreRehearsalPermit(public, frame.Document, frame.Signature, time.Now().UTC())
+					verified, err := hostoperation.VerifyRestoreRehearsalPermit(public, frame.Document, frame.Signature, time.Now().UTC())
 					if err != nil {
 						return err
 					}
+					permit := verified.Permit()
 					if permit.Request.ClaimSHA256 != claim || permit.Kind != frame.Kind {
 						return errors.New("restore permit binding")
 					}
@@ -115,6 +116,10 @@ func restoreHostPeer(lastWrite uint32) deploymentApplySessionPeer {
 					raw, err := json.Marshal(receipt)
 					if err != nil {
 						return err
+					}
+					// The host checks its own report against the permit first.
+					if err := verified.ValidateRestoreReceipt(raw, true); err != nil {
+						return fmt.Errorf("restore peer %s receipt: %w", frame.Kind, err)
 					}
 					if frame.Kind == "restore-base" {
 						base = &receipt

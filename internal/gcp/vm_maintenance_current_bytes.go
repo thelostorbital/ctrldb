@@ -166,7 +166,14 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 		}
 		return OriginalVMMaintenanceRouteBytes{}, refusalError{errVMMaintenanceCurrentBytes, stage}
 	}
-	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, time.Time{})
+	// The first read judges the host's window and bridge evidence when the PITR
+	// byte receipt established it, as the confirming read below judges it when
+	// the first read did (owner decision 2026-12-05). At live speed a request
+	// renewal and the byte verification put this read about a minute after the
+	// host's observation, beyond the evidence's 30 seconds; PITR is paused and
+	// drained, so the reviewed chunks cannot change meanwhile (live restarts
+	// 74e85424, 5fe35948, 92066638: route selection step 1).
+	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, receipt.ObservedAt)
 	if err != nil || len(first.pairs) == 0 {
 		return refuse("first route read", err)
 	}

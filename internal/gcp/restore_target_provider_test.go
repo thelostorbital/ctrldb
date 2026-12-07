@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -28,6 +29,7 @@ type restoreTargetProvider struct {
 	t       *testing.T
 	next    http.RoundTripper
 	state   string // composite provider state file (identities)
+	sdk     string // the gcloud fixture's config (scripted project policy)
 	project string
 	home    *restoreReviewProvider
 	bucket  string
@@ -94,6 +96,8 @@ func (p *restoreTargetProvider) computeInsert(r *http.Request, m []string) (int,
 	}
 	if collection == "instances" {
 		body["status"] = "RUNNING"
+		// Compute Engine lists the VM as each attached disk's user.
+		p.diskUsers(body, []any{body["selfLink"]})
 	}
 	if collection == "disks" {
 		body["status"] = "READY"
@@ -259,6 +263,18 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 		scope := strings.TrimPrefix(collection[:strings.LastIndex(collection, "/")], "/compute/v1/projects/"+p.project+"/")
 		p.changes = append(p.changes, fmt.Sprintf("protect instance %v %v", resource["name"], protect))
 		return respond(200, p.computeOperation(scope, "https://www.googleapis.com/compute/v1/projects/"+p.project+"/"+scope, "instances", fmt.Sprint(resource["name"]), fmt.Sprint(resource["id"]), "setDeletionProtection", r.URL.Query().Get("requestId")))
+	case r.URL.Host == "cloudresourcemanager.googleapis.com" && r.Method == http.MethodPost && path == "/v1/projects/"+p.project+":setIamPolicy":
+		var request struct {
+			Policy map[string]any `json:"policy"`
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Policy == nil {
+			return respond(400, compositeGoogleError(400, "unexpected policy write"))
+		}
+		policy, err := p.setProjectPolicy(request.Policy)
+		if err != nil {
+			return respond(409, compositeGoogleError(409, err.Error()))
+		}
+		return respond(200, policy)
 	case r.URL.Host == "iam.googleapis.com" && r.Method == http.MethodPost && path == "/v1/projects/"+p.project+"/roles":
 		var request struct {
 			RoleID string         `json:"roleId"`
@@ -307,6 +323,9 @@ func (p *restoreTargetProvider) serve(r *http.Request) (_ *http.Response, _ erro
 			collection := path[:strings.LastIndex(path, "/")]
 			scope := strings.TrimPrefix(collection[:strings.LastIndex(collection, "/")], "/compute/v1/projects/"+p.project+"/")
 			base := "https://www.googleapis.com/compute/v1/projects/" + p.project + "/" + scope
+			if strings.HasSuffix(collection, "/instances") {
+				p.diskUsers(resource, nil)
+			}
 			delete(p.compute, collection+"/"+id)
 			delete(p.compute, collection+"/"+name)
 			if p.gone == nil {
@@ -403,4 +422,55 @@ func (p *restoreTargetProvider) resolveLinks(body map[string]any) {
 			}
 		}
 	}
+}
+
+// diskUsers sets the users of every disk the VM body attaches.
+func (p *restoreTargetProvider) diskUsers(vm map[string]any, users []any) {
+	disks, _ := vm["disks"].([]any)
+	for _, disk := range disks {
+		d, _ := disk.(map[string]any)
+		source, _ := d["source"].(string)
+		if resource := p.compute["/compute/v1/"+strings.TrimPrefix(source, "https://www.googleapis.com/compute/v1/")]; resource != nil {
+			if users == nil {
+				delete(resource, "users")
+			} else {
+				resource["users"] = users
+			}
+		}
+	}
+}
+
+// setProjectPolicy replaces the project IAM policy the fixture publishes when
+// the written etag is current, and returns it with a new etag.
+func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[string]any, error) {
+	unlock, err := lockStorageFactoryState(p.state)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	key := filepath.Join(p.sdk, "responses", "projects_get-iam-policy_"+p.project)
+	raw, err := os.ReadFile(key)
+	var current map[string]any
+	if err != nil || json.Unmarshal(raw, &current) != nil {
+		return nil, fmt.Errorf("project policy unavailable")
+	}
+	if current["etag"] != policy["etag"] {
+		return nil, fmt.Errorf("concurrent policy change")
+	}
+	p.nextID++
+	policy["etag"] = fmt.Sprintf("BwRestore%d=", p.nextID)
+	written, err := json.Marshal(policy)
+	if err != nil || os.WriteFile(key, written, 0600) != nil {
+		return nil, fmt.Errorf("project policy write")
+	}
+	// The projection the controller reads, when the fixture published one.
+	projected := key + "." + backupHash([]byte("--format=json(bindings,etag,version)"))
+	if _, err := os.Stat(projected); err == nil {
+		view, _ := json.Marshal(map[string]any{"bindings": policy["bindings"], "etag": policy["etag"], "version": policy["version"]})
+		if os.WriteFile(projected, view, 0600) != nil {
+			return nil, fmt.Errorf("project policy write")
+		}
+	}
+	p.changes = append(p.changes, "set project policy")
+	return policy, nil
 }

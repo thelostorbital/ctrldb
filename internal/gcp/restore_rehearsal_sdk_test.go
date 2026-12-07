@@ -88,7 +88,7 @@ func TestRestoreRehearsalAfterCompletedApplyThroughSDK(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The isolated target's own resources, in front of the backups.
-		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket, account: f.Options.Approval.Scope().Account}
+		targetProvider := &restoreTargetProvider{t: t, next: backups, state: f.Path, project: configuration.Project(), home: backups, bucket: target.Bucket, account: f.Options.Approval.Scope().Account, sdk: f.State.SDK}
 		// Apply's network and subnets, which the target names by ID.
 		resources, _, err := readTeardownRecords(f.Options.Directory, result.Completion.OperationID, false)
 		if err != nil {

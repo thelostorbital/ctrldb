@@ -23,6 +23,21 @@ var liveCalls struct {
 	// recent keeps the latest calls with their start times, logged when a
 	// live-timings test fails, to show where its time went.
 	recent []liveCall
+	// fixture is the wall time fixture programs spent answering emulated
+	// requests: test overhead that a live provider call does not have.
+	fixture time.Duration
+	// fixtureRuns counts those programs; each is also counted as a request.
+	fixtureRuns int
+}
+
+// liveFixtureTime adds one fixture program's wall time.
+func liveFixtureTime(d time.Duration) {
+	liveCalls.Lock()
+	defer liveCalls.Unlock()
+	if liveCalls.counts != nil {
+		liveCalls.fixture += d
+		liveCalls.fixtureRuns++
+	}
 }
 
 type liveCall struct {
@@ -148,7 +163,8 @@ func withLiveTimings(t *testing.T) {
 		processTrace = savedTrace
 		liveCalls.Lock()
 		counts, recent := liveCalls.counts, liveCalls.recent
-		liveCalls.counts, liveCalls.recent = nil, nil
+		fixture, fixtureRuns := liveCalls.fixture, liveCalls.fixtureRuns
+		liveCalls.counts, liveCalls.recent, liveCalls.fixture, liveCalls.fixtureRuns = nil, nil, 0, 0
 		liveCalls.Unlock()
 		if t.Failed() {
 			var timeline []string
@@ -177,6 +193,9 @@ func withLiveTimings(t *testing.T) {
 			lines = append(lines, fmt.Sprintf("%5d %s", counts[key], key))
 		}
 		t.Logf("live-timings provider calls: %d\n%s", total, strings.Join(lines, "\n"))
+		// Fixture programs are emulation overhead: their wall time is not part
+		// of a live run, and each is counted above as both request and process.
+		t.Logf("live-timings fixture programs: %d runs, %s wall time (test overhead, not provider time)", fixtureRuns, fixture.Round(time.Second))
 	})
 	for value, d := range map[*atomic.Int64]time.Duration{&liveEmulationLatencyNanos: liveCallLatency, &liveStopNanos: liveStopTime, &liveStartNanos: liveStartTime, &liveResizeNanos: liveResizeTime} {
 		saved := value.Swap(int64(d))

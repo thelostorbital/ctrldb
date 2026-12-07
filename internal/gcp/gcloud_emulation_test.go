@@ -880,6 +880,8 @@ func (e *gcloudEmulation) runFixtureProgram(r *http.Request, program string, tar
 		return nil, false, nil
 	}
 	// The fixture interpreter runs through the package's process boundary.
+	started := time.Now()
+	defer func() { liveFixtureTime(time.Since(started)) }()
 	result, err := runPinnedProcess(r.Context(), runner.Request{
 		Arguments: []string{"-I", "-S", "-c", program, info.Installation.SDKRoot, string(target)},
 		Timeout:   time.Minute, StdoutLimitBytes: 16 << 20, StderrLimitBytes: 64 << 10,

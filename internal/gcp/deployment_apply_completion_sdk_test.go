@@ -149,7 +149,16 @@ func completionSDKReply(t *testing.T, s *storageFactorySDKState, program string,
 			if c.Job != nil || c.Delegation == nil {
 				t.Fatal("DR job replay or ordering")
 			}
-			c.Job, result = target.Body, target.Body
+			// The provider answers with the created job, which adds its
+			// creation and modification times to the submitted body.
+			var job map[string]any
+			if json.Unmarshal(target.Body, &job) != nil {
+				t.Fatal("DR job body")
+			}
+			at := time.Now().UTC().Format(time.RFC3339Nano)
+			job["creationTime"], job["lastModificationTime"] = at, at
+			created, _ := json.Marshal(job)
+			c.Job, result = target.Body, created
 		default:
 			t.Fatal("unexpected DR write kind")
 		}

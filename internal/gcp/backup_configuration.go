@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -168,18 +169,35 @@ func (client *ReadClient) ObserveBackupConfiguration(ctx context.Context, accoun
 	}
 	var previous backupConfigurationSnapshot
 	for i := 0; i < 2; i++ {
+		// The home bucket, DR bucket and audit reads are independent, so they
+		// run at once (at live provider speed each bucket takes about 15 s and
+		// a VM restart repeats this read many times). Each finishes, and a
+		// refusal names the first failed read in source order.
 		snapshot := backupConfigurationSnapshot{ManifestSHA256: c.Revision()}
-		snapshot.Home, err = client.readBackupConfigurationBucket(ctx, common, r.Home, r.HomeBucket, r.HomePolicyUID, started)
-		if err != nil {
-			return BackupConfigurationObservation{}, backupContextStep(ctx, 4, err)
+		var homeErr, drErr, auditErr error
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			snapshot.Home, homeErr = client.readBackupConfigurationBucket(ctx, common, r.Home, r.HomeBucket, r.HomePolicyUID, started)
+		}()
+		go func() {
+			defer wg.Done()
+			snapshot.DR, drErr = client.readBackupConfigurationBucket(ctx, common, r.DR, r.DRBucket, r.DRPolicyUID, started)
+		}()
+		go func() {
+			defer wg.Done()
+			snapshot.AuditSHA256, auditErr = client.readBackupAuditSnapshot(ctx, common)
+		}()
+		wg.Wait()
+		if homeErr != nil {
+			return BackupConfigurationObservation{}, backupContextStep(ctx, 4, homeErr)
 		}
-		snapshot.DR, err = client.readBackupConfigurationBucket(ctx, common, r.DR, r.DRBucket, r.DRPolicyUID, started)
-		if err != nil {
-			return BackupConfigurationObservation{}, backupContextStep(ctx, 5, err)
+		if drErr != nil {
+			return BackupConfigurationObservation{}, backupContextStep(ctx, 5, drErr)
 		}
-		snapshot.AuditSHA256, err = client.readBackupAuditSnapshot(ctx, common)
-		if err != nil {
-			return BackupConfigurationObservation{}, backupContextStep(ctx, 6, err)
+		if auditErr != nil {
+			return BackupConfigurationObservation{}, backupContextStep(ctx, 6, auditErr)
 		}
 		if i > 0 && snapshot != previous {
 			return BackupConfigurationObservation{}, stagedStep("backup configuration", 7, errBackupDeny)

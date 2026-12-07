@@ -30,22 +30,27 @@ func TestBackupTransferConnectedObservation(t *testing.T) {
 			now := created.Add(time.Minute)
 			client.clock = func() time.Time { return now }
 			r := backupConfigurationFixture(t, sdk)
-			var bindings []string
-			for i := 0; i < 4; i++ {
-				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
-					target, err := backupTarget(request)
-					if err != nil {
-						t.Fatal(err)
-					}
-					parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
-					raw, err := json.Marshal([]map[string]string{{"parent": parent, "name": "tagBindings/" + url.PathEscape(parent) + "/" + request.TagValueID, "tagValue": request.TagValueID}})
-					if err != nil {
-						t.Fatal(err)
-					}
-					bindings = append(bindings, string(raw))
+			// Home and DR are read at once, so each bucket has its own answers.
+			byParent := map[string][]string{}
+			var parents []string
+			for _, request := range []BackupDenyRequest{r.Home, r.DR} {
+				target, err := backupTarget(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
+				raw, err := json.Marshal([]map[string]string{{"parent": parent, "name": "tagBindings/" + url.PathEscape(parent) + "/" + request.TagValueID, "tagValue": request.TagValueID}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				parents = append(parents, parent)
+				for i := 0; i < 4; i++ {
+					byParent[parent] = append(byParent[parent], string(raw))
 				}
 			}
-			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
+			for _, parent := range parents {
+				scriptParentResponseSequence(t, sdk, "resource-manager_tags_bindings_list", parent, byParent[parent]...)
+			}
 			plan, err := RenderBackupTransfer(r, "ctrldb-example")
 			if err != nil {
 				t.Fatal(err)

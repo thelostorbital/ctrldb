@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -24,7 +25,14 @@ func TestGoogleBackupConfigurationMetadata(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
-			c.clock = func() time.Time { return now }
+			// Home, DR and audit reads arrive at once; the fake's counters
+			// and clock are shared, so it answers one request at a time.
+			var fakeMu sync.Mutex
+			c.clock = func() time.Time {
+				fakeMu.Lock()
+				defer fakeMu.Unlock()
+				return now
+			}
 			configuration := backupConfigurationFixture(t, sdk)
 			fixture := func(key string) []byte {
 				raw, err := os.ReadFile(filepath.Join(sdk, "responses", key))
@@ -54,6 +62,8 @@ func TestGoogleBackupConfigurationMetadata(t *testing.T) {
 			writerCalls := map[string]int{}
 			policyCalls := 0
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				fakeMu.Lock()
+				defer fakeMu.Unlock()
 				response := func(raw []byte, status int) (*http.Response, error) {
 					return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw)), Request: req}, nil
 				}

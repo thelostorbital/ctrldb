@@ -46,8 +46,8 @@ func backupConfigurationFixture(t *testing.T, sdk string) BackupConfigurationReq
 		backupTagResponses(t, sdk, request, "none")
 	}
 	scriptResponse(t, sdk, "iam_service-accounts_keys_list", "[]", 0)
-	bindings := make([]string, 0, 4)
-	for _, request := range []BackupDenyRequest{home, dr, home, dr} {
+	// Home and DR are read at once, so each bucket has its own answers.
+	for _, request := range []BackupDenyRequest{home, dr} {
 		target, err := backupTarget(request)
 		if err != nil {
 			t.Fatal(err)
@@ -57,9 +57,8 @@ func backupConfigurationFixture(t *testing.T, sdk string) BackupConfigurationReq
 		if err != nil {
 			t.Fatal(err)
 		}
-		bindings = append(bindings, string(data))
+		scriptParentResponseSequence(t, sdk, "resource-manager_tags_bindings_list", parent, string(data), string(data))
 	}
-	scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
 	scriptResponse(t, sdk, "projects_get-ancestors_example-project", `[{"id":"example-project","type":"project"}]`, 0)
 	scriptResponse(t, sdk, "projects_get-iam-policy_example-project", backupAuditComplete, 0)
 	return r

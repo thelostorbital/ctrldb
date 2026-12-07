@@ -122,25 +122,31 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			python := installBackupAccessSDK(t, client, sdk, responses)
 			installBackupDenyAccessSDK(t, python, r, responses)
 			installBackupWriterAccessSDK(t, sdk, python, responses, fault)
-			var bindings []string
-			for i := 0; i < 4; i++ {
-				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
-					target, err := backupTarget(request)
-					if err != nil {
-						t.Fatal(err)
-					}
-					parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
-					data, err := json.Marshal([]map[string]string{{"parent": parent, "name": "tagBindings/" + url.PathEscape(parent) + "/" + request.TagValueID, "tagValue": request.TagValueID}})
-					if err != nil {
-						t.Fatal(err)
-					}
-					bindings = append(bindings, string(data))
+			// Home and DR are read at once, so each bucket has its own answers.
+			byParent := map[string][]string{}
+			var parents []string
+			for _, request := range []BackupDenyRequest{r.Home, r.DR} {
+				target, err := backupTarget(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
+				data, err := json.Marshal([]map[string]string{{"parent": parent, "name": "tagBindings/" + url.PathEscape(parent) + "/" + request.TagValueID, "tagValue": request.TagValueID}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				parents = append(parents, parent)
+				for i := 0; i < 4; i++ {
+					byParent[parent] = append(byParent[parent], string(data))
 				}
 			}
 			if fault == "writer tag drift" {
-				bindings[4] = strings.ReplaceAll(bindings[4], r.Home.TagValueID, r.DR.TagValueID)
+				// The third read of the home bucket's bindings.
+				byParent[parents[0]][2] = strings.ReplaceAll(byParent[parents[0]][2], r.Home.TagValueID, r.DR.TagValueID)
 			}
-			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
+			for _, parent := range parents {
+				scriptParentResponseSequence(t, sdk, "resource-manager_tags_bindings_list", parent, byParent[parent]...)
+			}
 			got, err := client.ObserveBackupAccess(context.Background(), "operator@example.invalid", r)
 			pass := fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership" || fault == "unknown writer tag evaluation" || fault == "only missing allow" || fault == "other writer deletion granted"
 			if (err == nil) != pass {

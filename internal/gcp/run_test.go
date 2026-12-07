@@ -98,6 +98,13 @@ func scriptParentResponse(t *testing.T, sdkConfig, key, parent, output string) {
 	scriptResponse(t, sdkConfig, key+".parent."+backupHash([]byte("--parent="+parent)), output, 0)
 }
 
+// scriptParentResponseSequence scripts successive answers for one exact
+// parent, so reads of different parents may run in any order.
+func scriptParentResponseSequence(t *testing.T, sdkConfig, key, parent string, outputs ...string) {
+	t.Helper()
+	scriptResponseSequence(t, sdkConfig, key+".parent."+backupHash([]byte("--parent="+parent)), outputs...)
+}
+
 func scriptResponseSequence(t *testing.T, sdkConfig, key string, outputs ...string) {
 	t.Helper()
 	for index, output := range outputs {

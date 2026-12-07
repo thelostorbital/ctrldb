@@ -136,6 +136,8 @@ func (s *diskGrowthSource) historicalOwner(raw []byte, at time.Time) bool {
 	if !r.HeartbeatAt.Equal(e.ObservedAt) || e.ValidUntil.After(*r.LeaseUntil) || e.ValidUntil.After(*r.AuthorizationValidUntil) || !r.AuthorizationValidUntil.Equal(s.approval.ValidUntil()) || e.Descriptor.Generation == 0 || e.Descriptor.Size != int64(len(e.Record)) || e.Descriptor.CRC32C != crc32.Checksum(e.Record, crc32.MakeTable(crc32.Castagnoli)) || e.Descriptor.TimeCreated.Before(e.ObservedAt) || e.Descriptor.TimeCreated.After(at) {
 		return false
 	}
+	// Concurrent provider reads of one source reach this together.
+	defer s.lockFiles()()
 	if s.acquisition != "" && s.acquisition != r.AcquisitionID {
 		return false
 	}

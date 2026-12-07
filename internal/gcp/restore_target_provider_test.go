@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -498,8 +500,10 @@ func (p *restoreTargetProvider) setProjectPolicy(policy map[string]any) (map[str
 		return nil, fmt.Errorf("concurrent policy change")
 	}
 	// The etag follows the policy's content, as a provider's version does.
+	// Provider etags are canonical base64 of opaque bytes.
 	content, _ := json.Marshal(map[string]any{"bindings": policy["bindings"], "version": policy["version"]})
-	policy["etag"] = "BwR" + backupHash(content)[:12] + "="
+	sum := sha256.Sum256(content)
+	policy["etag"] = base64.StdEncoding.EncodeToString(sum[:8])
 	written, err := json.Marshal(policy)
 	if err != nil || os.WriteFile(key, written, 0600) != nil {
 		return nil, fmt.Errorf("project policy write")

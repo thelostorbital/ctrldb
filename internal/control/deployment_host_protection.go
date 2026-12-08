@@ -20,7 +20,9 @@ import (
 // independently revalidate those conditions immediately before dispatch.
 // These callbacks do not write to the host stream or release ownership.
 type deploymentHostProtectionGate interface {
-	IssueHostProtection(context.Context, string, hostoperation.Request, string, string, OwnershipEvidence) ([]byte, error)
+	// The permit may not outlive authorizedUntil, the window the caller observed:
+	// the gate's own window can be renewed between that observation and issuance.
+	IssueHostProtection(context.Context, string, hostoperation.Request, string, string, OwnershipEvidence, time.Time) ([]byte, error)
 	RevalidateHostProtection(context.Context, string, hostoperation.Request, OwnershipEvidence, []byte) error
 	VerifyHostProtectionResult(context.Context, string, hostoperation.Request, OwnershipEvidence, []byte, []byte) error
 }
@@ -76,7 +78,7 @@ func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind stri
 	if err != nil {
 		return refused("issue-observation", err)
 	}
-	document, err := gate.IssueHostProtection(ctx, kind, request, a.claim, a.container, evidence)
+	document, err := gate.IssueHostProtection(ctx, kind, request, a.claim, a.container, evidence, authorizedUntil)
 	if errors.Is(err, hostoperation.ErrProtectionPending) && len(document) == 0 && ctx.Err() == nil {
 		// Evidence collection continues outside the ownership window; this
 		// issues and records nothing, so the next refresh may ask again.

@@ -89,7 +89,7 @@ var (
 )
 
 func (f restoreGateFixture) issue(kind string) ([]byte, error) {
-	return f.s.IssueHostProtection(context.Background(), kind, f.request, restoreGateClaim, restoreGateContainer, f.evidence)
+	return f.s.IssueHostProtection(context.Background(), kind, f.request, restoreGateClaim, restoreGateContainer, f.evidence, f.s.until)
 }
 
 // completeStorage records the sealed copied-storage chain the restores depend on.
@@ -170,6 +170,30 @@ func TestRestoreHostSessionIssuesRestorePermitsOnlyInOrder(t *testing.T) {
 	}
 }
 
+// Admission renewal may extend the session between the controller's
+// observation and issuance; the permit stays within the observed window
+// (race run 3735cb6a), and an observed window already over issues nothing.
+func TestRestoreHostSessionPermitStaysWithinObservedWindow(t *testing.T) {
+	f := newRestoreGateFixture(t)
+	f.completeStorage()
+	ctx := context.Background()
+	if document, err := f.s.IssueHostProtection(ctx, "restore-base", f.request, restoreGateClaim, restoreGateContainer, f.evidence, f.clock().Add(-time.Second)); err == nil || document != nil || len(f.s.issued) != 0 {
+		t.Fatal("permit issued after the observed window ended")
+	}
+	observed := f.clock().Add(10 * time.Second)
+	if !observed.Before(f.s.until) {
+		t.Fatal("fixture session window does not outlast the observed window")
+	}
+	document, err := f.s.IssueHostProtection(ctx, "restore-base", f.request, restoreGateClaim, restoreGateContainer, f.evidence, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var permit hostoperation.RestoreRehearsalPermit
+	if json.Unmarshal(document, &permit) != nil || permit.ValidUntil.After(observed) {
+		t.Fatal("permit outlives the observed window", string(document))
+	}
+}
+
 func TestRestoreHostSessionStopsWithoutCurrentAuthority(t *testing.T) {
 	for _, fault := range []string{"failed", "expired", "tampered-enrollment", "other-request"} {
 		t.Run(fault, func(t *testing.T) {
@@ -188,7 +212,7 @@ func TestRestoreHostSessionStopsWithoutCurrentAuthority(t *testing.T) {
 			case "other-request":
 				request.Zone = "other-zone1-a"
 			}
-			document, err := f.s.IssueHostProtection(context.Background(), "restore-base", request, restoreGateClaim, restoreGateContainer, f.evidence)
+			document, err := f.s.IssueHostProtection(context.Background(), "restore-base", request, restoreGateClaim, restoreGateContainer, f.evidence, f.s.until)
 			if err == nil || document != nil || len(f.s.issued) != 0 {
 				t.Fatal("restore permitted without current authority")
 			}

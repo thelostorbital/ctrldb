@@ -490,11 +490,17 @@ func (s *restoreHostSession) protectionKey(kind string) string {
 	return "storage." + steps[s.storageStep]
 }
 
-func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence) ([]byte, error) {
+func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence, authorizedUntil time.Time) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := s.protectionKey(kind)
 	until, ok := s.current(evidence)
+	// The permit stays within the window the caller observed (see
+	// deploymentHostSession.IssueHostProtection).
+	if authorizedUntil.Before(until) {
+		until = authorizedUntil
+	}
+	ok = ok && s.env.read.clock().UTC().Before(until)
 	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[key]) != 0 {
 		return nil, errRestoreHost
 	}

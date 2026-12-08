@@ -37,8 +37,11 @@ type protectionGateFixture struct {
 	issued, revalidated, verified int
 }
 
-func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind string, r hostoperation.Request, claim, container string, e OwnershipEvidence) ([]byte, error) {
+func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind string, r hostoperation.Request, claim, container string, e OwnershipEvidence, authorizedUntil time.Time) ([]byte, error) {
 	g.issued++
+	if authorizedUntil.IsZero() {
+		return nil, errors.New("issuance without the observed window")
+	}
 	if g.fault == "denied" {
 		return nil, errors.New("protection unavailable")
 	}

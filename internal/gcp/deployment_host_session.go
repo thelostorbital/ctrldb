@@ -752,16 +752,24 @@ func sameHostRequest(a, b hostoperation.Request) bool {
 
 // IssueHostProtection signs nothing; it returns the permit document only when
 // fresh collected evidence covers it, otherwise the caller waits.
-func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence) ([]byte, error) {
+func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence, authorizedUntil time.Time) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := s.protectionKey(kind)
 	until, current := s.currentCheck(evidence)
+	// Admission renewal runs concurrently and may extend the session after the
+	// caller observed its window; the permit stays within what was observed
+	// (race run 3735cb6a refused a storage permit at issue-permit-window).
+	if authorizedUntil.Before(until) {
+		until = authorizedUntil
+	}
 	switch {
 	case ctx == nil || ctx.Err() != nil:
 		return nil, hostIssueRefusal{"canceled"}
 	case current != "":
 		return nil, hostIssueRefusal{current}
+	case !s.access.p.owner.store.read.clock().UTC().Before(until):
+		return nil, hostIssueRefusal{"authorized-window"}
 	case s.request == nil || !sameHostRequest(*s.request, request):
 		return nil, hostIssueRefusal{"request"}
 	}

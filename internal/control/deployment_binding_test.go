@@ -53,6 +53,40 @@ func TestDeploymentBindingMonitorConsumesOnlyFreshActualObservation(t *testing.T
 	}
 }
 
+// An automatic renewal may land between acquisition and binding. The
+// snapshot is then that renewal, and the first observation reuses its
+// verified evidence (GitHub macOS run 48029888533).
+func TestDeploymentBindingAcceptsRenewalVerifiedBeforeSnapshot(t *testing.T) {
+	o, store, clock := deploymentOptions(t)
+	manager, err := acquireDeploymentOwnership(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopDeploymentManager(t, manager)
+	clock.Advance(time.Second)
+	renewed, err := manager.ObserveOwnership(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := store.swaps
+	binding, err := BindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record))
+	if err != nil {
+		t.Fatal("binding refused the actor's verified renewal", err)
+	}
+	if binding.last.SHA256() != renewed.SHA256() || store.swaps != before {
+		t.Fatal("binding did not reuse the verified renewal", store.swaps, before)
+	}
+	clock.Advance(time.Second)
+	if same, err := binding.Observe(context.Background()); err != nil || same.SHA256() != renewed.SHA256() {
+		t.Fatal("bound renewal not reusable", err)
+	}
+	clock.Advance(OwnershipEvidenceReuse)
+	next, err := binding.Observe(context.Background())
+	if err != nil || next.SHA256() == renewed.SHA256() || next.Record().Client.HeartbeatSequence <= renewed.Record().Client.HeartbeatSequence {
+		t.Fatal("binding did not progress past the reused renewal", err)
+	}
+}
+
 func TestDeploymentBindingRejectsWrongScopeBeforeRenewal(t *testing.T) {
 	for _, fault := range []string{"account", "project", "environment", "operation", "plan", "envelope", "canceled"} {
 		t.Run(fault, func(t *testing.T) {

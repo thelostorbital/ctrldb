@@ -51,10 +51,11 @@ func bindDeploymentOwnership(ctx context.Context, manager *OwnershipManager, sco
 		return fail()
 	}
 	binding := &DeploymentOwnership{manager: manager, scope: scope, original: detachOwnershipHandle(snapshot), clock: clock}
-	// Snapshot is only a local scope gate. Always obtain fresh conditional renewal
-	// and exact provider readback before returning usable observation evidence.
+	// Snapshot is only a local scope gate. Usable observation evidence always
+	// comes from a verified conditional renewal and exact provider readback,
+	// which may be the actor's own automatic renewal of the snapshot record.
 	if _, err := binding.Observe(ctx); err != nil {
-		return fail()
+		return nil, invalidBootstrapRecord("production ownership binding first observation")
 	}
 	manager.observeVerified(binding.advance)
 	return binding, nil
@@ -178,10 +179,14 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	return evidence, nil
 }
 
-// The actor validates EVERY renewal. Observations may span automatic heartbeats,
-// so require forward progress without assuming exactly one intervening renewal.
+// The actor validates EVERY renewal. Observations may span automatic heartbeats
+// and never go back before the bound snapshot. The snapshot itself may be the
+// actor's newest verified renewal, which the first observation then reuses
+// (GitHub macOS run 48029888533: a timer renewal landed before the snapshot).
+// Forward progress between observations is required against b.last and in
+// advance, not here.
 func sameDeploymentAcquisition(original, next LockRecordV2) bool {
-	if original.Client == nil || next.Client == nil || next.Client.HeartbeatSequence <= original.Client.HeartbeatSequence {
+	if original.Client == nil || next.Client == nil || next.Client.HeartbeatSequence < original.Client.HeartbeatSequence {
 		return false
 	}
 	original.HeartbeatAt, next.HeartbeatAt = nil, nil

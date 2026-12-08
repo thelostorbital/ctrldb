@@ -674,6 +674,13 @@ func (p *approvedPrivateNetwork) hostSessionTargets(account string) (HostDiskTar
 }
 
 func (s *deploymentHostSession) current(evidence control.OwnershipEvidence) (time.Time, bool) {
+	until, refusal := s.currentCheck(evidence)
+	return until, refusal == ""
+}
+
+// currentCheck names the first condition that ends the session's authority,
+// or returns "" while every one holds.
+func (s *deploymentHostSession) currentCheck(evidence control.OwnershipEvidence) (time.Time, string) {
 	p := s.access.p
 	now := p.owner.store.read.clock().UTC()
 	until := s.until
@@ -682,13 +689,23 @@ func (s *deploymentHostSession) current(evidence control.OwnershipEvidence) (tim
 	}
 	for i := range s.escrowChecks {
 		if !s.escrowChecks[i].valid() {
-			return until, false
+			return until, "escrow-readback"
 		}
 	}
 	if s.escrowWrite != nil && !s.escrowWrite.valid() {
-		return until, false
+		return until, "escrow-write"
 	}
-	return until, !s.failed && now.Before(until) && evidence.FreshAt(now) && s.priorUnchanged()
+	switch {
+	case s.failed:
+		return until, "session-failed"
+	case !now.Before(until):
+		return until, "session-expiry"
+	case !evidence.FreshAt(now):
+		return until, "ownership-expiry"
+	case !s.priorUnchanged():
+		return until, "prior-records"
+	}
+	return until, ""
 }
 
 // RevalidateHostAdmission answers from the current provider snapshot and fresh
@@ -739,20 +756,25 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := s.protectionKey(kind)
-	until, ok := s.current(evidence)
-	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) {
-		return nil, errDeploymentHostSession
+	until, current := s.currentCheck(evidence)
+	switch {
+	case ctx == nil || ctx.Err() != nil:
+		return nil, hostIssueRefusal{"canceled"}
+	case current != "":
+		return nil, hostIssueRefusal{current}
+	case s.request == nil || !sameHostRequest(*s.request, request):
+		return nil, hostIssueRefusal{"request"}
 	}
 	if len(s.issued[key]) != 0 {
 		if kind == "escrow" && len(s.verified[key]) != 0 {
 			return nil, hostoperation.ErrProtectionPending
 		}
-		return nil, errDeploymentHostSession
+		return nil, hostIssueRefusal{"reissue"}
 	}
 	switch kind {
 	case "escrow":
 		if s.escrowStep >= len(hostoperation.EscrowSteps()) {
-			return nil, errDeploymentHostSession
+			return nil, hostIssueRefusal{"escrow-step"}
 		}
 		p := s.access.p
 		now := p.owner.store.read.clock().UTC()
@@ -774,13 +796,13 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 			prior := s.verified["escrow."+hostoperation.EscrowSteps()[s.escrowStep-1]]
 			var receipt hostoperation.EscrowStepReceipt
 			if json.Unmarshal(prior, &receipt) != nil || protection.ObservedAt.Before(receipt.CompletedAt) {
-				return nil, errDeploymentHostSession
+				return nil, hostIssueRefusal{"escrow-prior-receipt"}
 			}
 			permit.PreviousReceiptSHA256 = backupHash(prior)
 		}
 		document, err := json.Marshal(permit)
 		if err != nil {
-			return nil, errDeploymentHostSession
+			return nil, hostIssueRefusal{"document"}
 		}
 		s.issued[key] = document
 		return bytes.Clone(document), nil
@@ -788,7 +810,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		p := s.access.p
 		now := p.owner.store.read.clock().UTC()
 		if p.escrow == nil {
-			return nil, errDeploymentHostSession
+			return nil, hostIssueRefusal{"access-escrow"}
 		}
 		if s.granted == nil || now.Before(s.granted.observedAt) || !now.Before(s.granted.observedAt.Add(20*time.Second)) {
 			return nil, hostoperation.ErrProtectionPending
@@ -801,7 +823,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		}
 		document, err := json.Marshal(hostoperation.AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.access.SHA256(), ProtectionSHA256: s.granted.digest, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.granted.observedAt, ValidUntil: valid})
 		if err != nil {
-			return nil, errDeploymentHostSession
+			return nil, hostIssueRefusal{"document"}
 		}
 		s.issued[key] = document
 		return bytes.Clone(document), nil
@@ -810,7 +832,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		now := p.owner.store.read.clock().UTC()
 		desired, err := hostPBMStorage(p)
 		if err != nil {
-			return nil, err
+			return nil, hostIssueRefusal{"storage-configuration"}
 		}
 		storage := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 		if kind == "storage" {
@@ -825,7 +847,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 			}
 			steps := hostoperation.PBMStorageSteps()
 			if s.storageStep < 0 || s.storageStep >= len(steps) {
-				return nil, errDeploymentHostSession
+				return nil, hostIssueRefusal{"storage-step"}
 			}
 			permit := hostoperation.PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Step: steps[s.storageStep], Protection: hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: storage, ProtectionSHA256: s.storage.SHA256(), ObservedAt: s.storage.ObservedAt(), ValidUntil: valid}}
 			if s.storageStep > 0 {
@@ -833,19 +855,19 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 				var receipt hostoperation.PBMStorageStepReceipt
 				var previousPermit hostoperation.PBMStorageStepProtectionPermit
 				if json.Unmarshal(s.issued["storage."+steps[s.storageStep-1]], &previousPermit) != nil || previousPermit.Protection.Request != storage || json.Unmarshal(prior, &receipt) != nil || permit.Protection.ObservedAt.Before(receipt.CompletedAt) {
-					return nil, errDeploymentHostSession
+					return nil, hostIssueRefusal{"storage-prior-receipt"}
 				}
 				permit.PreviousReceiptSHA256 = backupHash(prior)
 			}
 			document, err := json.Marshal(permit)
 			if err != nil {
-				return nil, errDeploymentHostSession
+				return nil, hostIssueRefusal{"document"}
 			}
 			s.issued[key] = document
 			return bytes.Clone(document), nil
 		}
 		if s.receipt == nil || s.storage == nil || s.budget == "" {
-			return nil, errDeploymentHostSession
+			return nil, hostIssueRefusal{"backup-prerequisites"}
 		}
 		if s.custody == nil || now.Before(s.custody.observedAt) || !now.Before(s.custody.observedAt.Add(20*time.Second)) {
 			return nil, hostoperation.ErrProtectionPending
@@ -860,13 +882,21 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		protection, _ := json.Marshal(struct{ Storage, Custody string }{s.storage.SHA256(), s.custody.digest})
 		document, err := json.Marshal(hostoperation.PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: storage, StorageConfigID: o.ConfigID, StorageDocumentSHA256: o.DocumentSHA256, StorageEpoch: o.Epoch, ProtectionSHA256: backupHash(protection), BudgetSHA256: s.budget, ObservedAt: s.custody.observedAt, ValidUntil: valid})
 		if err != nil {
-			return nil, errDeploymentHostSession
+			return nil, hostIssueRefusal{"document"}
 		}
 		s.issued[key] = document
 		return bytes.Clone(document), nil
 	}
-	return nil, errDeploymentHostSession
+	return nil, hostIssueRefusal{"kind"}
 }
+
+// hostIssueRefusal names the fixed check that refused a protection permit, so
+// the session's progress record can say which one; it keeps no provider text.
+type hostIssueRefusal struct{ check string }
+
+func (e hostIssueRefusal) Error() string        { return errDeploymentHostSession.Error() }
+func (e hostIssueRefusal) Unwrap() error        { return errDeploymentHostSession }
+func (e hostIssueRefusal) IssueRefusal() string { return e.check }
 
 func (s *deploymentHostSession) RevalidateHostProtection(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document []byte) error {
 	s.mu.Lock()

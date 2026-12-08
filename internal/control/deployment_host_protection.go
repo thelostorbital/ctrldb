@@ -56,17 +56,25 @@ func (a *deploymentHostAdmission) protectionAvailable(kind string) bool {
 func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind string) ([]byte, []byte, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// refused keeps the first refusing check's fixed name for the session's
+	// progress record; it never holds provider or peer text.
+	refused := func(reason string, err error) ([]byte, []byte, error) {
+		if a.issueFailure == "" {
+			a.issueFailure = reason
+		}
+		return nil, nil, err
+	}
 	gate, ok := a.gate.(deploymentHostProtectionGate)
 	if !ok || ctx == nil || ctx.Err() != nil || !a.protectionAvailable(kind) || a.protection != nil {
-		return nil, nil, a.fail()
+		return refused("issue-state", a.fail())
 	}
 	request, err := a.protectionRequest()
 	if err != nil {
-		return nil, nil, err
+		return refused("issue-request", err)
 	}
 	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
-		return nil, nil, err
+		return refused("issue-observation", err)
 	}
 	document, err := gate.IssueHostProtection(ctx, kind, request, a.claim, a.container, evidence)
 	if errors.Is(err, hostoperation.ErrProtectionPending) && len(document) == 0 && ctx.Err() == nil {
@@ -74,17 +82,38 @@ func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind stri
 		// issues and records nothing, so the next refresh may ask again.
 		return nil, nil, hostoperation.ErrProtectionPending
 	}
-	if err != nil || ctx.Err() != nil || len(document) == 0 || len(document) > 4096 || !evidence.FreshAt(a.clock().UTC()) || !a.protectionAvailable(kind) {
-		return nil, nil, a.fail()
+	switch {
+	case err != nil:
+		reason := "issue-gate"
+		var named interface{ IssueRefusal() string }
+		if errors.As(err, &named) {
+			reason += "-" + named.IssueRefusal()
+		}
+		return refused(reason, a.fail())
+	case ctx.Err() != nil:
+		return refused("issue-canceled", a.fail())
+	case len(document) == 0 || len(document) > 4096:
+		return refused("issue-document", a.fail())
+	case !evidence.FreshAt(a.clock().UTC()):
+		return refused("issue-evidence-expiry", a.fail())
+	case !a.protectionAvailable(kind):
+		return refused("issue-availability", a.fail())
 	}
 	document = bytes.Clone(document)
 	signature, err := a.signCurrent(ctx, document, evidence, authorizedUntil)
 	if err != nil {
-		return nil, nil, err
+		return refused("issue-signature", err)
 	}
 	until, err := a.validateProtection(kind, document, signature, a.clock().UTC())
-	if err != nil || until.After(authorizedUntil) || ctx.Err() != nil || !a.protectionAvailable(kind) {
-		return nil, nil, a.fail()
+	switch {
+	case err != nil:
+		return refused("issue-permit", a.fail())
+	case until.After(authorizedUntil):
+		return refused("issue-permit-window", a.fail())
+	case ctx.Err() != nil:
+		return refused("issue-canceled", a.fail())
+	case !a.protectionAvailable(kind):
+		return refused("issue-availability", a.fail())
 	}
 	a.protection = &deploymentHostProtection{kind: kind, document: document, signature: signature, evidence: evidence, until: until}
 	return bytes.Clone(document), bytes.Clone(signature), nil

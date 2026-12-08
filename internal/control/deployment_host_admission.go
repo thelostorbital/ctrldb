@@ -56,6 +56,7 @@ type deploymentHostAdmission struct {
 	// Fixed local label only; never retain provider errors or peer data here.
 	admissionFailure    string
 	observationFailure  string
+	issueFailure        string
 	container           string
 	replicaSet          string
 	protection          *deploymentHostProtection

@@ -42,6 +42,9 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 	if g.fault == "denied" {
 		return nil, errors.New("protection unavailable")
 	}
+	if g.fault == "named-denied" {
+		return nil, namedIssueRefusalFixture{}
+	}
 	if g.fault == "pending" {
 		return nil, hostoperation.ErrProtectionPending
 	}
@@ -301,7 +304,8 @@ func TestDeploymentProtectionPendingEvidenceIssuesNothingAndStaysAvailable(t *te
 	}
 }
 func TestDeploymentProtectionRefusesInvalidAuthorityAndPreservesFailure(t *testing.T) {
-	for _, fault := range []string{"missing-gate", "denied", "expired", "foreign-claim", "wrong-order", "revoked", "signature", "partial", "provider-failed", "foreign-result", "duplicate-intent"} {
+	issueFailure := map[string]string{"missing-gate": "issue-state", "denied": "issue-gate", "named-denied": "issue-gate-storage-evidence", "expired": "issue-permit", "foreign-claim": "issue-permit", "wrong-order": "issue-state"}
+	for _, fault := range []string{"missing-gate", "denied", "named-denied", "expired", "foreign-claim", "wrong-order", "revoked", "signature", "partial", "provider-failed", "foreign-result", "duplicate-intent"} {
 		t.Run(fault, func(t *testing.T) {
 			a, g := protectionAdmissionFixture(t)
 			g.fault = fault
@@ -313,11 +317,21 @@ func TestDeploymentProtectionRefusesInvalidAuthorityAndPreservesFailure(t *testi
 				kind = "storage"
 			}
 			document, signature, err := a.IssueProtection(context.Background(), kind)
-			if fault == "missing-gate" || fault == "denied" || fault == "expired" || fault == "foreign-claim" || fault == "wrong-order" {
+			if want, refused := issueFailure[fault]; refused {
 				if err == nil || document != nil || signature != nil || len(a.records) != 4 {
 					t.Fatal("invalid issuance")
 				}
+				// The first refusing check is named; a later attempt keeps it.
+				if a.issueFailure != want {
+					t.Fatalf("issue refusal %q, want %q", a.issueFailure, want)
+				}
+				if _, _, err := a.IssueProtection(context.Background(), kind); err == nil || a.issueFailure != want {
+					t.Fatal("refused issuer resumed or lost its first diagnostic")
+				}
 				return
+			}
+			if a.issueFailure != "" {
+				t.Fatal("valid issuance recorded a refusal", a.issueFailure)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -806,3 +820,9 @@ func TestDeploymentStorageChainRejectsInvalidProgress(t *testing.T) {
 		})
 	}
 }
+
+// namedIssueRefusalFixture is a gate refusal that names its fixed check.
+type namedIssueRefusalFixture struct{}
+
+func (namedIssueRefusalFixture) Error() string        { return "sensitive-provider-text" }
+func (namedIssueRefusalFixture) IssueRefusal() string { return "storage-evidence" }

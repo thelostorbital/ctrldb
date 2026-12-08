@@ -80,6 +80,9 @@ type deploymentLockStore struct {
 	// refreshFailure is the fixed local reason the last custody refresh
 	// installed no evidence ("" after success). Never provider text.
 	refreshFailure string
+	// writeRefusal is the fixed name of the first write step that refused
+	// (never provider text); acquisition reports it with its error.
+	writeRefusal string
 	// life bounds the background custody refresh. A write that leaves the
 	// store released or failed cancels it and waits for the refresh to end,
 	// so no provider call outlives the store's ownership.
@@ -671,11 +674,31 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 // refused a release; the store tells it which of its own write steps failed.
 type lockStoreRefusalNotes interface{ noteLockStoreRefusal(stage string) }
 
-// noteWriteRefusal passes the fixed name of a failed write step to the gate.
+// noteWriteRefusal keeps the fixed name of a failed write step and passes it
+// to the gate. The caller holds s.mu.
 func (s *deploymentLockStore) noteWriteRefusal(stage string) {
+	if s.writeRefusal == "" {
+		s.writeRefusal = stage
+	}
 	if notes, ok := s.gate.(lockStoreRefusalNotes); ok {
 		notes.noteLockStoreRefusal(stage)
 	}
+}
+
+// namedAcquisitionFailure adds the refusing write step's fixed name to a
+// failed acquisition, so a refused conditional write says which check refused
+// (live attempt 98 and GitHub macOS run 48009804426 could not).
+func (s *deploymentLockStore) namedAcquisitionFailure(err error) error {
+	if s == nil || err == nil {
+		return err
+	}
+	s.mu.Lock()
+	refusal := s.writeRefusal
+	s.mu.Unlock()
+	if refusal == "" {
+		return err
+	}
+	return fmt.Errorf("%w (refused at lock write > %s)", err, refusal)
 }
 
 func deploymentLockMatchesApproval(r control.LockRecordV2, a control.DeploymentApproval, at time.Time) bool {

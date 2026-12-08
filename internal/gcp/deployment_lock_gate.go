@@ -204,7 +204,7 @@ func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentSt
 		Store: store, Revalidator: gate, CLIVersion: version, Clock: base.read.clock,
 	})
 	if err != nil {
-		return nil, err
+		return nil, store.namedAcquisitionFailure(err)
 	}
 	binding, err := control.BindDeploymentOwnership(ctx, manager, base.approval.Scope())
 	if err != nil {

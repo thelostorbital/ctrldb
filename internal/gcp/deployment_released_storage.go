@@ -310,7 +310,7 @@ func acquireReleasedDeploymentOwnership(ctx context.Context, s *releasedDeployme
 		Store: store, Revalidator: s, CLIVersion: version, Clock: s.read.clock,
 	})
 	if err != nil {
-		return nil, err
+		return nil, store.namedAcquisitionFailure(err)
 	}
 	binding, err := control.BindDeploymentOwnership(ctx, manager, s.approval.Scope())
 	if err != nil {

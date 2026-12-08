@@ -667,7 +667,7 @@ func runTeardownCompleteSDK(t *testing.T) {
 	provider.mu.Lock()
 	provider.settle(time.Now())
 	for key, o := range provider.objects {
-		if o.present && !(o.kind == "iam-role" && o.body["deleted"] == true) && !(o.kind == "transfer-job" && o.body["status"] == "DELETED") {
+		if o.present && (o.kind != "iam-role" || o.body["deleted"] != true) && (o.kind != "transfer-job" || o.body["status"] != "DELETED") {
 			t.Error("reviewed resource left present", key)
 		}
 	}

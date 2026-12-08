@@ -288,7 +288,7 @@ func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, own
 	if err := s.verifyRecoveryForStop(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
 		return err
 	}
-	for _, stage := range []func(time.Time) error{s.stopServices, s.stopEngine, s.finishStoppedHost} {
+	for _, stage := range []func(time.Time) error{s.stopServices, s.stopEngine} {
 		if err := s.refreshRestartIfNeeded(owner); err != nil {
 			return err
 		}
@@ -296,7 +296,11 @@ func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, own
 			return err
 		}
 	}
-	return nil
+	// The host accepts no refresh once its engine is stopped
+	// (hostoperation.MaintenanceCommandAllowed), so finish runs on the request
+	// already held; a renewal attempt here refused a slow but valid restart
+	// (GitHub race run 47989058614, 78 s of the request still left).
+	return s.finishStoppedHost(s.restartDeadline())
 }
 
 func (s *maintenanceResumeController) restartDeadline() time.Time {

@@ -20,14 +20,6 @@ type diskGrowthResizeConfirmation struct {
 	observation diskResizeObservation
 }
 
-func (v diskGrowthResizeConfirmation) matches(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {
-	if !v.durable(b, a, now) || now.Before(v.observation.observedAt) || !now.Before(v.observation.validUntil) {
-		return false
-	}
-	j := v.journal
-	return v.observation.capacity.Matches(j.host, j.boot, HostDiskCapacity{j.target.NewSizeGiB, j.oldData.Type}, now)
-}
-
 // durable is the confirmed resize's unchanged records, without the freshness
 // of its capacity reading: later steps re-read the resized disk themselves.
 func (v diskGrowthResizeConfirmation) durable(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {

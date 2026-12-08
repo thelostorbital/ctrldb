@@ -58,7 +58,7 @@ func (p *retentionPreviewProvider) RoundTrip(r *http.Request) (*http.Response, e
 		bucket = p.buckets[name]
 	}
 	if !billing && bucket == nil {
-		if r.Method != http.MethodGet && !(r.URL.Host == "oauth2.googleapis.com" && r.URL.Path == "/token") && !strings.HasSuffix(r.URL.Path, ":getIamPolicy") && !strings.HasSuffix(r.URL.Path, ":testIamPermissions") && !strings.HasSuffix(r.URL.Path, ":getEffectiveOrgPolicy") {
+		if r.Method != http.MethodGet && (r.URL.Host != "oauth2.googleapis.com" || r.URL.Path != "/token") && !strings.HasSuffix(r.URL.Path, ":getIamPolicy") && !strings.HasSuffix(r.URL.Path, ":testIamPermissions") && !strings.HasSuffix(r.URL.Path, ":getEffectiveOrgPolicy") {
 			p.mu.Lock()
 			p.mutations = append(p.mutations, r.Method+" "+r.URL.Host+r.URL.Path)
 			p.mu.Unlock()
@@ -96,11 +96,11 @@ func (p *retentionPreviewProvider) RoundTrip(r *http.Request) (*http.Response, e
 		return respond(200, p.page)
 	}
 	base := "/storage/v1/b/" + bucket.name
-	switch {
-	case r.URL.Path == base:
+	switch r.URL.Path {
+	case base:
 		p.bucketGet[bucket.name]++
 		return respond(200, map[string]any{"kind": "storage#bucket", "name": bucket.name, "projectNumber": bucket.number, "generation": bucket.generation, "metageneration": "1", "timeCreated": bucket.created.Format(time.RFC3339Nano), "location": "US-CENTRAL1", "locationType": "region", "storageClass": "STANDARD", "versioning": map[string]any{"enabled": true}, "softDeletePolicy": map[string]any{"retentionDurationSeconds": "604800", "effectiveTime": bucket.created.Format(time.RFC3339Nano)}})
-	case r.URL.Path == base+"/o":
+	case base + "/o":
 		soft := q.Get("softDeleted") == "true"
 		if q.Get("pageToken") != "" || q.Get("versions") != fmt.Sprint(!soft) {
 			return respond(400, compositeGoogleError(400, "unreviewed listing"))
@@ -244,11 +244,11 @@ func runRetentionPreviewSDK(t *testing.T, count int, fault string) {
 		t.Fatal("PBM backups and oplog chunk not classified", len(report.Preview.Backups), len(report.Preview.Chunks), report.UnclassifiedLiveObjects)
 	}
 	for _, b := range report.Preview.Backups {
-		if !slices.Contains(names, b.Backup.Name) {
-			t.Fatal("backup identity", b.Backup.Name)
+		if !slices.Contains(names, b.Name) {
+			t.Fatal("backup identity", b.Name)
 		}
 	}
-	if report.Preview.Backups[0].Backup.Name == report.Preview.Backups[1].Backup.Name {
+	if report.Preview.Backups[0].Name == report.Preview.Backups[1].Name {
 		t.Fatal("duplicate backup")
 	}
 	h := report.Buckets[0]

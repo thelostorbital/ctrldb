@@ -56,7 +56,7 @@ func (p *restoreReviewProvider) RoundTrip(r *http.Request) (*http.Response, erro
 	if !billing && !storage {
 		// Reads: GET, IAM policy, permission and effective org-policy reads, and
 		// the token exchange.
-		if r.Method != http.MethodGet && !(r.URL.Host == "oauth2.googleapis.com" && r.URL.Path == "/token") && !strings.HasSuffix(r.URL.Path, ":getIamPolicy") && !strings.HasSuffix(r.URL.Path, ":testIamPermissions") && !strings.HasSuffix(r.URL.Path, "iam:troubleshoot") && !strings.HasSuffix(r.URL.Path, ":getEffectiveOrgPolicy") {
+		if r.Method != http.MethodGet && (r.URL.Host != "oauth2.googleapis.com" || r.URL.Path != "/token") && !strings.HasSuffix(r.URL.Path, ":getIamPolicy") && !strings.HasSuffix(r.URL.Path, ":testIamPermissions") && !strings.HasSuffix(r.URL.Path, "iam:troubleshoot") && !strings.HasSuffix(r.URL.Path, ":getEffectiveOrgPolicy") {
 			p.mu.Lock()
 			p.mutations = append(p.mutations, r.Method+" "+r.URL.Host+r.URL.Path)
 			p.mu.Unlock()

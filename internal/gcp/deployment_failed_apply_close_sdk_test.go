@@ -181,7 +181,7 @@ func runFailedApplyCloseSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(network, bytes.Replace(original, []byte(`"3001"`), []byte(`"3999"`), -1), 0600); err != nil {
+	if err := os.WriteFile(network, bytes.ReplaceAll(original, []byte(`"3001"`), []byte(`"3999"`)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.closeFailedApply(context.Background(), options); !errors.Is(err, errFailedApplyClose) {

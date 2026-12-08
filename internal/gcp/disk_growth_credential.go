@@ -218,7 +218,7 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("host key")
 		}
 		if pin.validUntil.Before(until) {
-			until, bound = pin.validUntil, "host key"
+			until = pin.validUntil
 		}
 		key, err := pin.PublicKey()
 		if err != nil {

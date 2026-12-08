@@ -155,7 +155,11 @@ func (s storageFactorySDKState) now() time.Time {
 	if s.RealClock {
 		return time.Now().UTC()
 	}
-	return s.ClockStart.Add(time.Since(s.WallStart) / s.clockDivisor()).UTC()
+	// Measure wall time in both processes: the fake provider reads WallStart
+	// back from the state file without a monotonic reading, so a monotonic
+	// in-process clock drifts from it whenever the host corrects its wall clock
+	// (GitHub macOS run 48080319584: lock creation time outside the write window).
+	return s.ClockStart.Add(time.Now().Round(0).Sub(s.WallStart.Round(0)) / s.clockDivisor()).UTC()
 }
 
 // clockDivisor is how much slower than wall time the fixture provider clock

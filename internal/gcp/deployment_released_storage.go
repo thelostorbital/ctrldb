@@ -315,7 +315,7 @@ func acquireReleasedDeploymentOwnership(ctx context.Context, s *releasedDeployme
 	binding, err := control.BindDeploymentOwnership(ctx, manager, s.approval.Scope())
 	if err != nil {
 		_ = manager.Stop(context.Background())
-		return nil, err
+		return nil, store.namedAcquisitionFailure(err)
 	}
 	return &releasedDeploymentOwnership{s, store, manager, binding}, nil
 }

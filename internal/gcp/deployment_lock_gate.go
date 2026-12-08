@@ -209,7 +209,7 @@ func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentSt
 	binding, err := control.BindDeploymentOwnership(ctx, manager, base.approval.Scope())
 	if err != nil {
 		_ = manager.Stop(context.Background())
-		return nil, err
+		return nil, store.namedAcquisitionFailure(err)
 	}
 	return &approvedDeploymentOwnership{s, store, manager, binding}, nil
 }

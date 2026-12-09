@@ -280,7 +280,14 @@ func TestFailedApplyLockIncludesAcceptedUnverifiedRenewal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := sdkDeploymentLockInsertTarget{Account: s.inputs.Account, Project: s.inputs.Project, Bucket: "bucket", Object: "object", ExpectedGeneration: failedApplyLockGeneration, Content: raw}
+	state, err := readStorageFactoryState(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := sdkDeploymentLockInsertTarget{Account: s.inputs.Account, Project: s.inputs.Project, Bucket: state.Lock["bucket"].(string), Object: state.Lock["name"].(string), ExpectedGeneration: failedApplyLockGeneration, Content: raw}
+	if !target.valid() {
+		t.Fatal("renewal fixture target invalid")
+	}
 	prefix := "deployment-lock-" + strings.Repeat("f", 64)
 	intent := growthSourceWrite(t, s.directory, prefix+".intent.json", struct {
 		Schema                 string

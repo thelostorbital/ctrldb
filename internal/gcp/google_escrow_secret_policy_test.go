@@ -391,3 +391,16 @@ func TestGoogleEscrowSecretPolicyHTTPS(t *testing.T) {
 		})
 	}
 }
+
+func TestCanonicalSecretPolicyEtagAcceptsBothAlphabets(t *testing.T) {
+	for _, input := range []string{"BwZiNG8/eXQ=", "BwZiNG8_eXQ="} {
+		if got, ok := canonicalSecretPolicyEtag(input); !ok || got != "BwZiNG8_eXQ=" {
+			t.Fatal("etag alphabet not canonical", input, got)
+		}
+	}
+	for _, input := range []string{"", "not base64!", "===="} {
+		if _, ok := canonicalSecretPolicyEtag(input); ok {
+			t.Fatal("invalid etag accepted", input)
+		}
+	}
+}

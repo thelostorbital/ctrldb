@@ -122,6 +122,21 @@ func (t *googleEscrowSecretPolicyHTTP) RoundTrip(req *http.Request) (*http.Respo
 	return res, nil
 }
 
+// canonicalSecretPolicyEtag returns a secret policy etag in the URL-safe
+// base64 form secret policy readbacks carry. setIamPolicy answers with the
+// standard alphabet ("BwZiNG8/eXQ=" vs "BwZiNG8_eXQ=", live attempt 105), so
+// the same etag compared as text differs whenever it holds '/' or '+'.
+func canonicalSecretPolicyEtag(etag string) (string, bool) {
+	decoded, err := base64.URLEncoding.DecodeString(etag)
+	if err != nil {
+		decoded, err = base64.StdEncoding.DecodeString(etag)
+	}
+	if err != nil || len(decoded) == 0 {
+		return "", false
+	}
+	return base64.URLEncoding.EncodeToString(decoded), true
+}
+
 func googleEscrowSecretPolicyJSON(raw []byte) ([]byte, error) {
 	if !utf8.Valid(raw) || !teardownObjectsValidSurrogates(raw) || !backupAuditExactJSON(raw, "bindings role members etag version") {
 		return nil, errEscrowIAM
@@ -134,18 +149,15 @@ func googleEscrowSecretPolicyJSON(raw []byte) ([]byte, error) {
 			return nil, errEscrowIAM
 		}
 	}
-	etag, err := base64.URLEncoding.DecodeString(policy.Etag)
-	if err != nil {
-		etag, err = base64.StdEncoding.DecodeString(policy.Etag)
-	}
-	if err != nil || len(etag) == 0 {
+	etag, ok := canonicalSecretPolicyEtag(policy.Etag)
+	if !ok {
 		return nil, errEscrowIAM
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return nil, errEscrowIAM
 	}
-	fields["etag"], err = json.Marshal(base64.URLEncoding.EncodeToString(etag))
+	fields["etag"], err = json.Marshal(etag)
 	if err != nil {
 		return nil, errEscrowIAM
 	}

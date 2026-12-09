@@ -53,7 +53,9 @@ func escrowSDKReply(t *testing.T, state *storageFactorySDKState, program string,
 		if err := json.Unmarshal(target.Body, &output); err != nil || output["etag"] != "ACAB" {
 			t.Fatal("escrow grant etag")
 		}
-		output["etag"] = "BwYAAAAB"
+		// setIamPolicy answers in the standard base64 alphabet; the policy
+		// readback carries the URL-safe form (live attempt 105).
+		output["etag"] = "BwZiNG8/eXQ="
 		state.EscrowPolicies[id] = output
 		raw, _ := json.Marshal(output)
 		scriptResponse(t, state.SDK, "secrets_get-iam-policy_"+id, string(raw), 0)

@@ -640,7 +640,16 @@ func (p *approvedPrivateNetwork) verifyEscrowBinding(ctx context.Context, common
 	s := p.escrow
 	role := IAMCustomRoleName(common.project, s.definition.ID)
 	result, err := iamParsePolicy(response)
-	if err != nil || result.Etag == s.priorPolicy.Etag || !iamEqualPolicyBindings(result, s.wanted) {
+	if err != nil {
+		return nil, errDeploymentEscrow
+	}
+	// Compare etags in the readbacks' URL-safe form.
+	etag, ok := canonicalSecretPolicyEtag(result.Etag)
+	if !ok {
+		return nil, errDeploymentEscrow
+	}
+	result.Etag = etag
+	if result.Etag == s.priorPolicy.Etag || !iamEqualPolicyBindings(result, s.wanted) {
 		return nil, errDeploymentEscrow
 	}
 	if !strings.HasPrefix(key, "access-") {

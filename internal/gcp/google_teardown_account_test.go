@@ -20,10 +20,10 @@ func teardownAccountTarget() teardownTarget {
 
 // teardownAccountList is the project account list the IAM fixture serves; it
 // proves a 403-answered account absent only when the account is missing.
-func teardownAccountList(req *http.Request, listed bool) *http.Response {
+func teardownAccountList(req *http.Request, email string, listed bool) *http.Response {
 	accounts := `[]`
 	if listed {
-		accounts = `[{"email":"fixture@example-project.iam.gserviceaccount.com","projectId":"example-project","uniqueId":"104000000000000000001"}]`
+		accounts = `[{"email":"` + email + `","projectId":"example-project","uniqueId":"104000000000000000001"}]`
 	}
 	return inheritedRoleHTTPResponse(req, `{"accounts":`+accounts+`}`, 200)
 }
@@ -38,7 +38,7 @@ func teardownAccountReaderFixture(t *testing.T, raw string, status int, listed b
 			return base.RoundTrip(req)
 		}
 		if req.Method == "GET" && req.URL.EscapedPath() == "/v1/projects/example-project/serviceAccounts" {
-			return teardownAccountList(req, listed), nil
+			return teardownAccountList(req, "fixture@example-project.iam.gserviceaccount.com", listed), nil
 		}
 		*calls++
 		if req.Method != "GET" || req.URL.EscapedPath() != "/v1/projects/-/serviceAccounts/104000000000000000001" || req.URL.RawQuery != "alt=json&prettyPrint=false" || req.Header.Get("Authorization") != "Bearer fictional-access" || req.Header.Get("X-Goog-User-Project") != "example-project" {
@@ -69,15 +69,21 @@ func TestGoogleTeardownAccountFullFreshObservation(t *testing.T) {
 
 // Absence is a 404, or a 403 (IAM's answer for a deleted account, live
 // attempt 103) whose account is missing from the project list. A 403 for a
-// still-listed account and every other status stop.
+// still-listed account reports it present with its listed identity (the list
+// lags a deletion); every other status stops.
 func TestGoogleTeardownAccountAbsentOnly404OrUnlisted403(t *testing.T) {
 	for _, status := range []int{204, 206, 302, 400, 401, 403, 404, 409, 429, 500, 503} {
 		for _, listed := range []bool{true, false} {
 			r, calls := teardownAccountReaderFixture(t, `{"error":{"message":"SYNTHETIC_SECRET"}}`, status, listed)
 			got, err := r.teardownAccount(context.Background(), teardownAccountTarget())
+			var resource map[string]any
 			if status == 404 || status == 403 && !listed {
 				if err != nil || got.Exists || string(got.Resource) != "null" {
 					t.Fatal("absence lost", status, listed, err)
+				}
+			} else if status == 403 {
+				if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["uniqueId"] != "104000000000000000001" || resource["email"] != "fixture@example-project.iam.gserviceaccount.com" {
+					t.Fatal("listed account not reported present", err)
 				}
 			} else if err == nil || got.Exists || len(got.Resource) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 				t.Fatal("failure accepted", status, listed, err)
@@ -144,7 +150,7 @@ func TestGoogleTeardownAccountInterruption(t *testing.T) {
 	}
 }
 func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
-	for _, mode := range []string{"present", "absent", "foreign", "changed-id", "partial", "denied", "post-read-403-unlisted", "post-read-403-listed"} {
+	for _, mode := range []string{"present", "absent", "foreign", "changed-id", "partial", "denied", "post-read-403-unlisted", "post-read-403-listed", "post-read-403-lagging"} {
 		t.Run(mode, func(t *testing.T) {
 			model, review := tdFixture()
 			resource := review.Resources[7]
@@ -155,14 +161,19 @@ func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
 			oldRead := ops.read
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
-			calls := 0
+			calls, lagging := 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "iam.googleapis.com" {
 					return base.RoundTrip(req)
 				}
 				if req.Method == "GET" && req.URL.Path == "/v1/projects/example-project/serviceAccounts" {
 					_, exists := model.resources[tdKey("service-account", "104000000000000000001")]
-					return teardownAccountList(req, exists || mode == "post-read-403-listed"), nil
+					// The live list kept a deleted account for seconds.
+					if !exists && mode == "post-read-403-lagging" && lagging < 2 {
+						lagging++
+						exists = true
+					}
+					return teardownAccountList(req, resource.Name, exists || mode == "post-read-403-listed"), nil
 				}
 				calls++
 				if req.Method != "GET" || req.URL.Path != "/v1/projects/-/serviceAccounts/104000000000000000001" || req.URL.RawQuery != "alt=json&prettyPrint=false" {
@@ -202,8 +213,12 @@ func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
 				if err != nil || state != "deleted" || removes != 1 || calls != 3 {
 					t.Fatal("delete observation changed", state, err, calls, removes)
 				}
+			case "post-read-403-lagging":
+				if err != nil || state != "deleted" || removes != 1 || calls != 5 || lagging != 2 {
+					t.Fatal("list lag after deletion not waited out", state, err, calls, removes)
+				}
 			case "post-read-403-listed":
-				if err == nil || removes != 1 || calls != 2 {
+				if err == nil || !strings.Contains(err.Error(), "still present at deadline") || removes != 1 || calls < 3 {
 					t.Fatal("still-listed account accepted as deleted or retried", err, removes, calls)
 				}
 			case "absent":

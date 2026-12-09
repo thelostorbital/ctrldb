@@ -82,9 +82,12 @@ func (r *googleIdentityReader) teardownAccount(ctx context.Context, target teard
 
 // IAM answers a read of a deleted (or never created) account with 403
 // IAM_PERMISSION_DENIED, not 404 (live attempt 103, after its deletion). A
-// 403 alone proves nothing, so absence is proven independently: the account's
-// unique ID is missing from a complete list of the project's accounts. An
-// account still listed means a real permission refusal, which stops.
+// 403 alone proves nothing, so the account's presence is taken from a
+// complete list of the project's accounts. The list lags a deletion by
+// seconds (live probe 9 Dec: listed 3 s after deletion, gone by 11 s), so a
+// listed account is reported present with its listed identity: the caller's
+// bounded absence wait polls it, and identity checks or the single deletion
+// dispatch stop a genuine permission refusal.
 func (r *googleIdentityReader) teardownAccountListed(ctx context.Context, identity googleIdentityTarget, target teardownTarget) (teardownObservation, error) {
 	raw, err := r.serviceAccounts(ctx, identity)
 	var rows []serviceAccountWire
@@ -93,7 +96,11 @@ func (r *googleIdentityReader) teardownAccountListed(ctx context.Context, identi
 	}
 	for _, row := range rows {
 		if row.UniqueID == target.Name {
-			return teardownObservation{}, errTeardown
+			listed, err := json.Marshal(row)
+			if err != nil {
+				return teardownObservation{}, errTeardown
+			}
+			return teardownObservation{Exists: true, Resource: listed}, nil
 		}
 	}
 	return teardownObservation{Exists: false, Resource: json.RawMessage("null")}, nil

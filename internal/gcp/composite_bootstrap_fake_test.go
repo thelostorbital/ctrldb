@@ -35,8 +35,12 @@ func (f *compositeGoogleFake) bootstrapRoute(r *http.Request) (int, any, bool) {
 			} `json:"accessTuple"`
 		}
 		tuple := &input.AccessTuple
-		if json.Unmarshal(raw, &input) != nil || tuple.Permission != "storage.objects.create" || !strings.Contains(tuple.FullResourceName, "/objects/bootstrap/") || tuple.ConditionContext == nil {
+		if json.Unmarshal(raw, &input) != nil || tuple.Permission != "storage.objects.create" || tuple.ConditionContext == nil || !strings.Contains(tuple.ConditionContext.Resource.Name, "/objects/bootstrap/") {
 			return 0, nil, false
+		}
+		// The bucket is the resource; the real API refuses an object name.
+		if strings.Contains(tuple.FullResourceName, "/objects/") || tuple.ConditionContext.Resource.Type != "storage.googleapis.com/Object" {
+			return 400, compositeGoogleError(400, "fullResourceName is not a valid name"), true
 		}
 		c := tuple.ConditionContext.Resource
 		granted := map[string]any{

@@ -82,6 +82,11 @@ func compositeTroubleshoot(f *compositeGoogleFake, r *http.Request, _ []string, 
 		return 400, compositeGoogleError(400, "invalid troubleshoot request"), false
 	}
 	tuple := input.AccessTuple
+	// Like Policy Troubleshooter, refuse a Cloud Storage object as the resource
+	// (INVALID_RESOURCE_NAME); objects belong in the condition context.
+	if strings.Contains(tuple.FullResourceName, "/objects/") {
+		return 400, compositeGoogleError(400, "fullResourceName is not a valid name"), false
+	}
 	resourceName := ""
 	if tuple.ConditionContext != nil {
 		resourceName = tuple.ConditionContext.Resource.Name

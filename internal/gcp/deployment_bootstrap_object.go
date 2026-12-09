@@ -56,7 +56,10 @@ func (p *approvedPrivateNetwork) PrepareBootstrapObject(ctx context.Context, sco
 		return nil, time.Time{}, err
 	}
 	name := "projects/_/buckets/" + target.Bucket + "/objects/" + target.Object
-	probe := backupAccessProbe{Probe: IAMProbe{StepID: r.ResourceID, Principal: scope.Account, Permission: "storage.objects.create", FullResourceName: "//storage.googleapis.com/" + name,
+	// Policy Troubleshooter accepts no object as the resource (HTTP 400,
+	// INVALID_RESOURCE_NAME; live attempt 103): the bucket is the resource and
+	// the object stays in the condition context, as for the backup buckets.
+	probe := backupAccessProbe{Probe: IAMProbe{StepID: r.ResourceID, Principal: scope.Account, Permission: "storage.objects.create", FullResourceName: "//storage.googleapis.com/projects/_/buckets/" + target.Bucket,
 		ResourceName: name, ResourceService: "storage.googleapis.com", ResourceType: "storage.googleapis.com/Object"}, Expectation: backupAccessGranted}
 	var decisions []byte
 	for pass := 0; pass < 2; pass++ {

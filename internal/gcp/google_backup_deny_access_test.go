@@ -325,6 +325,62 @@ func TestGoogleBackupDenyProjectionPreservesLegacyBytes(t *testing.T) {
 	}
 }
 
+// The live provider reports an unevaluated tag condition as "value": null at
+// both levels (attempt 109, 9 Dec 2026). The projection must keep the legacy
+// absent-value bytes, or the opposite-class writer proof can never complete.
+func TestGoogleBackupDenyProjectionOmitsProviderNullValues(t *testing.T) {
+	raw, err := os.ReadFile("testdata/backup-writer-projection.json")
+	var fixture struct {
+		Target   sdkBackupDenyAccessTarget `json:"target"`
+		Provider json.RawMessage           `json:"provider"`
+		Legacy   string                    `json:"legacyProjection"`
+	}
+	if err != nil || json.Unmarshal(raw, &fixture) != nil {
+		t.Fatal("fixture", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(fixture.Provider))
+	decoder.UseNumber()
+	var provider any
+	if decoder.Decode(&provider) != nil {
+		t.Fatal("provider fixture")
+	}
+	injected := 0
+	var inject func(any)
+	inject = func(value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			if explanation, ok := v["conditionExplanation"].(map[string]any); ok {
+				explanation["value"] = nil
+				injected++
+				for _, state := range explanation["evaluationStates"].([]any) {
+					state.(map[string]any)["value"] = nil
+					injected++
+				}
+			}
+			for _, member := range v {
+				inject(member)
+			}
+		case []any:
+			for _, element := range v {
+				inject(element)
+			}
+		}
+	}
+	inject(provider)
+	withNulls, err := json.Marshal(provider)
+	if err != nil || injected < 4 || !bytes.Contains(withNulls, []byte(`"value":null`)) {
+		t.Fatal("null injection", injected, err)
+	}
+	got, err := projectGoogleBackupDenyAccess(withNulls, fixture.Target)
+	var want bytes.Buffer
+	if json.Compact(&want, []byte(fixture.Legacy)) != nil {
+		t.Fatal("legacy fixture")
+	}
+	if err != nil || !bytes.Equal(got, want.Bytes()) {
+		t.Fatal("provider null values reached the writer evidence", err)
+	}
+}
+
 // Explicit read-only compatibility probe. The supplied pair must be absent;
 // this verifies the provider projection and never claims a positive writer proof.
 func TestGoogleBackupDenyAccessInstalled(t *testing.T) {

@@ -364,16 +364,37 @@ func projectGoogleBackupDenyAccess(raw []byte, target sdkBackupDenyAccessTarget)
 	return result, nil
 }
 
-// The legacy apitools JSON encoder sorts object keys recursively. Preserve that
-// representation without typed SDK serialization dropping false/zero fields.
+// The legacy apitools JSON encoder sorts object keys recursively and omits
+// null object members. Preserve that representation without typed SDK
+// serialization dropping false/zero fields. The provider reports a condition it
+// could not evaluate as "value": null (live attempt 109, 9 Dec 2026); the
+// legacy evidence and the writer proof represent it as an absent value.
 func canonicalGoogleDenyJSON(raw []byte) (json.RawMessage, error) {
 	var value any
 	if decodeVersionJSON(raw, &value) != nil {
 		return nil, errBackupDeny
 	}
-	encoded, err := json.Marshal(value)
+	encoded, err := json.Marshal(withoutGoogleDenyNulls(value))
 	if err != nil {
 		return nil, errBackupDeny
 	}
 	return encoded, nil
+}
+
+func withoutGoogleDenyNulls(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, member := range v {
+			if member == nil {
+				delete(v, key)
+				continue
+			}
+			v[key] = withoutGoogleDenyNulls(member)
+		}
+	case []any:
+		for i, element := range v {
+			v[i] = withoutGoogleDenyNulls(element)
+		}
+	}
+	return value
 }

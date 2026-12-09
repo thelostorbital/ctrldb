@@ -17,6 +17,7 @@ import (
 
 	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/httptransport"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	serviceusage "google.golang.org/api/serviceusage/v1"
 )
@@ -35,6 +36,14 @@ type googleSingleDispatchHTTP struct {
 	used    atomic.Bool
 	raw     []byte
 }
+
+// Service Usage answers with each service's full configuration (about 2.8 MB
+// for the nine deployment services, Compute alone 1.3 MB; live attempt 102),
+// far over the 64 KiB response bound. Ask only for the fields that are read.
+const (
+	serviceStatesProjection    googleapi.Field = "services(name,state)"
+	serviceOperationProjection googleapi.Field = "name,done,error"
+)
 
 func (t *googleSingleDispatchHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google single-dispatch transport rejected")
@@ -117,7 +126,7 @@ func (r *googleIdentityReader) serviceUsageObservation(ctx context.Context, targ
 		for i, s := range target.Services {
 			names[i] = parent + "/services/" + s
 		}
-		if _, err := api.Services.BatchGet(parent).Names(names...).Context(ctx).Do(); err != nil || len(transport.raw) == 0 {
+		if _, err := api.Services.BatchGet(parent).Names(names...).Fields(serviceStatesProjection).Context(ctx).Do(); err != nil || len(transport.raw) == 0 {
 			return nil, errDeploymentServices
 		}
 		var wire struct {
@@ -150,7 +159,7 @@ func (r *googleIdentityReader) serviceUsageObservation(ctx context.Context, targ
 		if err != nil {
 			return nil, errDeploymentServices
 		}
-		if _, err := api.Operations.Get(target.Operation).Context(ctx).Do(); err != nil || len(transport.raw) == 0 {
+		if _, err := api.Operations.Get(target.Operation).Fields(serviceOperationProjection).Context(ctx).Do(); err != nil || len(transport.raw) == 0 {
 			return nil, errDeploymentServices
 		}
 		var op map[string]json.RawMessage
@@ -181,7 +190,7 @@ func (r *googleIdentityReader) enableServices(ctx context.Context, target servic
 	if err != nil {
 		return nil, errDeploymentServices
 	}
-	_, err = api.Services.BatchEnable(parent, &serviceusage.BatchEnableServicesRequest{ServiceIds: slices.Clone(target.Services)}).Context(ctx).Do()
+	_, err = api.Services.BatchEnable(parent, &serviceusage.BatchEnableServicesRequest{ServiceIds: slices.Clone(target.Services)}).Fields(serviceOperationProjection).Context(ctx).Do()
 	if err != nil || len(transport.raw) == 0 {
 		return bytes.Clone(transport.raw), errDeploymentServices
 	}

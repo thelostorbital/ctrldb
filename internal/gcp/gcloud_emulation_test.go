@@ -410,8 +410,15 @@ func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
 		}
 	}
 	path := r.URL.EscapedPath()
+	// The real API returns every service's full configuration unless the
+	// request names its fields (2.8 MB in live attempt 102).
+	fields := r.URL.Query().Get("fields")
 	var number string
 	switch {
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/services:batchEnable") && fields != string(serviceOperationProjection),
+		r.Method == http.MethodGet && strings.HasSuffix(path, "/services:batchGet") && fields != string(serviceStatesProjection),
+		r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/operations/") && fields != string(serviceOperationProjection):
+		return 400, compositeGoogleError(400, "service usage request without its field projection"), true
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/services:batchEnable") && strings.HasPrefix(path, "/v1/projects/"):
 		number = strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/services:batchEnable")
 		var body struct {

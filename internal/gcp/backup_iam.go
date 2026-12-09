@@ -141,7 +141,9 @@ func compareBackupIAM(raw []byte, r BackupDenyRequest) (string, string, error) {
 				return "", "", errBackupDeny
 			}
 		case "roles/storage.legacyBucketReader":
-			if !slices.Equal(binding.Members, []string{transfer}) {
+			metadata := append([]string{transfer}, viewers...)
+			slices.Sort(metadata)
+			if !slices.Equal(binding.Members, slices.Compact(metadata)) {
 				return "", "", errBackupDeny
 			}
 		case "roles/storage.objectViewer":

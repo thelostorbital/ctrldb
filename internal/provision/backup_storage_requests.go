@@ -146,8 +146,14 @@ func renderBackupStorageRequests(c config.ProvisioningConfiguration, marker stri
 	homeViewers := slices.Clone(viewers)
 	homeViewers = append(homeViewers, transfer)
 	slices.Sort(homeViewers)
+	// Removing the project convenience bindings also removes the operator's
+	// bucket metadata read (storage.buckets.get), which every later
+	// verification needs (live attempt 106). Viewers therefore also read the
+	// bucket's metadata; the principal set stays the manifest's.
 	iam := func(name, writer string, readers []string) BackupBucketIAMBody {
-		body := BackupBucketIAMBody{Bucket: name, Bindings: []BackupIAMBinding{{Role: "roles/storage.legacyBucketReader", Members: []string{transfer}}, {Role: "roles/storage.objectUser", Members: []string{writer}}}}
+		metadata := append([]string{transfer}, readers...)
+		slices.Sort(metadata)
+		body := BackupBucketIAMBody{Bucket: name, Bindings: []BackupIAMBinding{{Role: "roles/storage.legacyBucketReader", Members: slices.Compact(metadata)}, {Role: "roles/storage.objectUser", Members: []string{writer}}}}
 		if len(readers) > 0 {
 			body.Bindings = append(body.Bindings, BackupIAMBinding{Role: "roles/storage.objectViewer", Members: readers})
 		}

@@ -19,11 +19,13 @@ func backupIAMFixture(r BackupDenyRequest) map[string]any {
 	if r.Class == BackupHome {
 		readers = append(readers, transfer)
 	}
+	// Viewers also read bucket metadata (live attempt 106).
+	metadata := []any{"group:database-viewers@example.com", transfer}
 	// Cloud Storage policy etags are base64, as the service returns them.
 	return map[string]any{"etag": "CAE=", "bindings": []any{
 		map[string]any{"role": "roles/storage.objectUser", "members": []any{"serviceAccount:" + r.Writer.Email}},
 		map[string]any{"role": "roles/storage.objectViewer", "members": readers},
-		map[string]any{"role": "roles/storage.legacyBucketReader", "members": []any{transfer}},
+		map[string]any{"role": "roles/storage.legacyBucketReader", "members": metadata},
 	}}
 }
 
@@ -42,7 +44,7 @@ func TestBackupIAMExactWritersAndViewers(t *testing.T) {
 			t.Fatal("binding order changed semantics")
 		}
 	}
-	for _, fault := range []string{"extra writer", "wrong writer", "convenience", "public", "conditional", "duplicate role", "duplicate viewer", "missing writer", "bucket admin", "vm reader on dr", "unknown", "case", "null version", "bad version", "missing etag"} {
+	for _, fault := range []string{"extra writer", "wrong writer", "convenience", "public", "conditional", "duplicate role", "duplicate viewer", "missing writer", "bucket admin", "vm reader on dr", "unknown", "case", "null version", "bad version", "missing etag", "viewer without metadata read", "extra metadata reader"} {
 		t.Run(fault, func(t *testing.T) {
 			r := backupDenyFixture(t, BackupDR)
 			w := backupIAMFixture(r)
@@ -81,6 +83,10 @@ func TestBackupIAMExactWritersAndViewers(t *testing.T) {
 				w["version"] = 0
 			case "missing etag":
 				delete(w, "etag")
+			case "viewer without metadata read":
+				bindings[2].(map[string]any)["members"] = []any{"serviceAccount:ctrldb-transfer@example-project.iam.gserviceaccount.com"}
+			case "extra metadata reader":
+				bindings[2].(map[string]any)["members"] = []any{"group:database-viewers@example.com", "serviceAccount:ctrldb-transfer@example-project.iam.gserviceaccount.com", "user:extra@example.invalid"}
 			}
 			if etag, hash, err := compareBackupIAM(backupBucketJSON(t, w), r); err == nil || etag != "" || hash != "" {
 				t.Fatal("unsafe IAM accepted")

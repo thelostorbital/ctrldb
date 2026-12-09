@@ -2107,17 +2107,15 @@ func (e *gcloudEmulation) backupStorageInsert(r *http.Request, drTagValue string
 	case r.Method == http.MethodPut && r.URL.Host == "storage.googleapis.com" && strings.HasPrefix(path, "/storage/v1/b/") && strings.HasSuffix(path, "/iam"):
 		target.Kind, target.Bucket = "backup-iam", strings.TrimSuffix(strings.TrimPrefix(path, "/storage/v1/b/"), "/iam")
 		// The DR bucket's writer is the transfer identity, which also holds
-		// the legacy bucket reader role.
-		members := map[string]string{}
+		// the legacy bucket reader role (alongside any viewers).
+		members := map[string][]any{}
 		bindings, _ := body["bindings"].([]any)
 		for _, binding := range bindings {
 			b, _ := binding.(map[string]any)
 			role, _ := b["role"].(string)
-			if list, _ := b["members"].([]any); len(list) == 1 {
-				members[role], _ = list[0].(string)
-			}
+			members[role], _ = b["members"].([]any)
 		}
-		if members["roles/storage.objectUser"] != "" && members["roles/storage.objectUser"] == members["roles/storage.legacyBucketReader"] {
+		if writers := members["roles/storage.objectUser"]; len(writers) == 1 && slices.Contains(members["roles/storage.legacyBucketReader"], writers[0]) {
 			target.Kind = "dr-backup-iam"
 		}
 	case r.Method == http.MethodPost && r.URL.Host == "iam.googleapis.com" && strings.HasPrefix(r.URL.Path, "/v2/policies/") && strings.HasSuffix(r.URL.Path, "/denypolicies"):

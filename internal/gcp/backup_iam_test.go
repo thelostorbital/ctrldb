@@ -187,6 +187,8 @@ func TestBackupIAMNoReadersAndExplicitVersion(t *testing.T) {
 	r.Configuration = backupDenyManifest(t, r.Configuration, func(p map[string]any) { p["protection"].(map[string]any)["viewers"] = []any{} })
 	w := backupIAMFixture(r)
 	bindings := w["bindings"].([]any)
+	// With no viewers, only the transfer identity reads bucket metadata.
+	bindings[2].(map[string]any)["members"] = []any{"serviceAccount:ctrldb-transfer@example-project.iam.gserviceaccount.com"}
 	w["bindings"] = []any{bindings[0], bindings[2]}
 	for _, version := range []int{1, 3} {
 		w["version"] = version

@@ -18,7 +18,17 @@ func teardownAccountTarget() teardownTarget {
 	return teardownTarget{Account: "operator@example.com", Project: "example-project", Kind: "service-account", Name: "104000000000000000001"}
 }
 
-func teardownAccountReaderFixture(t *testing.T, raw string, status int) (*googleIdentityReader, *int) {
+// teardownAccountList is the project account list the IAM fixture serves; it
+// proves a 403-answered account absent only when the account is missing.
+func teardownAccountList(req *http.Request, listed bool) *http.Response {
+	accounts := `[]`
+	if listed {
+		accounts = `[{"email":"fixture@example-project.iam.gserviceaccount.com","projectId":"example-project","uniqueId":"104000000000000000001"}]`
+	}
+	return inheritedRoleHTTPResponse(req, `{"accounts":`+accounts+`}`, 200)
+}
+
+func teardownAccountReaderFixture(t *testing.T, raw string, status int, listed bool) (*googleIdentityReader, *int) {
 	t.Helper()
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	base := r.base
@@ -26,6 +36,9 @@ func teardownAccountReaderFixture(t *testing.T, raw string, status int) (*google
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
+		}
+		if req.Method == "GET" && req.URL.EscapedPath() == "/v1/projects/example-project/serviceAccounts" {
+			return teardownAccountList(req, listed), nil
 		}
 		*calls++
 		if req.Method != "GET" || req.URL.EscapedPath() != "/v1/projects/-/serviceAccounts/104000000000000000001" || req.URL.RawQuery != "alt=json&prettyPrint=false" || req.Header.Get("Authorization") != "Bearer fictional-access" || req.Header.Get("X-Goog-User-Project") != "example-project" {
@@ -37,7 +50,7 @@ func teardownAccountReaderFixture(t *testing.T, raw string, status int) (*google
 }
 
 func TestGoogleTeardownAccountFullFreshObservation(t *testing.T) {
-	r, calls := teardownAccountReaderFixture(t, teardownAccountFixture, 200)
+	r, calls := teardownAccountReaderFixture(t, teardownAccountFixture, 200, true)
 	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
@@ -54,19 +67,24 @@ func TestGoogleTeardownAccountFullFreshObservation(t *testing.T) {
 	}
 }
 
-func TestGoogleTeardownAccountOnly404Absent(t *testing.T) {
+// Absence is a 404, or a 403 (IAM's answer for a deleted account, live
+// attempt 103) whose account is missing from the project list. A 403 for a
+// still-listed account and every other status stop.
+func TestGoogleTeardownAccountAbsentOnly404OrUnlisted403(t *testing.T) {
 	for _, status := range []int{204, 206, 302, 400, 401, 403, 404, 409, 429, 500, 503} {
-		r, calls := teardownAccountReaderFixture(t, `{"error":{"message":"SYNTHETIC_SECRET"}}`, status)
-		got, err := r.teardownAccount(context.Background(), teardownAccountTarget())
-		if status == 404 {
-			if err != nil || got.Exists || string(got.Resource) != "null" {
-				t.Fatal("404 lost", err)
+		for _, listed := range []bool{true, false} {
+			r, calls := teardownAccountReaderFixture(t, `{"error":{"message":"SYNTHETIC_SECRET"}}`, status, listed)
+			got, err := r.teardownAccount(context.Background(), teardownAccountTarget())
+			if status == 404 || status == 403 && !listed {
+				if err != nil || got.Exists || string(got.Resource) != "null" {
+					t.Fatal("absence lost", status, listed, err)
+				}
+			} else if err == nil || got.Exists || len(got.Resource) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
+				t.Fatal("failure accepted", status, listed, err)
 			}
-		} else if err == nil || got.Exists || len(got.Resource) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
-			t.Fatal("failure accepted", status, err)
-		}
-		if *calls != 1 {
-			t.Fatal("retried", status, *calls)
+			if *calls != 1 {
+				t.Fatal("retried", status, *calls)
+			}
 		}
 	}
 }
@@ -126,7 +144,7 @@ func TestGoogleTeardownAccountInterruption(t *testing.T) {
 	}
 }
 func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
-	for _, mode := range []string{"present", "absent", "foreign", "changed-id", "partial", "denied", "post-read-failure"} {
+	for _, mode := range []string{"present", "absent", "foreign", "changed-id", "partial", "denied", "post-read-403-unlisted", "post-read-403-listed"} {
 		t.Run(mode, func(t *testing.T) {
 			model, review := tdFixture()
 			resource := review.Resources[7]
@@ -142,11 +160,15 @@ func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
 				if req.URL.Host != "iam.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				if req.Method == "GET" && req.URL.Path == "/v1/projects/example-project/serviceAccounts" {
+					_, exists := model.resources[tdKey("service-account", "104000000000000000001")]
+					return teardownAccountList(req, exists || mode == "post-read-403-listed"), nil
+				}
 				calls++
 				if req.Method != "GET" || req.URL.Path != "/v1/projects/-/serviceAccounts/104000000000000000001" || req.URL.RawQuery != "alt=json&prettyPrint=false" {
 					t.Fatal("unsafe teardown read")
 				}
-				if mode == "denied" || (mode == "post-read-failure" && calls > 1) {
+				if mode == "denied" || (strings.HasPrefix(mode, "post-read-403") && calls > 1) {
 					return inheritedRoleHTTPResponse(req, "{}", 403), nil
 				}
 				row, exists := model.resources[tdKey("service-account", "104000000000000000001")]
@@ -176,13 +198,13 @@ func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
 			state, err := teardownResource(context.Background(), ops, teardownTarget{Account: review.Account, Project: review.Project}, resource, review.Resources[7:])
 			removes := strings.Count(strings.Join(model.log, "\n"), "remove:")
 			switch mode {
-			case "present":
+			case "present", "post-read-403-unlisted":
 				if err != nil || state != "deleted" || removes != 1 || calls != 3 {
 					t.Fatal("delete observation changed", state, err, calls, removes)
 				}
-			case "post-read-failure":
+			case "post-read-403-listed":
 				if err == nil || removes != 1 || calls != 2 {
-					t.Fatal("post-delete failure retried or accepted", err, removes, calls)
+					t.Fatal("still-listed account accepted as deleted or retried", err, removes, calls)
 				}
 			case "absent":
 				if err != nil || state != "absent" || removes != 0 || calls != 2 {
@@ -253,14 +275,14 @@ func TestGoogleTeardownAccountResponseCompatibility(t *testing.T) {
 		{`{"uniqueId":"104000000000000000001","disabled":false,"etag":"+/8=","future":{"id":9007199254740993}}`, `{"disabled":false,"etag":"-_8=","future":{"id":9007199254740993},"uniqueId":"104000000000000000001"}`},
 		{`{"uniqueId":null,"disabled":null,"etag":null,"email":""}`, `{"email":""}`},
 	} {
-		r, calls := teardownAccountReaderFixture(t, pair[0], 200)
+		r, calls := teardownAccountReaderFixture(t, pair[0], 200, true)
 		got, err := r.teardownAccount(context.Background(), teardownAccountTarget())
 		if err != nil || !got.Exists || *calls != 1 || string(got.Resource) != pair[1] {
 			t.Fatal("response changed", err, string(got.Resource))
 		}
 	}
 	for _, raw := range []string{`null`, `[]`, `{"uniqueId":1}`, `{"disabled":0}`, `{"email":{}}`, `{"etag":"invalid!"}`, `{"uniqueId":"1","uniqueId":"2"}`, teardownAccountFixture + `{}`, strings.Repeat(" ", int(readStdoutLimit)+1)} {
-		r, calls := teardownAccountReaderFixture(t, raw, 200)
+		r, calls := teardownAccountReaderFixture(t, raw, 200, true)
 		got, err := r.teardownAccount(context.Background(), teardownAccountTarget())
 		if err == nil || got.Exists || len(got.Resource) != 0 || *calls != 1 {
 			t.Fatal("malformed accepted", err)

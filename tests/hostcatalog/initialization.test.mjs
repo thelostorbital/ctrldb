@@ -111,6 +111,15 @@ for (const id of ids) {
     const got = await execute(id, { throwAt: command }); assert.equal(got.exitCode, 1); assert.equal(got.result.outcome, "requires_investigation"); assert.equal(got.result.reason, "runtime_failure"); assert.equal(mutations(got.calls).length, 1);
   });
 }
+// The host may approve a session up to 45 minutes ahead (hostsession.MaxDuration);
+// live attempt 107 was refused at 36.7 minutes by a stale 30-minute bound.
+for (const id of ids) {
+  test(`${id}: accepts the full host session window and refuses beyond it`, async () => {
+    const at = minutes => new Date(Date.now() + minutes * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const within = await execute(id, { env: { MDB_OPERATION_EXPIRES_AT: at(44) } }); assert.equal(within.exitCode, 0); assert.equal(within.result.outcome, "verified");
+    const beyond = await execute(id, { env: { MDB_OPERATION_EXPIRES_AT: at(46) } }); assert.equal(beyond.exitCode, 10); assert.equal(beyond.connections, 0); assert.equal(beyond.result.reason, "approval_expired_or_invalid");
+  });
+}
 test("existing replica set is refused without mutation", async () => { const got = await execute("mdb-rs-init", { existingReplica: true }); assert.equal(got.exitCode, 12); assert.equal(mutations(got.calls).length, 0); });
 test("replica initiation bounds primary wait", async () => { const got = await execute("mdb-rs-init", { noPrimary: true }); assert.equal(got.exitCode, 11); assert.equal(got.result.reason, "primary_timeout"); assert.equal(got.calls.filter(c => c.hello).length, 60); });
 for (const id of ["mdb-root-init", "mdb-pbm-init"]) {

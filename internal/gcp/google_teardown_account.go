@@ -68,18 +68,43 @@ func (r *googleIdentityReader) teardownAccount(ctx context.Context, target teard
 	// The official client dispatches the original wildcard numeric lookup.
 	// Preserve the full bounded response before typed decoding drops future fields.
 	_, _ = api.Projects.ServiceAccounts.Get("projects/-/serviceAccounts/" + target.Name).Context(ctx).Do()
-	if ctx.Err() != nil || !transport.observed {
+	if ctx.Err() != nil {
+		return teardownObservation{}, errTeardown
+	}
+	if transport.forbidden {
+		return r.teardownAccountListed(ctx, identity, target)
+	}
+	if !transport.observed {
 		return teardownObservation{}, errTeardown
 	}
 	return teardownObservation{Exists: !transport.absent, Resource: bytes.Clone(transport.raw)}, nil
 }
 
+// IAM answers a read of a deleted (or never created) account with 403
+// IAM_PERMISSION_DENIED, not 404 (live attempt 103, after its deletion). A
+// 403 alone proves nothing, so absence is proven independently: the account's
+// unique ID is missing from a complete list of the project's accounts. An
+// account still listed means a real permission refusal, which stops.
+func (r *googleIdentityReader) teardownAccountListed(ctx context.Context, identity googleIdentityTarget, target teardownTarget) (teardownObservation, error) {
+	raw, err := r.serviceAccounts(ctx, identity)
+	var rows []serviceAccountWire
+	if err != nil || ctx.Err() != nil || json.Unmarshal(raw, &rows) != nil || rows == nil {
+		return teardownObservation{}, errTeardown
+	}
+	for _, row := range rows {
+		if row.UniqueID == target.Name {
+			return teardownObservation{}, errTeardown
+		}
+	}
+	return teardownObservation{Exists: false, Resource: json.RawMessage("null")}, nil
+}
+
 type googleTeardownAccountHTTP struct {
-	base             http.RoundTripper
-	target           teardownTarget
-	used             atomic.Bool
-	observed, absent bool
-	raw              []byte
+	base                        http.RoundTripper
+	target                      teardownTarget
+	used                        atomic.Bool
+	observed, absent, forbidden bool
+	raw                         []byte
 }
 
 func (t *googleTeardownAccountHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -107,6 +132,11 @@ func (t *googleTeardownAccountHTTP) RoundTrip(req *http.Request) (*http.Response
 		if err != nil {
 			return nil, errTeardown
 		}
+	case http.StatusForbidden:
+		// Not an observation: the caller proves absence from the account list.
+		t.forbidden = true
+		res.Body = io.NopCloser(bytes.NewReader(raw))
+		return res, nil
 	default:
 		return nil, errTeardown
 	}

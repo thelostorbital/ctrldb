@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -289,6 +290,8 @@ func (p *teardownSDKProvider) owns(r *http.Request) bool {
 		return true
 	case r.URL.Host == "compute.googleapis.com" && strings.HasSuffix(path, "/setDeletionProtection"):
 		return p.objects[strings.TrimSuffix(path, "/setDeletionProtection")] != nil
+	case r.URL.Host == "iam.googleapis.com" && r.Method == http.MethodGet && path == "/v1/projects/"+p.project+"/serviceAccounts":
+		return true
 	}
 	return slices.Contains([]string{"compute.googleapis.com", "iam.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com", "storagetransfer.googleapis.com"}, r.URL.Host) && p.objects[path] != nil
 }
@@ -399,11 +402,23 @@ func (p *teardownSDKProvider) serve(r *http.Request) (int, any, bool) {
 		}
 		return 0, nil, false
 	case "iam.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com", "storagetransfer.googleapis.com":
+		if r.URL.Host == "iam.googleapis.com" && r.Method == http.MethodGet && path == "/v1/projects/"+p.project+"/serviceAccounts" {
+			accounts := []any{}
+			for _, key := range slices.Sorted(maps.Keys(p.objects)) {
+				if o := p.objects[key]; o.kind == "service-account" && o.present {
+					accounts = append(accounts, map[string]any{"email": o.body["email"], "projectId": p.project, "uniqueId": o.body["uniqueId"]})
+				}
+			}
+			return 200, map[string]any{"accounts": accounts}, true
+		}
 		o := p.objects[path]
 		if o == nil {
 			return 0, nil, false
 		}
 		switch {
+		case r.Method == http.MethodGet && o.kind == "service-account" && !o.present:
+			// IAM answers a deleted account with 403, not 404.
+			return 403, compositeGoogleError(403, "IAM_PERMISSION_DENIED"), true
 		case r.Method == http.MethodGet && o.kind == "iam-role":
 			return 200, o.body, true
 		case r.Method == http.MethodGet && o.kind == "transfer-job":

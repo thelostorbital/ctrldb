@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -69,22 +70,18 @@ func TestGoogleTeardownAccountFullFreshObservation(t *testing.T) {
 
 // Absence is a 404, or a 403 (IAM's answer for a deleted account, live
 // attempt 103) whose account is missing from the project list. A 403 for a
-// still-listed account reports it present with its listed identity (the list
-// lags a deletion); every other status stops.
+// still-listed account is the named listed refusal; every other status stops.
 func TestGoogleTeardownAccountAbsentOnly404OrUnlisted403(t *testing.T) {
 	for _, status := range []int{204, 206, 302, 400, 401, 403, 404, 409, 429, 500, 503} {
 		for _, listed := range []bool{true, false} {
 			r, calls := teardownAccountReaderFixture(t, `{"error":{"message":"SYNTHETIC_SECRET"}}`, status, listed)
 			got, err := r.teardownAccount(context.Background(), teardownAccountTarget())
-			var resource map[string]any
 			if status == 404 || status == 403 && !listed {
 				if err != nil || got.Exists || string(got.Resource) != "null" {
 					t.Fatal("absence lost", status, listed, err)
 				}
-			} else if status == 403 {
-				if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["uniqueId"] != "104000000000000000001" || resource["email"] != "fixture@example-project.iam.gserviceaccount.com" {
-					t.Fatal("listed account not reported present", err)
-				}
+			} else if status == 403 && !errors.Is(err, errTeardownAccountListed) {
+				t.Fatal("listed refusal not named", err)
 			} else if err == nil || got.Exists || len(got.Resource) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 				t.Fatal("failure accepted", status, listed, err)
 			}

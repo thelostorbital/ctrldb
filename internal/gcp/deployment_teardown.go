@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -258,6 +259,10 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 	// the recorded identity.
 	observe := func(stage string) (teardownCurrent, error) {
 		o, err := ops.read(read)
+		if err != nil && stage == "absence" && errors.Is(err, errTeardownAccountListed) {
+			// The account list lags a deletion: not yet absent, keep waiting.
+			return teardownCurrent{present: true}, nil
+		}
 		if err != nil {
 			return teardownCurrent{}, teardownStep(stage + " > provider read")
 		}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,10 @@ import (
 	iam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/option"
 )
+
+// errTeardownAccountListed is a refused by-ID account read whose account is
+// still in the project list.
+var errTeardownAccountListed = errors.New("teardown account read refused while the account is still listed")
 
 func (c *ReadClient) readTeardownAccount(ctx context.Context, target teardownTarget) (teardownObservation, error) {
 	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || target.Kind != "service-account" || !target.validRead() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
@@ -82,12 +87,11 @@ func (r *googleIdentityReader) teardownAccount(ctx context.Context, target teard
 
 // IAM answers a read of a deleted (or never created) account with 403
 // IAM_PERMISSION_DENIED, not 404 (live attempt 103, after its deletion). A
-// 403 alone proves nothing, so the account's presence is taken from a
-// complete list of the project's accounts. The list lags a deletion by
-// seconds (live probe 9 Dec: listed 3 s after deletion, gone by 11 s), so a
-// listed account is reported present with its listed identity: the caller's
-// bounded absence wait polls it, and identity checks or the single deletion
-// dispatch stop a genuine permission refusal.
+// 403 alone proves nothing, so absence is proven independently: the account's
+// unique ID is missing from a complete list of the project's accounts. A
+// still-listed account is errTeardownAccountListed: a refusal everywhere
+// except the post-deletion absence wait, because the list lags a deletion
+// by seconds (live probe 9 Dec: listed 3 s after deletion, gone by 11 s).
 func (r *googleIdentityReader) teardownAccountListed(ctx context.Context, identity googleIdentityTarget, target teardownTarget) (teardownObservation, error) {
 	raw, err := r.serviceAccounts(ctx, identity)
 	var rows []serviceAccountWire
@@ -96,11 +100,7 @@ func (r *googleIdentityReader) teardownAccountListed(ctx context.Context, identi
 	}
 	for _, row := range rows {
 		if row.UniqueID == target.Name {
-			listed, err := json.Marshal(row)
-			if err != nil {
-				return teardownObservation{}, errTeardown
-			}
-			return teardownObservation{Exists: true, Resource: listed}, nil
+			return teardownObservation{}, errTeardownAccountListed
 		}
 	}
 	return teardownObservation{Exists: false, Resource: json.RawMessage("null")}, nil

@@ -5,6 +5,8 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,8 +59,9 @@ func readFailedApplyClosure(directory control.StateDirectory, apply string) (Fai
 	return closure, nil
 }
 
-// failedApplyLock is the newest lock record the failed apply verified writing,
-// from its own lock-write journals (never inferred from the provider).
+// failedApplyLock is the newest lock record the failed apply verified writing
+// or had accepted by the provider, from its own lock-write journals (never
+// inferred from a provider read).
 func failedApplyLastLock(directory control.StateDirectory, apply string) (control.LockRecordV2, provision.FailedApplyLock, error) {
 	fail := func(stage string) (control.LockRecordV2, provision.FailedApplyLock, error) {
 		return control.LockRecordV2{}, provision.FailedApplyLock{}, failedApplyCloseStep("lock records > " + stage)
@@ -92,19 +95,18 @@ func failedApplyLastLock(directory control.StateDirectory, apply string) (contro
 		if record.OperationID != apply || record.State != control.LockStateHeld {
 			continue
 		}
-		// Only a write the apply verified establishes the provider record.
-		verification, err := directory.ReadRecord(prefix+".verification.json", control.MaxEnvelopeBytes)
-		if errors.Is(err, os.ErrNotExist) {
+		// A write the apply verified, or one the provider accepted (its
+		// submission record pins this intent and the returned generation)
+		// before the apply stopped ahead of readback verification, names the
+		// candidate record. The close re-reads the lock and releases only
+		// that exact generation and content, so a submission that did not
+		// persist refuses there.
+		generation, err := failedApplyLockWriteGeneration(directory, prefix, raw)
+		if err != nil {
+			return fail(err.Error())
+		}
+		if generation == 0 {
 			continue
-		}
-		var verified struct {
-			Schema      string
-			Observation json.RawMessage
-			Descriptor  control.ProviderObjectDescriptorV1
-			ValidUntil  time.Time
-		}
-		if err != nil || decodeVersionJSON(verification, &verified) != nil || verified.Schema != "DeploymentLockStoreVerificationV1" || verified.Descriptor.Generation == 0 {
-			return fail("malformed lock write verification")
 		}
 		if record.Client == nil || record.HeartbeatAt == nil || record.LeaseUntil == nil {
 			return fail("incomplete lock record")
@@ -116,12 +118,48 @@ func failedApplyLastLock(directory control.StateDirectory, apply string) (contro
 			continue
 		}
 		newest = record
-		lock = provision.FailedApplyLock{Generation: verified.Descriptor.Generation, SHA256: record.RecordSHA256, HeartbeatAt: record.HeartbeatAt.UTC(), LeaseUntil: record.LeaseUntil.UTC(), ClosableAt: record.LeaseUntil.UTC().Add(provision.FailedApplyCloseMargin)}
+		lock = provision.FailedApplyLock{Generation: generation, SHA256: record.RecordSHA256, HeartbeatAt: record.HeartbeatAt.UTC(), LeaseUntil: record.LeaseUntil.UTC(), ClosableAt: record.LeaseUntil.UTC().Add(provision.FailedApplyCloseMargin)}
 	}
 	if newest.Client == nil {
 		return fail("no verified lock write")
 	}
 	return newest, lock, nil
+}
+
+// failedApplyLockWriteGeneration returns the provider generation one lock
+// write journal establishes: its verification, else its submission bound to
+// the exact intent bytes. Zero means the write never reached a provider
+// response the apply accepted.
+func failedApplyLockWriteGeneration(directory control.StateDirectory, prefix string, intent []byte) (uint64, error) {
+	verification, err := directory.ReadRecord(prefix+".verification.json", control.MaxEnvelopeBytes)
+	if err == nil {
+		var verified struct {
+			Schema      string
+			Observation json.RawMessage
+			Descriptor  control.ProviderObjectDescriptorV1
+			ValidUntil  time.Time
+		}
+		if decodeVersionJSON(verification, &verified) != nil || verified.Schema != "DeploymentLockStoreVerificationV1" || verified.Descriptor.Generation == 0 {
+			return 0, errors.New("malformed lock write verification")
+		}
+		return verified.Descriptor.Generation, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return 0, errors.New("malformed lock write verification")
+	}
+	submission, err := directory.ReadRecord(prefix+".submission.json", control.MaxEnvelopeBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	var submitted struct {
+		Schema, IntentSHA256, ResponseSHA256, AdmissionSHA256 string
+		Descriptor                                            control.ObjectDescriptor
+	}
+	digest := sha256.Sum256(intent)
+	if err != nil || decodeVersionJSON(submission, &submitted) != nil || submitted.Schema != "DeploymentLockSubmissionV1" || submitted.IntentSHA256 != hex.EncodeToString(digest[:]) || submitted.Descriptor.Generation == 0 {
+		return 0, errors.New("malformed lock write submission")
+	}
+	return uint64(submitted.Descriptor.Generation), nil
 }
 
 // failedApplySource is what the records of one failed apply establish.

@@ -5,8 +5,10 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -255,5 +257,59 @@ func runFailedApplyCloseSDK(t *testing.T) {
 	}
 	if final.Events[len(final.Events)-1] != "teardown-release" {
 		t.Fatal("teardown release not last", final.Events)
+	}
+}
+
+// Live attempt 107 (9 Dec 2026): the apply's last renewal reached the provider
+// and its submission was recorded, but the apply stopped before readback
+// verification. The review must name that accepted generation; the close
+// re-reads the lock and releases only that exact record.
+func TestFailedApplyLockIncludesAcceptedUnverifiedRenewal(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
+	f := growthReviewFixture(t)
+	_, path := growthControllerStorageSDK(t, f)
+	s := f.basis.source
+	held := failApplyFixture(t, s, path)
+	renewed := held
+	client := *held.Client
+	client.HeartbeatSequence++
+	renewed.Client = &client
+	beat, lease := held.HeartbeatAt.Add(30*time.Second), held.LeaseUntil.Add(30*time.Second)
+	renewed.HeartbeatAt, renewed.LeaseUntil = &beat, &lease
+	renewed, raw, err := control.SealLockRecordV2(renewed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := sdkDeploymentLockInsertTarget{Account: s.inputs.Account, Project: s.inputs.Project, Bucket: "bucket", Object: "object", ExpectedGeneration: failedApplyLockGeneration, Content: raw}
+	prefix := "deployment-lock-" + strings.Repeat("f", 64)
+	intent := growthSourceWrite(t, s.directory, prefix+".intent.json", struct {
+		Schema                 string
+		Target                 sdkDeploymentLockInsertTarget
+		IntendedAt, ValidUntil time.Time
+	}{"DeploymentLockWriteIntentV1", target, beat, beat.Add(time.Minute)})
+	read := func() (provision.FailedApplyLock, error) {
+		source, err := readFailedApplyRecords(s.directory, s.approval)
+		return source.lock, err
+	}
+	// An intent without an accepted response leaves the verified record.
+	if lock, err := read(); err != nil || lock.Generation != failedApplyLockGeneration || lock.SHA256 != held.RecordSHA256 {
+		t.Fatal("unaccepted renewal changed the reviewed lock", lock, err)
+	}
+	digest := sha256.Sum256(intent)
+	submission := func(hash string) {
+		growthSourceWrite(t, s.directory, prefix+".submission.json", struct {
+			Schema, IntentSHA256, ResponseSHA256, AdmissionSHA256 string
+			Descriptor                                            control.ObjectDescriptor
+		}{"DeploymentLockSubmissionV1", hash, strings.Repeat("0", 64), "", control.ObjectDescriptor{Generation: failedApplyLockGeneration + 1, Size: int64(len(raw))}})
+	}
+	submission(hex.EncodeToString(digest[:]))
+	lock, err := read()
+	if err != nil || lock.Generation != failedApplyLockGeneration+1 || lock.SHA256 != renewed.RecordSHA256 || !lock.LeaseUntil.Equal(lease) || !lock.ClosableAt.Equal(lease.Add(provision.FailedApplyCloseMargin)) {
+		t.Fatal("accepted renewal not reviewed", lock, err)
+	}
+	// A submission bound to other intent bytes refuses the review.
+	submission(strings.Repeat("a", 64))
+	if _, err := read(); err == nil || !strings.Contains(err.Error(), "malformed lock write submission") {
+		t.Fatal("foreign submission accepted", err)
 	}
 }

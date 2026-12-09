@@ -45,6 +45,8 @@ func TestGoogleEscrowMetadataRepresentationAndFailures(t *testing.T) {
 	}{
 		{"valid", googleEscrowMetadataFixture, 200, true},
 		{"SDK null omission", strings.Replace(googleEscrowMetadataFixture, `"etag":`, `"annotations":null,"topics":[],"etag":`, 1), 200, true},
+		{"active state", strings.Replace(googleEscrowMetadataFixture, `"etag":`, `"state":1,"etag":`, 1), 200, true},
+		{"inactive state", strings.Replace(googleEscrowMetadataFixture, `"etag":`, `"state":2,"etag":`, 1), 200, false},
 		{"denied", `{"error":{"message":"sensitive"}}`, 403, false},
 		{"absent", `{}`, 404, false},
 		{"quota", `{}`, 429, false},

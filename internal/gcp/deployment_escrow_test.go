@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -63,7 +64,13 @@ func escrowSDKReply(t *testing.T, state *storageFactorySDKState, program string,
 		}
 		output = map[string]any{"name": "projects/123456789/secrets/" + body.SecretID, "createTime": state.now().Format(time.RFC3339Nano), "etag": fmt.Sprintf("%q", fmt.Sprintf("%016x", len(state.EscrowSecrets)+1)), "labels": body.Secret.Labels, "replication": body.Secret.Replication}
 		state.EscrowSecrets[body.SecretID] = output
-		raw, _ := json.Marshal(output)
+		// Secret Manager reports the output-only secret state: by name in the
+		// create response, by number under the readback's enum-encoding=int.
+		described := maps.Clone(output)
+		described["state"] = 1
+		raw, _ := json.Marshal(described)
+		output = maps.Clone(output)
+		output["state"] = "STATE_ACTIVE"
 		scriptResponse(t, state.SDK, "secrets_describe_"+body.SecretID, string(raw), 0)
 		scriptResponse(t, state.SDK, "secrets_get-iam-policy_"+body.SecretID, `{"etag":"ACAB"}`, 0)
 		var names []map[string]string

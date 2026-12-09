@@ -21,7 +21,7 @@ func TestEscrowSinkRefusesReplacementAndUnsafeConfiguration(t *testing.T) {
 	_, desired := escrowMetadataFixture(t)
 	target := desired.Secrets()[0]
 	identity := EscrowSinkIdentity{target.Key, target.Name, fixedClock().Add(-time.Minute)}
-	for _, fault := range []string{"none", "replacement", "foreign", "expiry", "rotation", "topics", "alias", "annotation", "automatic", "kms", "region", "labels", "null", "duplicate", "case", "trailing"} {
+	for _, fault := range []string{"none", "replacement", "foreign", "expiry", "rotation", "topics", "alias", "annotation", "automatic", "kms", "region", "labels", "null", "duplicate", "case", "trailing", "active-name", "active-number", "disabled-state", "nested-state", "null-state"} {
 		t.Run(fault, func(t *testing.T) {
 			value := escrowSinkFixture(identity)
 			switch fault {
@@ -49,6 +49,16 @@ func TestEscrowSinkRefusesReplacementAndUnsafeConfiguration(t *testing.T) {
 				value["labels"] = map[string]string{"managed-by": "ctrldb", "environment": "foreign", "purpose": "escrow"}
 			case "null":
 				value["labels"] = nil
+			case "active-name":
+				value["state"] = "STATE_ACTIVE"
+			case "active-number":
+				value["state"] = 1
+			case "disabled-state":
+				value["state"] = "STATE_DISABLED"
+			case "nested-state":
+				value["replication"] = map[string]any{"state": "STATE_ACTIVE", "userManaged": map[string]any{"replicas": []any{map[string]any{"location": "us-central1"}}}}
+			case "null-state":
+				value["state"] = nil
 			}
 			raw := escrowTestJSON(t, value)
 			switch fault {
@@ -60,9 +70,10 @@ func TestEscrowSinkRefusesReplacementAndUnsafeConfiguration(t *testing.T) {
 				raw = append(raw, []byte(`{}`)...)
 			}
 			got, err := parseEscrowSink(raw, identity, "123456789", "staging", desired.ReplicationRegions())
-			if fault == "none" {
-				if err != nil || got.Identity != identity || got.ConfigurationSHA256 == "" {
-					t.Fatal("valid sink refused", err)
+			if fault == "none" || fault == "active-name" || fault == "active-number" {
+				want, wantErr := parseEscrowSink(escrowTestJSON(t, escrowSinkFixture(identity)), identity, "123456789", "staging", desired.ReplicationRegions())
+				if err != nil || wantErr != nil || got.Identity != identity || got.ConfigurationSHA256 == "" || got != want {
+					t.Fatal("valid sink refused or its canonical metadata changed", err)
 				}
 			} else if err == nil {
 				t.Fatal("unsafe sink accepted")

@@ -120,6 +120,29 @@ func parseEscrowSink(raw []byte, expected EscrowSinkIdentity, number, environmen
 	return parseHostSecretSink(raw, expected, number, environment, "escrow", regions)
 }
 
+// activeSecretWithoutState removes Secret Manager's output-only top-level
+// secret state only when it reports an active secret ("STATE_ACTIVE", or 1
+// under enum-encoding=int); any other value is unsupported. Metadata that
+// predates the field is returned unchanged.
+func activeSecretWithoutState(raw []byte) ([]byte, bool) {
+	var fields map[string]json.RawMessage
+	if decodeVersionJSON(raw, &fields) != nil || fields == nil {
+		return nil, false
+	}
+	state, ok := fields["state"]
+	if !ok {
+		return raw, true
+	}
+	switch string(bytes.TrimSpace(state)) {
+	case `"STATE_ACTIVE"`, "1":
+	default:
+		return nil, false
+	}
+	delete(fields, "state")
+	stripped, err := json.Marshal(fields)
+	return stripped, err == nil
+}
+
 // parseHostSecretSink checks one host-written secret's metadata: original
 // name and creation time, exact labels for the purpose, and residency.
 func parseHostSecretSink(raw []byte, expected EscrowSinkIdentity, number, environment, purpose string, regions []string) (escrowSinkMetadata, error) {
@@ -136,7 +159,8 @@ func parseHostSecretSink(raw []byte, expected EscrowSinkIdentity, number, enviro
 			} `json:"userManaged"`
 		} `json:"replication"`
 	}
-	if !backupAuditExactJSON(raw, "name createTime etag labels managed-by environment purpose replication userManaged replicas location") || decodeNetworkProviderJSON(raw, &wire) != nil {
+	raw, active := activeSecretWithoutState(raw)
+	if !active || !backupAuditExactJSON(raw, "name createTime etag labels managed-by environment purpose replication userManaged replicas location") || decodeNetworkProviderJSON(raw, &wire) != nil {
 		return escrowSinkMetadata{}, errEscrowSinks
 	}
 	pieces := strings.Split(expected.Name, "/")

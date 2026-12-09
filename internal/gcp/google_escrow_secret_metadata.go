@@ -115,6 +115,12 @@ func (t *googleEscrowSecretMetadataHTTP) RoundTrip(req *http.Request) (*http.Res
 	// field rules. Full metadata is fetched: unsupported configuration must not
 	// disappear through a field mask or the protobuf decoder's DiscardUnknown.
 	normalized, err := googleTeardownSecretJSON(raw)
+	if err == nil {
+		var active bool
+		if normalized, active = activeSecretWithoutState(normalized); !active {
+			err = errEscrowSinks
+		}
+	}
 	if err != nil || !backupAuditExactJSON(normalized, "name createTime etag labels managed-by environment purpose replication userManaged replicas location") {
 		return nil, errEscrowSinks
 	}

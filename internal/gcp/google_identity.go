@@ -112,8 +112,9 @@ func newGoogleIdentityReader(filename string) *googleIdentityReader {
 		ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: googleIdentityLimit,
 	}
 	// Every official client built on this reader sends through the trace
-	// transport, which records nothing unless the operator enabled the trace.
-	return &googleIdentityReader{filename: filename, base: providerTraceHTTP{base: transport}, closeIdle: transport.CloseIdleConnections}
+	// transport, which records nothing unless the operator enabled the trace,
+	// and resends only transiently failed reads, each attempt traced.
+	return &googleIdentityReader{filename: filename, base: providerReadRetry{base: providerTraceHTTP{base: transport}}, closeIdle: transport.CloseIdleConnections}
 }
 
 func googleIdentityFailure(kind ReadFailureKind) error {
@@ -320,7 +321,8 @@ func (r *googleIdentityReader) credentials(target googleIdentityTarget) (*auth.C
 
 // Restrict the credential-bearing transport before network dispatch and bound
 // success/error bodies before official decoders or diagnostics consume them.
-// Generated client methods make one API attempt; no retry loop is added here.
+// Generated client methods make one API attempt; only the shared base
+// transport resends a transiently failed read (providerReadRetry).
 type googleIdentityHTTP struct {
 	base    http.RoundTripper
 	kind    string

@@ -182,7 +182,10 @@ func createApplicationUser(ctx context.Context, admin *mongo.Database, user Appl
 	command := bson.D{{Key: "createUser", Value: user.Name}, {Key: "pwd", Value: string(value)},
 		{Key: "mechanisms", Value: bson.A{"SCRAM-SHA-256"}}, {Key: "roles", Value: roles},
 		{Key: "customData", Value: bson.D{{Key: "ctrldbOperation", Value: user.OperationID}}},
-		{Key: "writeConcern", Value: writeconcern.Majority()}}
+		// An explicit document: the driver's WriteConcern struct has no BSON
+		// tags and encodes as {w, journal: null}, which the server refuses as
+		// an unknown field (live attempts 115 and 116).
+		{Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}, {Key: "wtimeout", Value: int32(5000)}}}}
 	raw, err := pbmCommand(ctx, admin, command)
 	if err != nil || ctx.Err() != nil {
 		return ApplicationUserState{}, applicationAccessFailure{contextStage(ctx, "command")}

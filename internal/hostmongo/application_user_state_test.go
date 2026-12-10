@@ -171,6 +171,11 @@ func testApplicationUserCreation(t *testing.T, locked bool) {
 					if !textIs(command.Lookup("createUser"), expected.Name) || !textIs(command.Lookup("$db"), "admin") || !textIs(command.Lookup("writeConcern", "w"), "majority") {
 						t.Error("wrong creation scope or acknowledgement")
 					}
+					// The server refuses unknown write concern fields such as
+					// journal: only w and wtimeout may be sent.
+					if concern, err := command.Lookup("writeConcern").Document().Elements(); err != nil || len(concern) != 2 || concern[0].Key() != "w" || concern[1].Key() != "wtimeout" || !int32Is(concern[1].Value(), 5000) {
+						t.Error("write concern carries fields the server refuses")
+					}
 					if locked && !emptyApplicationArray(command.Lookup("roles")) {
 						t.Error("standby received roles")
 					}
@@ -317,4 +322,9 @@ func TestApplicationUserStateHashIgnoresSetAndFieldOrder(t *testing.T) {
 	if first.DocumentSHA256 == changed.DocumentSHA256 {
 		t.Fatal("identity change retained digest")
 	}
+}
+
+func int32Is(value bson.RawValue, want int32) bool {
+	got, ok := value.Int32OK()
+	return ok && got == want
 }

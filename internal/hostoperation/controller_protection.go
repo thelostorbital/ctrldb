@@ -112,7 +112,13 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 			}
 			receipt, err := dispatchProtection(c, state, key, escrow, storage, access, frame)
 			if err != nil {
-				c.ended(protectionEndReason(frame.Kind))
+				reason := protectionEndReason(frame.Kind)
+				// The receipt may never reach the controller; the host log
+				// keeps its fixed step name (live attempt 116).
+				if r, ok := receipt.(AccessReceipt); ok && accessFailedStage.MatchString(r.FailedStage) {
+					reason += " at " + r.FailedStage
+				}
+				c.ended(reason)
 			}
 			report := struct {
 				Schema    string `json:"schema"`

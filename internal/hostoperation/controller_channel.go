@@ -147,21 +147,26 @@ func (c *ControllerChannel) receiveRefreshes() {
 		c.claim.mu.Lock()
 		until := c.claim.controller.until
 		c.claim.mu.Unlock()
-		if c.ctx.Err() != nil || c.conn.SetReadDeadline(until) != nil {
-			c.ended("read-setup")
-			return
-		}
-		frame, err := readControllerFrame(c.conn)
-		if err != nil {
-			var timeout net.Error
+		// A closed peer can surface while arming the deadline or while
+		// reading; the frame reader does not preserve a timeout's type, so a
+		// lapsed window is recognised from the clock.
+		readEnded := func() {
 			switch {
 			case c.ctx.Err() != nil:
 				c.ended("read-after-end")
-			case errors.As(err, &timeout) && timeout.Timeout():
+			case !time.Now().Before(until):
 				c.ended("ownership-lapsed")
 			default:
 				c.ended("controller-stream-ended")
 			}
+		}
+		if c.ctx.Err() != nil || c.conn.SetReadDeadline(until) != nil {
+			readEnded()
+			return
+		}
+		frame, err := readControllerFrame(c.conn)
+		if err != nil {
+			readEnded()
 			return
 		}
 		if frame.Kind != "ownership" {

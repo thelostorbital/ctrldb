@@ -390,7 +390,7 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 				s.readback = &check
 			}
 			s.mu.Unlock()
-			// An access permit lives at most 30 seconds from its observation.
+			// An access permit must be dispatched within 30 seconds of its observation.
 			s.pause(ctx, 2*time.Second)
 			continue
 		}
@@ -823,12 +823,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		if s.granted == nil || now.Before(s.granted.observedAt) || !now.Before(s.granted.observedAt.Add(20*time.Second)) {
 			return nil, hostoperation.ErrProtectionPending
 		}
-		valid := s.granted.observedAt.Add(30 * time.Second)
-		for _, limit := range []time.Time{until, request.ExpiresAt} {
-			if limit.Before(valid) {
-				valid = limit
-			}
-		}
+		valid := accessPermitValidUntil(s.granted.observedAt, until, request.ExpiresAt)
 		document, err := json.Marshal(hostoperation.AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.access.SHA256(), ProtectionSHA256: s.granted.digest, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.granted.observedAt, ValidUntil: valid})
 		if err != nil {
 			return nil, hostIssueRefusal{"document"}

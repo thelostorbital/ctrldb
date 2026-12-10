@@ -19,6 +19,25 @@ type accessCustodyCheck struct {
 	observedAt time.Time
 }
 
+// accessPermitLifetime is how long the host may work under one access
+// permit: the host verifier's maximum. The permit must still be issued within
+// 20 seconds and dispatched within 30 seconds of the custody check; this
+// bound only covers the host's run, which GrantAccess itself caps at four
+// minutes. Live attempt 111 needed about 20 seconds just to write the CA and
+// one application secret, so the former 30-second permit expired before the
+// first user was created.
+const accessPermitLifetime = 5 * time.Minute
+
+func accessPermitValidUntil(observedAt, until, expires time.Time) time.Time {
+	valid := observedAt.Add(accessPermitLifetime)
+	for _, limit := range []time.Time{until, expires} {
+		if limit.Before(valid) {
+			valid = limit
+		}
+	}
+	return valid
+}
+
 type secretVersionRow struct {
 	Name  string `json:"name"`
 	State string `json:"state"`

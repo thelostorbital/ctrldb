@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -355,9 +356,16 @@ func (c *ReadClient) closeFailedApply(ctx context.Context, o FailedApplyCloseOpt
 		return FailedApplyClosure{}, fmt.Errorf("%w: lock read > %s: %w", errFailedApplyClose, storage.lockRefusal(err), err)
 	}
 	held := current.Record
+	if current.Descriptor.Generation != review.Lock.Generation || current.SHA256 != review.Lock.SHA256 {
+		// An earlier close of this apply may have released the lock but lost
+		// its confirmation (live attempt 114). Adopt only that exact release.
+		prior, ok := priorUncertainFailedApplyRelease(o.Directory, review, current, o.Version)
+		if !ok {
+			return fail("lock read > changed since the review")
+		}
+		return c.recordAdoptedFailedApplyRelease(o, storage, review, current, prior)
+	}
 	switch {
-	case current.Descriptor.Generation != review.Lock.Generation || current.SHA256 != review.Lock.SHA256:
-		return fail("lock read > changed since the review")
 	case held.State != control.LockStateHeld || held.OperationID != review.ApplyOperationID || held.LeaseUntil == nil || !held.LeaseUntil.Equal(review.Lock.LeaseUntil):
 		return fail("lock read > not the failed apply's held lock")
 	case c.clock().UTC().Before(held.LeaseUntil.Add(provision.FailedApplyCloseMargin)):
@@ -383,6 +391,15 @@ func (c *ReadClient) closeFailedApply(ctx context.Context, o FailedApplyCloseOpt
 		_ = storage.journal.write("failed-apply-close-uncertain", struct{ Schema string }{"FailedApplyCloseUncertainV1"})
 		return FailedApplyClosure{}, fmt.Errorf("%w: lock release > %s", errFailedApplyClose, storage.lockRefusal(err))
 	}
+	return c.recordFailedApplyClosure(o, storage, review, handle)
+}
+
+// recordFailedApplyClosure writes the closure that lets teardown proceed,
+// for a release this close made or an adopted earlier release.
+func (c *ReadClient) recordFailedApplyClosure(o FailedApplyCloseOptions, storage *releasedDeploymentStorage, review provision.FailedApplyCloseReview, handle control.BootstrapLockHandleV2) (FailedApplyClosure, error) {
+	fail := func(stage string) (FailedApplyClosure, error) {
+		return FailedApplyClosure{}, failedApplyCloseStep(stage)
+	}
 	closure := FailedApplyClosure{Schema: "DeploymentClosedAfterFailureV1", OperationID: review.ApplyOperationID, CloseOperationID: review.OperationID, ReleasedSHA256: handle.SHA256, Released: handle.Descriptor, Resources: review.Resources, Uncertain: review.Uncertain, ClosedAt: c.clock().UTC()}
 	info, err := os.Lstat(o.Directory.Path())
 	if err != nil {
@@ -396,6 +413,78 @@ func (c *ReadClient) closeFailedApply(ctx context.Context, o FailedApplyCloseOpt
 		return fail("close result record")
 	}
 	return closure, nil
+}
+
+// failedApplyCloseIntentName matches an earlier close operation's intent.
+var failedApplyCloseIntentName = regexp.MustCompile(`^deployment-operation-(op-[0-9a-f]{16})\.failed-apply-close-intent\.json$`)
+
+// failedApplyReleaseWindow bounds how long after its intent an earlier
+// close's own release write may have been created.
+const failedApplyReleaseWindow = 2 * time.Minute
+
+// priorUncertainFailedApplyRelease finds the one earlier close of this apply
+// whose release outcome was recorded as uncertain, and confirms the live lock
+// is exactly that release: the intent named the reviewed held lock, the live
+// record is the released record derived from it, and the live object was
+// created inside that close's write window (provider timestamps have
+// millisecond precision, hence one second of slack). Anything else is refused.
+func priorUncertainFailedApplyRelease(directory control.StateDirectory, review provision.FailedApplyCloseReview, current control.BootstrapLockHandleV2, version string) (string, bool) {
+	entries, err := os.ReadDir(directory.Path())
+	if err != nil {
+		return "", false
+	}
+	found := ""
+	for _, entry := range entries {
+		match := failedApplyCloseIntentName.FindStringSubmatch(entry.Name())
+		if match == nil || match[1] == review.OperationID {
+			continue
+		}
+		raw, err := directory.ReadRecord(entry.Name(), control.MaxEnvelopeBytes)
+		var intent struct {
+			Schema, OperationID, ApplyOperationID string
+			Lock                                  control.BootstrapLockHandleV2
+			IntendedAt                            time.Time
+		}
+		if err != nil || json.Unmarshal(raw, &intent) != nil || intent.Schema != "FailedApplyCloseIntentV1" || intent.OperationID != match[1] || intent.ApplyOperationID != review.ApplyOperationID {
+			continue
+		}
+		if found != "" {
+			return "", false // more than one earlier close is not a single reviewed history
+		}
+		prefix := "deployment-operation-" + intent.OperationID
+		uncertain, uncertainErr := directory.ReadRecord(prefix+".failed-apply-close-uncertain.json", control.MaxEnvelopeBytes)
+		_, resultErr := directory.ReadRecord(prefix+".failed-apply-close-result.json", control.MaxEnvelopeBytes)
+		var marker struct{ Schema string }
+		if uncertainErr != nil || json.Unmarshal(uncertain, &marker) != nil || marker.Schema != "FailedApplyCloseUncertainV1" || resultErr == nil {
+			return "", false
+		}
+		held := intent.Lock.Record
+		if intent.Lock.Descriptor.Generation != review.Lock.Generation || intent.Lock.SHA256 != review.Lock.SHA256 || held.State != control.LockStateHeld || held.OperationID != review.ApplyOperationID {
+			return "", false
+		}
+		released, err := control.ReleasedLockRecordV2(held, version)
+		want, _ := json.Marshal(released)
+		got, _ := json.Marshal(current.Record)
+		created := current.Descriptor.TimeCreated
+		if err != nil || !bytes.Equal(want, got) || current.Descriptor.Generation == review.Lock.Generation || created.Before(intent.IntendedAt.Add(-time.Second)) || created.After(intent.IntendedAt.Add(failedApplyReleaseWindow)) {
+			return "", false
+		}
+		found = intent.OperationID
+	}
+	return found, found != ""
+}
+
+// recordAdoptedFailedApplyRelease records that this close adopted an earlier
+// close's confirmed-by-readback release instead of writing the lock again.
+func (c *ReadClient) recordAdoptedFailedApplyRelease(o FailedApplyCloseOptions, storage *releasedDeploymentStorage, review provision.FailedApplyCloseReview, current control.BootstrapLockHandleV2, prior string) (FailedApplyClosure, error) {
+	if storage.journal.write("failed-apply-close-adopted", struct {
+		Schema, OperationID, ApplyOperationID, PriorCloseOperationID string
+		Released                                                     control.BootstrapLockHandleV2
+		AdoptedAt                                                    time.Time
+	}{"FailedApplyCloseAdoptedV1", review.OperationID, review.ApplyOperationID, prior, current, c.clock().UTC()}) != nil {
+		return FailedApplyClosure{}, failedApplyCloseStep("adopted release record")
+	}
+	return c.recordFailedApplyClosure(o, storage, review, current)
 }
 
 // failedApplyCloseAdmitted reports whether this close operation recorded its

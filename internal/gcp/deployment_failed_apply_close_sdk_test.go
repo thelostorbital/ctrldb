@@ -210,6 +210,52 @@ func runFailedApplyCloseSDK(t *testing.T) {
 	if _, err := readFailedApplyClosure(s.directory, apply); err != nil {
 		t.Fatal("closure record", err)
 	}
+	// Live attempt 114: the release reached the provider but its readback
+	// failed, so the close recorded only an uncertain outcome. A new reviewed
+	// close adopts exactly that release without writing the lock again.
+	stateDir := s.directory.Path()
+	for _, name := range []string{"deployment-operation-" + operation + ".failed-apply-close-result.json", "deployment-storage-admission-" + apply + ".deployment-terminal-closed.json"} {
+		if err := os.Remove(filepath.Join(stateDir, name)); err != nil {
+			t.Fatal("simulate lost confirmation", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "deployment-operation-"+operation+".failed-apply-close-uncertain.json"), []byte(`{"Schema":"FailedApplyCloseUncertainV1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	adopting := "op-7777777777777777"
+	adoptEncoded, adoptReview, err := buildFailedApplyCloseReview(source, adopting, c.clock().UTC())
+	if err != nil {
+		t.Fatal("adopting review", err)
+	}
+	adoptDigest, err := adoptReview.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	adoptApproval, err := control.PrepareFailedApplyCloseApproval(adoptEncoded, adopting, adoptReview.Account, adoptDigest, adoptReview.Environment, c.clock().UTC())
+	if err != nil {
+		t.Fatal("adopting approval", err)
+	}
+	adoptOptions := FailedApplyCloseOptions{Approval: adoptApproval, Directory: s.directory, Version: "v0.0.0-test"}
+	// A different CLI version would have written a different released record.
+	if _, err := c.closeFailedApply(context.Background(), FailedApplyCloseOptions{Approval: adoptApproval, Directory: s.directory, Version: "v0.0.1-other"}); !errors.Is(err, errFailedApplyClose) || !strings.Contains(err.Error(), "changed since the review") {
+		t.Fatal("foreign release adopted", err)
+	}
+	adopted, err := c.closeFailedApply(context.Background(), adoptOptions)
+	if err != nil {
+		t.Fatal("adopting close", err)
+	}
+	if adopted.ReleasedSHA256 != closure.ReleasedSHA256 || adopted.CloseOperationID != adopting {
+		t.Fatal("adopted a different release", adopted.ReleasedSHA256, closure.ReleasedSHA256)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "deployment-operation-"+adopting+".failed-apply-close-adopted.json")); err != nil {
+		t.Fatal("adoption not recorded", err)
+	}
+	if adoptedState, err := readStorageFactoryState(path); err != nil || len(adoptedState.Events) != len(state.Events) {
+		t.Fatal("adopting close wrote the provider again")
+	}
+	if _, err := readFailedApplyClosure(s.directory, apply); err != nil {
+		t.Fatal("adopted closure record", err)
+	}
 	// Replay refuses: the apply is closed and its lock released.
 	if _, err := c.closeFailedApply(context.Background(), options); !errors.Is(err, errFailedApplyClose) || !strings.Contains(err.Error(), "already closed") {
 		t.Fatal("close replay accepted", err)

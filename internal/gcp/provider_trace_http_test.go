@@ -101,7 +101,12 @@ func TestProviderTraceHTTPRecordsEachRequestWithoutBodiesOrPrincipals(t *testing
 
 func TestEveryOfficialClientSendsThroughTheTraceTransport(t *testing.T) {
 	reader := newGoogleIdentityReader("/nonexistent/adc.json")
-	traced, ok := reader.base.(providerTraceHTTP)
+	// The read retry sits outside the trace so that every attempt is traced.
+	retry, ok := reader.base.(providerReadRetry)
+	if !ok {
+		t.Fatal("official clients bypass the transient read retry")
+	}
+	traced, ok := retry.base.(providerTraceHTTP)
 	if !ok {
 		t.Fatal("official clients bypass the provider trace transport")
 	}

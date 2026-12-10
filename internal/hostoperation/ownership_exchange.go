@@ -118,6 +118,11 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 	defer deadlineCancel()
 	ctx, cancelCause := context.WithCancelCause(ctx)
 	session = ctx
+	// Every controller-side close (a refresh or proof deadline, a failed
+	// step) first records that the controller ended the session, so the
+	// reader's resulting read error cannot be mistaken for the host or
+	// tunnel dropping the stream.
+	c.stream = controllerClosedStream{c.stream, cancelCause}
 	cancel := func() { cancelCause(context.Canceled) }
 	defer func() { cancel(); work.join() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
@@ -468,4 +473,14 @@ func (c *controllerContinuity) drainTerminal(parent context.Context, a Ownership
 			return c.restoreComplete
 		}
 	}
+}
+
+type controllerClosedStream struct {
+	io.ReadWriteCloser
+	end context.CancelCauseFunc
+}
+
+func (s controllerClosedStream) Close() error {
+	s.end(errOwnershipControllerClose)
+	return s.ReadWriteCloser.Close()
 }

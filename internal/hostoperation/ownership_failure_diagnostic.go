@@ -11,6 +11,7 @@ import (
 // frame bytes, remote stderr, or an arbitrary parent cancellation cause.
 var errOwnershipStreamRead = errors.New("ownership stream read ended")
 var errOwnershipFrameOverflow = errors.New("ownership frame queue overflow")
+var errOwnershipControllerClose = errors.New("ownership stream closed by the controller")
 
 func ownershipCancellationStage(ctx context.Context, phase string) string {
 	suffix := "canceled"
@@ -19,6 +20,8 @@ func ownershipCancellationStage(ctx context.Context, phase string) string {
 		suffix = "stream-read"
 	case errOwnershipFrameOverflow:
 		suffix = "frame-overflow"
+	case errOwnershipControllerClose:
+		suffix = "controller-closed"
 	case context.DeadlineExceeded:
 		suffix = "deadline"
 	}

@@ -46,8 +46,9 @@ func TestOwnershipExchangeDistinguishesCancellationWithoutResuming(t *testing.T)
 			if !errors.Is(err, errControllerOwnership) || OwnershipFailureStage(err) != want {
 				t.Fatalf("stage=%q want=%q error=%v", OwnershipFailureStage(err), want, err)
 			}
-			// Who ended the session: the stream (host or tunnel) or the controller itself.
-			end := map[string]string{"disconnect": "session-stream-read", "malformed": "session-stream-read", "parent": "session-canceled", "deadline": "session-canceled"}[fault]
+			// Who ended the session: the stream (host or tunnel), the parent, or
+			// the controller closing the stream at its own refresh deadline.
+			end := map[string]string{"disconnect": "session-stream-read", "malformed": "session-stream-read", "parent": "session-canceled", "deadline": "session-controller-closed"}[fault]
 			if OwnershipSessionEnd(err) != end {
 				t.Fatalf("session end=%q want=%q", OwnershipSessionEnd(err), end)
 			}

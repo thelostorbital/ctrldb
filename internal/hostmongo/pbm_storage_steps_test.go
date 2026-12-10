@@ -255,7 +255,7 @@ func TestPBMStorageStepsKeepCallerDeadlineAndBoundUnboundedContexts(t *testing.T
 		f := newStorageStepsFixture(t)
 		for _, step := range PBMStorageCreationSteps() {
 			started := time.Now()
-			ctx, until := context.Background(), started.Add(30*time.Second)
+			ctx, until := context.Background(), started.Add(pbmStorageStepCeiling)
 			cancel := func() {}
 			if bounded {
 				until = started.Add(5 * time.Second)

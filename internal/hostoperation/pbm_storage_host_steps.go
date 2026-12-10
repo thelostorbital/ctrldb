@@ -51,6 +51,12 @@ func (a *pbmServiceAuthority) storageStepsIncomplete() bool {
 	return a.storageSteps != nil && !a.storageSteps.chain.Complete()
 }
 
+// storageStepCeiling bounds one host storage step below its signed permit's
+// expiry, which remains the authority. It must exceed the database step
+// ceiling plus the custody checks around it; the earlier 40 s did not on a live
+// host (attempt 110, 10 Dec 2026: steps took 28-33 s and readback overran).
+const storageStepCeiling = 120 * time.Second
+
 // StorageStep retains the same original host claim and database operation while
 // obtaining new signed protection evidence for each bounded step.
 func (s *InitializedHost) StorageStep(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMStorageStepProtection) (PBMStorageStepReceipt, error) {
@@ -66,7 +72,7 @@ func (s *InitializedHost) StorageStep(ctx context.Context, desired host.PBMStora
 	}
 	ctx, cancel := context.WithDeadline(ctx, permit.permit.Protection.ValidUntil)
 	defer cancel()
-	ctx, stop := context.WithTimeout(ctx, 40*time.Second)
+	ctx, stop := context.WithTimeout(ctx, storageStepCeiling)
 	defer stop()
 	if s.recovery.Verify(ctx, time.Now().UTC()) != nil {
 		receipt := s.pbm.stopStorageSteps()
@@ -127,7 +133,7 @@ func (s *StartedPBM) ConfigureStorageStep(ctx context.Context, desired host.PBMS
 	a.storageAttempted, a.storageSteps = true, state
 	ctx, cancel := context.WithDeadline(ctx, permit.permit.Protection.ValidUntil)
 	defer cancel()
-	ctx, stop := context.WithTimeout(ctx, 40*time.Second)
+	ctx, stop := context.WithTimeout(ctx, storageStepCeiling)
 	defer stop()
 	j := &state.authority
 	// Refresh only at an authenticated transition. All earlier evidence files

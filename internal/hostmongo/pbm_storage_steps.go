@@ -84,7 +84,13 @@ func BeginPBMStorageCreation(ctx context.Context, id Identity, ca []byte, passwo
 	}, nil
 }
 
-// Advance consumes exactly one expected step. Each step has a thirty-second
+// pbmStorageStepCeiling bounds one database step when the caller's signed
+// authorization would allow longer. Thirty seconds did not fit live: every host
+// custody check before and after the readback consumed the window (attempt 110,
+// 10 Dec 2026, readback refused at the step deadline).
+const pbmStorageStepCeiling = 90 * time.Second
+
+// Advance consumes exactly one expected step. Each step has a fixed
 // ceiling, further bounded by the caller's current signed authorization. The
 // timeout is not extended while a step is running. New contexts cannot revive a
 // failed handle. All original authority callbacks remain in their original order.
@@ -103,7 +109,7 @@ func (s *PBMStorageCreation) Advance(ctx context.Context, step string) (progress
 	if ctx == nil || ctx.Err() != nil || s.authority == nil || s.command == nil || s.next >= len(steps) || step != steps[s.next] {
 		return progress, storageFailure("database-input")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, pbmStorageStepCeiling)
 	defer cancel()
 	switch step {
 	case "prepare":

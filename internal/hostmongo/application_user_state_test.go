@@ -230,6 +230,13 @@ func testApplicationUserCreation(t *testing.T, locked bool) {
 			} else if !errors.Is(err, errApplicationAccess) || got != (ApplicationUserState{}) {
 				t.Fatal("unsafe creation accepted", err)
 			}
+			if scenario != "success" {
+				stage := ApplicationAccessStage(err)
+				want := map[string]string{"read-refused": "observe-before", "existing": "present-before", "create-refused": "command", "missing-after": "state-after", "duplicate-databases": "unrecorded", "cancel-before": "unrecorded"}[scenario]
+				if want != "" && stage != want || want == "" && (stage == "" || stage == "unrecorded") {
+					t.Fatal("failure stage not named", scenario, stage)
+				}
+			}
 			if scenario == "success" {
 				raw, _ := bson.Marshal(userStateReply(userStateFixture(expected, locked)))
 				want, parseErr := parseApplicationUserState(raw, expected, got.ObservedAt)

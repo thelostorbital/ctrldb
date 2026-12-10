@@ -827,6 +827,9 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 			return nil, hostoperation.ErrProtectionPending
 		}
 		valid := accessPermitValidUntil(s.granted.observedAt, until, request.ExpiresAt)
+		if !accessPermitCoversRun(valid, now, min(p.owner.store.read.evidenceTTL, control.EnvironmentLockLease)) {
+			return nil, hostoperation.ErrProtectionPending
+		}
 		document, err := json.Marshal(hostoperation.AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.access.SHA256(), ProtectionSHA256: s.granted.digest, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.granted.observedAt, ValidUntil: valid})
 		if err != nil {
 			return nil, hostIssueRefusal{"document"}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 func jobFixture(t *testing.T) (JobRequest, time.Time) {
@@ -105,7 +106,7 @@ func TestJobRejectsInvalidOrExpiredInputs(t *testing.T) {
 		"replica":    func(r *JobRequest) { r.ReplicaSet = "rs;command" },
 		"dns":        func(r *JobRequest) { r.MemberDNS = "127.0.0.1" },
 		"expired":    func(r *JobRequest) { r.ExpiresAt = r.ExpiresAt.Add(-time.Hour) },
-		"too long":   func(r *JobRequest) { r.ExpiresAt = r.ExpiresAt.Add(time.Hour) },
+		"too long":   func(r *JobRequest) { r.ExpiresAt = r.ExpiresAt.Add(hostsession.MaxDuration) },
 		"fractional": func(r *JobRequest) { r.ExpiresAt = r.ExpiresAt.Add(time.Nanosecond) },
 	}
 	for name, change := range cases {

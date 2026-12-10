@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
@@ -223,7 +224,7 @@ func TestIAPStreamRejectsScopeLifetimeAndExecutableDrift(t *testing.T) {
 			case "expired":
 				expires = time.Now().UTC().Add(-time.Second)
 			case "long":
-				expires = time.Now().UTC().Add(time.Hour)
+				expires = time.Now().UTC().Add(hosttransport.MaxConnectionLifetime + time.Minute)
 			case "canceled":
 				cancel()
 			case "executable":

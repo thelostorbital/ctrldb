@@ -20,13 +20,14 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
 
 // MaxConnectionLifetime is the longest any authenticated host connection may
-// claim. The longest caller is a VM restart's open stream.
-const MaxConnectionLifetime = vmmaintenance.MaxRestartDuration
+// claim: a VM restart's open stream or one host initialization session.
+const MaxConnectionLifetime = max(vmmaintenance.MaxRestartDuration, hostsession.MaxDuration)
 
 var errSession = errors.New("authenticated host transport failed; preserve operation state")
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)

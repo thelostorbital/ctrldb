@@ -25,6 +25,23 @@ import (
 
 var errApplicationAccess = errors.New("application access incomplete; preserve records and investigate")
 
+// applicationAccessFailure carries a fixed step name for diagnostics. It is
+// still errApplicationAccess and never carries server or credential text.
+type applicationAccessFailure struct{ stage string }
+
+func (f applicationAccessFailure) Error() string        { return errApplicationAccess.Error() }
+func (f applicationAccessFailure) Is(target error) bool { return target == errApplicationAccess }
+
+// ApplicationAccessStage names the fixed step at which application user
+// creation stopped, or "unrecorded" for any other error.
+func ApplicationAccessStage(err error) string {
+	var f applicationAccessFailure
+	if errors.As(err, &f) {
+		return f.stage
+	}
+	return "unrecorded"
+}
+
 var (
 	applicationUser     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}[a-z0-9]-[ab]$`)
 	applicationDatabase = regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`)
@@ -66,6 +83,18 @@ type ApplicationAccessProof struct {
 	ObservedAt           time.Time `json:"observedAt"`
 }
 
+// contextStage marks a step whose context had ended, without claiming that
+// the context caused the failure.
+func contextStage(ctx context.Context, stage string) string {
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return stage + "-deadline"
+	case context.Canceled:
+		return stage + "-canceled"
+	}
+	return stage
+}
+
 func connect(ctx context.Context, opts *options.ClientOptions) (*mongo.Client, func() error, error) {
 	client, err := mongo.Connect(opts)
 	if err != nil {
@@ -102,7 +131,7 @@ func createApplicationUserOnHost(ctx context.Context, id Identity, ca []byte, ro
 	}
 	opts, err := credentialOptions(id, ca, "rootAdmin", rootPassword, loopbackAddress, "ctrldb-access", time.Now().UTC())
 	if err != nil {
-		return ApplicationUserState{}, errApplicationAccess
+		return ApplicationUserState{}, applicationAccessFailure{"options"}
 	}
 	value := password.CopyBytes()
 	defer clear(value)
@@ -113,11 +142,11 @@ func createApplicationUserOnHost(ctx context.Context, id Identity, ca []byte, ro
 	defer cancel()
 	client, closeClient, err := connect(ctx, opts)
 	if err != nil {
-		return ApplicationUserState{}, err
+		return ApplicationUserState{}, applicationAccessFailure{"connect"}
 	}
 	defer func() {
-		if closeClient() != nil {
-			result, err = ApplicationUserState{}, errApplicationAccess
+		if closeClient() != nil && err == nil {
+			result, err = ApplicationUserState{}, applicationAccessFailure{"disconnect"}
 		}
 	}()
 	return createApplicationUser(ctx, client.Database("admin"), user, password, locked)
@@ -133,8 +162,11 @@ func createApplicationUser(ctx context.Context, admin *mongo.Database, user Appl
 		return ApplicationUserState{}, errApplicationAccess
 	}
 	before, err := observeApplicationUser(ctx, admin, user)
-	if err != nil || before.State != "absent" {
-		return ApplicationUserState{}, errApplicationAccess
+	if err != nil {
+		return ApplicationUserState{}, applicationAccessFailure{contextStage(ctx, "observe-before")}
+	}
+	if before.State != "absent" {
+		return ApplicationUserState{}, applicationAccessFailure{"present-before"}
 	}
 	roles := bson.A{}
 	databases := slices.Clone(user.Databases)
@@ -153,19 +185,22 @@ func createApplicationUser(ctx context.Context, admin *mongo.Database, user Appl
 		{Key: "writeConcern", Value: writeconcern.Majority()}}
 	raw, err := pbmCommand(ctx, admin, command)
 	if err != nil || ctx.Err() != nil {
-		return ApplicationUserState{}, errApplicationAccess
+		return ApplicationUserState{}, applicationAccessFailure{contextStage(ctx, "command")}
 	}
 	fields, err := document(raw, "ok $clusterTime operationTime")
 	if err != nil || !number(fields["ok"], 1) {
-		return ApplicationUserState{}, errApplicationAccess
+		return ApplicationUserState{}, applicationAccessFailure{"reply"}
 	}
 	after, err := observeApplicationUser(ctx, admin, user)
 	wantState := "active"
 	if locked {
 		wantState = "authorizationLocked"
 	}
-	if err != nil || after.State != wantState {
-		return ApplicationUserState{}, errApplicationAccess
+	if err != nil {
+		return ApplicationUserState{}, applicationAccessFailure{contextStage(ctx, "observe-after")}
+	}
+	if after.State != wantState {
+		return ApplicationUserState{}, applicationAccessFailure{"state-after"}
 	}
 	return after, nil
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 type runnerBus struct {
@@ -349,7 +351,7 @@ func TestRunnerSpecRejectsUnboundedOrForeignInput(t *testing.T) {
 		case "expired":
 			expires = now
 		case "unbounded":
-			expires = now.Add(time.Hour)
+			expires = now.Add(hostsession.MaxDuration + time.Second)
 		case "subsecond":
 			expires = expires.Add(time.Nanosecond)
 		case "zero clock":

@@ -148,6 +148,26 @@ func TestAccessReceiptRequiresEveryProfileProved(t *testing.T) {
 	if signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, false, now) != nil {
 		t.Fatal("exact partial failure report refused")
 	}
+	// A failed report names its refusing step in fixed words only; a
+	// successful report names none.
+	partial.FailedStage = "profile-user-create-command-deadline"
+	raw, _ = json.Marshal(partial)
+	if signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, false, now) != nil {
+		t.Fatal("named failure stage refused")
+	}
+	for _, stage := range []string{"Profile", "user create", "user-create-", "-user", "user--create", "server said: denied", "stage-7"} {
+		partial.FailedStage = stage
+		raw, _ = json.Marshal(partial)
+		if signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, false, now) == nil {
+			t.Fatal("free-text failure stage accepted", stage)
+		}
+	}
+	named := good
+	named.FailedStage = "final-check-pbm"
+	raw, _ = json.Marshal(named)
+	if signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, true, now) == nil {
+		t.Fatal("successful report with a failure stage accepted")
+	}
 }
 
 func TestGrantAccessRefusesBeforeEscrowAndOnlyOnce(t *testing.T) {

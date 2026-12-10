@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ func validVersionWrite(version EscrowVersionWrite, parent, key, projectNumber st
 // ValidateAccessReceipt checks a host access report against the permit and
 // the manifest-derived configuration. A successful report must cover every
 // profile in order, each with a created user whose private proof passed.
+// accessFailedStage admits only the fixed hyphenated step names GrantAccess
+// reports, never free text.
+var accessFailedStage = regexp.MustCompile(`^[a-z]+(-[a-z]+){0,9}$`)
+
 func (v *SignedAccessProtection) ValidateAccessReceipt(raw []byte, desired host.AccessConfiguration, operationID string, succeeded bool, now time.Time) error {
 	if !operationPattern.MatchString(operationID) || v == nil || len(v.evidence) == 0 || now.IsZero() || now.Location() != time.UTC || len(raw) == 0 || len(raw) > 32<<10 {
 		return errAccess
@@ -50,7 +55,7 @@ func (v *SignedAccessProtection) ValidateAccessReceipt(raw []byte, desired host.
 	}
 	p := v.permit
 	profiles := desired.Profiles()
-	if desired.ManifestRevision() != p.ManifestSHA256 || desired.SHA256() != p.ConfigurationSHA256 || r.Schema != "HostAccessWriteV3" || r.ClaimSHA256 != p.ClaimSHA256 || r.ConfigurationSHA256 != p.ConfigurationSHA256 || r.ProtectionSHA256 != p.ProtectionSHA256 || r.Complete != succeeded || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) || r.Profiles == nil || len(r.Profiles) > len(profiles) || (succeeded && len(r.Profiles) != len(profiles)) {
+	if desired.ManifestRevision() != p.ManifestSHA256 || desired.SHA256() != p.ConfigurationSHA256 || r.Schema != "HostAccessWriteV3" || r.ClaimSHA256 != p.ClaimSHA256 || r.ConfigurationSHA256 != p.ConfigurationSHA256 || r.ProtectionSHA256 != p.ProtectionSHA256 || r.Complete != succeeded || (succeeded && r.FailedStage != "") || (r.FailedStage != "" && !accessFailedStage.MatchString(r.FailedStage)) || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) || r.Profiles == nil || len(r.Profiles) > len(profiles) || (succeeded && len(r.Profiles) != len(profiles)) {
 		return errAccess
 	}
 	if r.CA.Version == "" {

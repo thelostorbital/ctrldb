@@ -250,7 +250,7 @@ func TestSessionRejectsUnsafeInputsBeforeSSH(t *testing.T) {
 			case "expired":
 				r.ExpiresAt = time.Now().UTC().Add(-time.Second)
 			case "long":
-				r.ExpiresAt = time.Now().UTC().Add(time.Hour)
+				r.ExpiresAt = time.Now().UTC().Add(MaxConnectionLifetime + time.Minute)
 			case "canceled":
 				cancel()
 			}

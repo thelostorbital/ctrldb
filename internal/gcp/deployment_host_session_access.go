@@ -28,6 +28,21 @@ type accessCustodyCheck struct {
 // first user was created.
 const accessPermitLifetime = 5 * time.Minute
 
+// accessPermitMinimumRun is the least time an access permit must leave the
+// host when issued. Live attempt 115 (10 Dec 2026) took 9-11 s per custody
+// check and about 3 minutes for the whole run, but the permit was issued
+// with 2 minutes 53 seconds left of an admission window that renews only at
+// its midpoint. Issuing waits for a renewed window instead.
+const accessPermitMinimumRun = 3*time.Minute + 30*time.Second
+
+// accessPermitCoversRun reports whether a permit valid until valid leaves the
+// host its run from now. window is the renewable admission window (evidence
+// lifetime bounded by the lock lease); a window too short to ever cover the
+// full run requires three quarters of it, so a renewed window still issues.
+func accessPermitCoversRun(valid, now time.Time, window time.Duration) bool {
+	return !valid.Before(now.Add(min(accessPermitMinimumRun, window*3/4)))
+}
+
 func accessPermitValidUntil(observedAt, until, expires time.Time) time.Time {
 	valid := observedAt.Add(accessPermitLifetime)
 	for _, limit := range []time.Time{until, expires} {

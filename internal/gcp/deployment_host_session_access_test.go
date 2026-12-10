@@ -30,3 +30,24 @@ func TestAccessPermitCoversHostWorkWithinAuthorizedBounds(t *testing.T) {
 		t.Fatal("permit outlives the request", got)
 	}
 }
+
+// Live attempt 115: the permit was issued 2 minutes 53 seconds before the
+// admission window ended and the host needed about 3 minutes. Issuing waits
+// for a renewed window long enough for the run; a short fixture window needs
+// three quarters of itself, so renewal still lets it issue.
+func TestAccessPermitWaitsForWindowCoveringTheRun(t *testing.T) {
+	now := time.Date(2026, 12, 10, 17, 38, 47, 0, time.UTC)
+	lease := 5 * time.Minute
+	if accessPermitCoversRun(now.Add(2*time.Minute+53*time.Second), now, lease) {
+		t.Fatal("permit issued with less than the measured run left")
+	}
+	if !accessPermitCoversRun(now.Add(4*time.Minute+30*time.Second), now, lease) {
+		t.Fatal("renewed window refused")
+	}
+	if !accessPermitCoversRun(now.Add(accessPermitMinimumRun), now, 10*time.Minute) {
+		t.Fatal("exact minimum refused")
+	}
+	if accessPermitCoversRun(now.Add(44*time.Second), now, time.Minute) || !accessPermitCoversRun(now.Add(45*time.Second), now, time.Minute) {
+		t.Fatal("short window not scaled to three quarters")
+	}
+}

@@ -98,6 +98,9 @@ type AccessReceipt struct {
 	CA                  EscrowVersionWrite     `json:"ca"`
 	Profiles            []AccessProfileReceipt `json:"profiles"`
 	Complete            bool                   `json:"complete"`
+	// FailedStage names the fixed step that refused a failed run; it is
+	// empty on success and never carries provider or credential text.
+	FailedStage string `json:"failedStage,omitempty"`
 }
 
 // accessAuthority reuses the escrow record and revalidation discipline for a
@@ -108,38 +111,84 @@ type accessAuthority struct {
 	accessPermit *SignedAccessProtection
 }
 
-func (a *accessAuthority) check(ctx context.Context) error {
-	if a == nil || a.state == nil || a.state.claim == nil || ctx == nil || ctx.Err() != nil || !a.accessPermit.matches(a.state.claim, a.access, time.Now().UTC()) || a.state.pbm == nil || a.state.recovery == nil || a.state.pbm.Revalidate(ctx) != nil || a.state.recovery.Verify(ctx, time.Now().UTC()) != nil {
-		return errAccess
+// checkStage runs the custody checks in their fixed order and names the first
+// that refused, or returns "" when all pass. A suffix reports context state
+// at refusal, not proof of the failure cause.
+func (a *accessAuthority) checkStage(ctx context.Context) (stage string) {
+	if a == nil || a.state == nil || a.state.claim == nil || ctx == nil {
+		return "state"
+	}
+	defer func() {
+		if stage != "" {
+			stage = accessContextStage(ctx, stage)
+		}
+	}()
+	switch {
+	case ctx.Err() != nil:
+		return "context"
+	case !a.accessPermit.matches(a.state.claim, a.access, time.Now().UTC()):
+		return "permit"
+	case a.state.pbm == nil || a.state.pbm.Revalidate(ctx) != nil:
+		return "pbm"
+	case a.state.recovery == nil || a.state.recovery.Verify(ctx, time.Now().UTC()) != nil:
+		return "recovery"
 	}
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.check(ctx, time.Now().UTC()) != nil {
-		return errAccess
+		return "claim"
 	}
-	return a.verifyRecordsLocked()
+	if a.verifyRecordsLocked() != nil {
+		return "records"
+	}
+	return ""
 }
 
-func (a *accessAuthority) record(ctx context.Context, name string, value any) error {
-	if a.check(ctx) != nil {
+func accessContextStage(ctx context.Context, stage string) string {
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return stage + "-deadline"
+	case context.Canceled:
+		return stage + "-canceled"
+	}
+	return stage
+}
+
+func (a *accessAuthority) check(ctx context.Context) error {
+	if a.checkStage(ctx) != "" {
 		return errAccess
+	}
+	return nil
+}
+
+// record writes one host record after a full custody check and returns the
+// refusing stage, or "".
+func (a *accessAuthority) record(ctx context.Context, name string, value any) string {
+	if stage := a.checkStage(ctx); stage != "" {
+		return "check-" + stage
 	}
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || a.verifyRecordsLocked() != nil {
-		return errAccess
+	if c.check(ctx, time.Now().UTC()) != nil {
+		return accessContextStage(ctx, "claim")
 	}
-	return a.writeRecordLocked(name, value)
+	if a.verifyRecordsLocked() != nil {
+		return "records"
+	}
+	if a.writeRecordLocked(name, value) != nil {
+		return "write"
+	}
+	return ""
 }
 
 // write adds one version to a host-written secret: intent with the payload
-// digest, one POST, then the acknowledgement.
-func (a *accessAuthority) write(ctx context.Context, client *http.Client, key, parent string, value []byte) (EscrowVersionWrite, error) {
+// digest, one POST, then the acknowledgement. It returns the refusing stage.
+func (a *accessAuthority) write(ctx context.Context, client *http.Client, key, parent string, value []byte) (EscrowVersionWrite, string) {
 	token, err := readEscrowToken(ctx, a.state.claim.metadata, a.access.Writer(), a.accessPermit.permit.ProjectNumber)
 	if err != nil {
-		return EscrowVersionWrite{}, errAccess
+		return EscrowVersionWrite{}, accessContextStage(ctx, "token")
 	}
 	sum := sha256.Sum256(value)
 	digest := hex.EncodeToString(sum[:])
@@ -151,18 +200,24 @@ func (a *accessAuthority) write(ctx context.Context, client *http.Client, key, p
 		SHA256      string    `json:"sha256"`
 		StartedAt   time.Time `json:"startedAt"`
 	}{"HostAccessVersionIntentV1", a.state.claim.Digest(), parent, digest, at}
-	if a.record(ctx, "host.access."+key+".intent.json", intent) != nil || a.check(ctx) != nil {
-		return EscrowVersionWrite{}, errAccess
+	if stage := a.record(ctx, "host.access."+key+".intent.json", intent); stage != "" {
+		return EscrowVersionWrite{}, "intent-" + stage
+	}
+	if stage := a.checkStage(ctx); stage != "" {
+		return EscrowVersionWrite{}, "post-check-" + stage
 	}
 	version, err := addEscrowVersion(ctx, client, parent, a.accessPermit.permit.ProjectNumber, a.access.ReplicationRegions(), token, value, at)
 	if err != nil {
-		return EscrowVersionWrite{}, errAccess
+		return EscrowVersionWrite{}, accessContextStage(ctx, "post")
 	}
 	version.Key, version.SHA256 = key, digest
-	if a.recordAcknowledgement("host.access."+key+".result.json", version) != nil || a.check(ctx) != nil {
-		return version, errAccess
+	if a.recordAcknowledgement("host.access."+key+".result.json", version) != nil {
+		return version, "ack"
 	}
-	return version, nil
+	if stage := a.checkStage(ctx); stage != "" {
+		return version, "ack-check-" + stage
+	}
+	return version, ""
 }
 
 // GrantAccess runs once, after escrow: it publishes the CA certificate, then
@@ -170,6 +225,7 @@ func (a *accessAuthority) write(ctx context.Context, client *http.Client, key, p
 // a created credential always has a recoverable record, and proves the
 // credential through the private TLS endpoint. It then creates the explicitly
 // named standby without roles or a published credential. Nothing is retried.
+// A failed receipt names the fixed step that refused in FailedStage.
 func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessConfiguration, permit *SignedAccessProtection) (AccessReceipt, error) {
 	if s == nil || ctx == nil || ctx.Err() != nil {
 		return AccessReceipt{}, errAccess
@@ -189,88 +245,105 @@ func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessCo
 	}
 	s.accessAttempted = true
 	receipt := AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Profiles: []AccessProfileReceipt{}}
-	if a.record(ctx, "host.access.protection.json", json.RawMessage(permit.evidence)) != nil || a.record(ctx, "host.access.intent.json", receipt) != nil {
+	fail := func(stage string) (AccessReceipt, error) {
+		receipt.Complete, receipt.FailedStage = false, stage
 		return receipt, errAccess
+	}
+	if stage := a.record(ctx, "host.access.protection.json", json.RawMessage(permit.evidence)); stage != "" {
+		return fail("protection-record-" + stage)
+	}
+	if stage := a.record(ctx, "host.access.intent.json", receipt); stage != "" {
+		return fail("intent-record-" + stage)
 	}
 	client := escrowAPIClient()
 	defer client.CloseIdleConnections()
 	ca, err := a.recoveryValue(ctx, "recovery/ca.pem")
 	if err != nil {
-		return receipt, errAccess
+		return fail("ca-recovery")
 	}
-	receipt.CA, err = a.write(ctx, client, "ca", desired.CASecret(), ca)
-	if err != nil {
+	var stage string
+	receipt.CA, stage = a.write(ctx, client, "ca", desired.CASecret(), ca)
+	if stage != "" {
 		clear(ca)
-		return receipt, errAccess
+		return fail("ca-" + stage)
 	}
 	root, err := a.recoveryValue(ctx, "recovery/root-password")
 	if err != nil {
 		clear(ca)
-		return receipt, errAccess
+		return fail("root-recovery")
 	}
 	rootPassword, err := host.DatabasePasswordFromBytes(root)
 	clear(root)
 	if err != nil {
 		clear(ca)
-		return receipt, errAccess
+		return fail("root-password")
 	}
 	id := hostmongo.Identity{ReplicaSet: s.claim.record.Request.ReplicaSet, MemberDNS: s.claim.record.Request.MemberDNS}
 	for _, p := range desired.Profiles() {
-		result, err := a.grantProfile(ctx, client, id, ca, rootPassword, p)
+		result, stage := a.grantProfile(ctx, client, id, ca, rootPassword, p)
 		receipt.Profiles = append(receipt.Profiles, result)
-		if err != nil {
+		if stage != "" {
 			clear(ca)
+			receipt.FailedStage = "profile-" + stage
 			_ = a.recordAcknowledgement("host.access.failed.json", receipt)
-			return receipt, errAccess
+			return fail("profile-" + stage)
 		}
 	}
 	clear(ca)
-	if a.check(ctx) != nil {
-		return receipt, errAccess
+	if stage := a.checkStage(ctx); stage != "" {
+		return fail("final-check-" + stage)
 	}
 	receipt.Complete = true
-	if a.record(ctx, "host.access.result.json", receipt) != nil {
-		receipt.Complete = false
-		return receipt, errAccess
+	if stage := a.record(ctx, "host.access.result.json", receipt); stage != "" {
+		return fail("result-record-" + stage)
 	}
 	return receipt, nil
 }
 
-func (a *accessAuthority) grantProfile(ctx context.Context, client *http.Client, id hostmongo.Identity, ca []byte, root host.Secret, p host.AccessProfile) (AccessProfileReceipt, error) {
+// grantProfile returns the profile receipt and the refusing stage, or "".
+func (a *accessAuthority) grantProfile(ctx context.Context, client *http.Client, id hostmongo.Identity, ca []byte, root host.Secret, p host.AccessProfile) (AccessProfileReceipt, string) {
 	result := AccessProfileReceipt{Profile: p.Name, User: p.User}
 	password, err := host.NewDatabasePassword()
 	if err != nil {
-		return result, errAccess
+		return result, "password"
 	}
 	uri, err := host.ApplicationURI(p, password, a.state.privateIP.String(), a.access.ReplicaSet())
 	if err != nil {
-		return result, errAccess
+		return result, "uri"
 	}
 	value := uri.CopyBytes()
-	result.Secret, err = a.write(ctx, client, "app-"+p.Name, p.Secret, value)
+	var stage string
+	result.Secret, stage = a.write(ctx, client, "app-"+p.Name, p.Secret, value)
 	clear(value)
-	if err != nil {
-		return result, errAccess
+	if stage != "" {
+		return result, "secret-" + stage
 	}
 	user := hostmongo.ApplicationUser{Name: p.User, Role: p.Role, Databases: p.Databases, OperationID: a.state.claim.record.Request.OperationID}
-	if a.check(ctx) != nil || a.record(ctx, "host.access.user-"+p.Name+".intent.json", struct {
+	if stage := a.checkStage(ctx); stage != "" {
+		return result, "user-check-" + stage
+	}
+	if stage := a.record(ctx, "host.access.user-"+p.Name+".intent.json", struct {
 		Schema, User, Role string
 		Databases          []string
-	}{"HostAccessUserIntentV1", p.User, p.Role, p.Databases}) != nil {
-		return result, errAccess
+	}{"HostAccessUserIntentV1", p.User, p.Role, p.Databases}); stage != "" {
+		return result, "user-intent-" + stage
 	}
 	result.Identity, err = hostmongo.CreateApplicationUser(ctx, id, ca, root, user, password)
 	if err != nil {
-		return result, errAccess
+		return result, "user-create-" + hostmongo.ApplicationAccessStage(err)
 	}
 	result.Created = true
 	result.Proof, err = hostmongo.ProveApplicationAccess(ctx, id, ca, a.state.privateIP.String(), user, password)
-	if recordErr := a.recordAcknowledgement("host.access.user-"+p.Name+".result.json", result); recordErr != nil || err != nil {
-		return result, errAccess
+	recordErr := a.recordAcknowledgement("host.access.user-"+p.Name+".result.json", result)
+	switch {
+	case err != nil:
+		return result, accessContextStage(ctx, "user-proof")
+	case recordErr != nil:
+		return result, "user-ack"
 	}
 	standbyPassword, err := host.NewDatabasePassword()
 	if err != nil {
-		return result, errAccess
+		return result, "standby-password"
 	}
 	standby := user
 	standby.Name = p.StandbyUser
@@ -280,12 +353,22 @@ func (a *accessAuthority) grantProfile(ctx context.Context, client *http.Client,
 	intent := struct {
 		Schema, User, State, CredentialSHA256 string
 	}{"HostAccessStandbyIntentV1", standby.Name, "authorizationLocked", hex.EncodeToString(credentialSHA[:])}
-	if a.record(ctx, "host.access.standby-"+p.Name+".intent.json", intent) != nil || a.check(ctx) != nil {
-		return result, errAccess
+	if stage := a.record(ctx, "host.access.standby-"+p.Name+".intent.json", intent); stage != "" {
+		return result, "standby-intent-" + stage
+	}
+	if stage := a.checkStage(ctx); stage != "" {
+		return result, "standby-check-" + stage
 	}
 	result.Standby, err = hostmongo.CreateApplicationStandbyUser(ctx, id, ca, root, standby, standbyPassword)
-	if recordErr := a.recordAcknowledgement("host.access.standby-"+p.Name+".result.json", result.Standby); recordErr != nil || err != nil || a.check(ctx) != nil {
-		return result, errAccess
+	recordErr = a.recordAcknowledgement("host.access.standby-"+p.Name+".result.json", result.Standby)
+	switch {
+	case err != nil:
+		return result, "standby-create-" + hostmongo.ApplicationAccessStage(err)
+	case recordErr != nil:
+		return result, "standby-ack"
 	}
-	return result, nil
+	if stage := a.checkStage(ctx); stage != "" {
+		return result, "standby-final-check-" + stage
+	}
+	return result, ""
 }

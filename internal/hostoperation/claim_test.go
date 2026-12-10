@@ -24,6 +24,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostcatalog"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"github.com/thelostorbital/ctrldb/internal/hostsession"
 )
 
 func fixture(t *testing.T) (*os.Root, Request, []byte, time.Time) {
@@ -196,7 +197,7 @@ func TestInvalidRequestsCannotCreateClaim(t *testing.T) {
 			case "expired":
 				request.ExpiresAt = now
 			case "long expiry":
-				request.ExpiresAt = now.Add(time.Hour)
+				request.ExpiresAt = now.Add(hostsession.MaxDuration + time.Second)
 			case "wrong bundle":
 				request.BundleSHA256 = strings.Repeat("0", 64)
 			case "unknown script":

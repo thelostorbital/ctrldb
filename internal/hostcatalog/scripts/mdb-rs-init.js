@@ -16,7 +16,7 @@
     const value = env.MDB_OPERATION_EXPIRES_AT;
     const expiry = Date.parse(value);
     const remaining = expiry - Date.now();
-    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) || !Number.isFinite(expiry) || new Date(expiry).toISOString().replace(".000Z", "Z") !== value || remaining <= 0 || remaining > 2700000) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) || !Number.isFinite(expiry) || new Date(expiry).toISOString().replace(".000Z", "Z") !== value || remaining <= 0 || remaining > 5400000) {
       throw new Refusal(10, "approval_expired_or_invalid");
     }
   }

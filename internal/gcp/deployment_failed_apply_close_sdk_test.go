@@ -237,7 +237,22 @@ func runFailedApplyCloseSDK(t *testing.T) {
 	}
 	adoptOptions := FailedApplyCloseOptions{Approval: adoptApproval, Directory: s.directory, Version: "v0.0.0-test"}
 	// A different CLI version would have written a different released record.
-	if _, err := c.closeFailedApply(context.Background(), FailedApplyCloseOptions{Approval: adoptApproval, Directory: s.directory, Version: "v0.0.1-other"}); !errors.Is(err, errFailedApplyClose) || !strings.Contains(err.Error(), "changed since the review") {
+	// Each close is its own operation (its storage review record is written
+	// once), so the refused close uses a separate reviewed operation.
+	foreign := "op-8888888888888888"
+	foreignEncoded, foreignReview, err := buildFailedApplyCloseReview(source, foreign, c.clock().UTC())
+	if err != nil {
+		t.Fatal("foreign review", err)
+	}
+	foreignDigest, err := foreignReview.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignApproval, err := control.PrepareFailedApplyCloseApproval(foreignEncoded, foreign, foreignReview.Account, foreignDigest, foreignReview.Environment, c.clock().UTC())
+	if err != nil {
+		t.Fatal("foreign approval", err)
+	}
+	if _, err := c.closeFailedApply(context.Background(), FailedApplyCloseOptions{Approval: foreignApproval, Directory: s.directory, Version: "v0.0.1-other"}); !errors.Is(err, errFailedApplyClose) || !strings.Contains(err.Error(), "changed since the review") {
 		t.Fatal("foreign release adopted", err)
 	}
 	adopted, err := c.closeFailedApply(context.Background(), adoptOptions)

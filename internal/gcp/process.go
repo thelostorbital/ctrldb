@@ -399,7 +399,8 @@ func (boundary *processBoundary) startIAP(parent context.Context, target iapTarg
 	command.Env = append([]string(nil), boundary.environment...)
 	command.Stdin = inRead
 	command.Stdout = outWrite
-	command.Stderr = &iapDiagnostics{remaining: 64 << 10, cancel: cancel}
+	diagnostics := &iapDiagnostics{remaining: 64 << 10, cancel: cancel}
+	command.Stderr = diagnostics
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.WaitDelay = processWaitDelay
 	command.Cancel = func() error {
@@ -426,9 +427,11 @@ func (boundary *processBoundary) startIAP(parent context.Context, target iapTarg
 	stop := context.AfterFunc(ctx, func() { _ = inWrite.Close(); _ = outRead.Close() })
 	go func() {
 		result := command.Wait()
-		if result != nil || ctx.Err() != nil {
+		ended := ctx.Err() != nil
+		if result != nil || ended {
 			stream.err = errIAPStream
 		}
+		stream.exit = iapExitSummary(!ended, command.ProcessState, 64<<10-diagnostics.remaining, time.Now().UTC())
 		stop()
 		cancel()
 		_ = inWrite.Close()

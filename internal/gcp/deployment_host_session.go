@@ -174,6 +174,9 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	}
 	key := e.controllerKey()
 	progress, err = control.RunDeploymentHostSession(sessionCtx, control.DeploymentHostSessionOptions{Owner: p.owner.binding, RunnerInput: e.runner, ControllerKey: key, Directory: directory, Gate: s, Clock: c.clock, Stream: stream, PITR: verifier})
+	// The session closed its stream; reap the tunnel to record how it ended.
+	_ = conn.Close()
+	progress.TunnelExit = conn.exitSummary()
 	if err != nil {
 		abortRefresh()
 	}

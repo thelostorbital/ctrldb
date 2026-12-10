@@ -117,6 +117,9 @@ func TestControllerChannelRecordsRefreshAndCancelsOnDisconnect(t *testing.T) {
 	if ctx.Err() == nil || !claim.controller.lost {
 		t.Fatal("disconnect did not cancel work and revoke authority")
 	}
+	if channel.EndReason() != "controller-stream-ended" {
+		t.Fatal("disconnect logged as", channel.EndReason())
+	}
 	if _, err := claim.root.Stat(claimName); err != nil {
 		t.Fatal("disconnect removed durable claim", err)
 	}
@@ -140,7 +143,33 @@ func TestControllerChannelExpiresWithoutRefresh(t *testing.T) {
 	if ctx.Err() == nil || !claim.controller.lost {
 		t.Fatal("expired stream retained work context or authority")
 	}
+	if channel.EndReason() != "ownership-lapsed" {
+		t.Fatal("lapsed ownership logged as", channel.EndReason())
+	}
 	if _, err := claim.root.Stat(claimName); err != nil {
 		t.Fatal("expiry removed claim", err)
+	}
+}
+
+// The runner log names a failed step only from the fixed command kinds.
+func TestControllerChannelEndReasonUsesFixedNames(t *testing.T) {
+	for kind, want := range map[string]string{"access": "access-step-failed", "storage": "storage-step-failed", "token=SYNTHETIC": "unknown-step-failed"} {
+		if got := protectionEndReason(kind); got != want {
+			t.Fatal(kind, got)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	channel := &ControllerChannel{ctx: ctx, cancel: cancel}
+	if channel.EndReason() != "unrecorded" {
+		t.Fatal("live channel reported an end")
+	}
+	cancel()
+	if channel.EndReason() != "channel-canceled" {
+		t.Fatal("canceled channel", channel.EndReason())
+	}
+	channel.ended("access-step-failed")
+	channel.ended("send-failed")
+	if channel.EndReason() != "access-step-failed" {
+		t.Fatal("first reason not kept", channel.EndReason())
 	}
 }

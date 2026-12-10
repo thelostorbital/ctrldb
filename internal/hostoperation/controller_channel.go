@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"sync"
@@ -32,6 +33,38 @@ type ControllerChannel struct {
 	protectionReady    bool
 	protectionStarted  bool
 	commands           chan ControllerFrame
+	endMu              sync.Mutex
+	end                string
+}
+
+// ended keeps the first fixed reason the session ended, for the runner's
+// log. Attempt 112's host logged only that the session ended, so the
+// controller's dropped stream and a failed host step looked the same.
+func (c *ControllerChannel) ended(reason string) {
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	if c.end == "" {
+		c.end = reason
+	}
+}
+
+// EndReason reports the first recorded fixed reason, or the context's state
+// when no path recorded one. It never contains peer or provider text.
+func (c *ControllerChannel) EndReason() string {
+	if c == nil {
+		return "no-channel"
+	}
+	c.endMu.Lock()
+	defer c.endMu.Unlock()
+	switch {
+	case c.end != "":
+		return c.end
+	case c.ctx != nil && errors.Is(c.ctx.Err(), context.DeadlineExceeded):
+		return "request-expired"
+	case c.ctx != nil && c.ctx.Err() != nil:
+		return "channel-canceled"
+	}
+	return "unrecorded"
 }
 
 // OpenControllerChannel sends only the prepared public CA/request, requires
@@ -96,10 +129,12 @@ func (c *ControllerChannel) send(kind string, value any) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.ctx.Err() != nil || c.conn.SetWriteDeadline(time.Now().Add(10*time.Second)) != nil {
+		c.ended("send-after-end")
 		c.cancel()
 		return errControllerChannel
 	}
 	if err := writeControllerFrame(c.conn, kind, value); err != nil {
+		c.ended("send-failed")
 		c.cancel()
 		return err
 	}
@@ -113,23 +148,36 @@ func (c *ControllerChannel) receiveRefreshes() {
 		until := c.claim.controller.until
 		c.claim.mu.Unlock()
 		if c.ctx.Err() != nil || c.conn.SetReadDeadline(until) != nil {
+			c.ended("read-setup")
 			return
 		}
 		frame, err := readControllerFrame(c.conn)
 		if err != nil {
+			var timeout net.Error
+			switch {
+			case c.ctx.Err() != nil:
+				c.ended("read-after-end")
+			case errors.As(err, &timeout) && timeout.Timeout():
+				c.ended("ownership-lapsed")
+			default:
+				c.ended("controller-stream-ended")
+			}
 			return
 		}
 		if frame.Kind != "ownership" {
 			if !c.queueProtection(frame) {
+				c.ended("command-rejected")
 				return
 			}
 			continue
 		}
 		if c.claim.RefreshControllerOwnership(c.ctx, frame.Document, frame.Signature, time.Now().UTC()) != nil {
+			c.ended("ownership-refresh-rejected")
 			return
 		}
 		var proof ControllerOwnershipProof
 		if json.Unmarshal(frame.Document, &proof) != nil {
+			c.ended("ownership-refresh-rejected")
 			return
 		}
 		sum := sha256.Sum256(frame.Document)

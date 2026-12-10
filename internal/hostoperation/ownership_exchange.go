@@ -86,9 +86,17 @@ func (out AdmissionExchangeOutcome) MaintainOwnershipWithPITRBytes(parent contex
 }
 func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, authority OwnershipExchangeAuthority, work *pitrVerificationWork) (err error) {
 	stage := "continuity-state"
+	var session context.Context
 	defer func() {
 		if err != nil && OwnershipFailureStage(err) == "" {
-			err = ownershipFailureDiagnostic{stage}
+			err = ownershipFailureDiagnostic{stage: stage}
+		}
+		// Runs after every other deferred cleanup, so the session context is
+		// already done; its first recorded cause says who ended it.
+		var failure ownershipFailureDiagnostic
+		if session != nil && errors.As(err, &failure) && failure.end == "" {
+			failure.end = ownershipCancellationStage(session, "session")
+			err = failure
 		}
 	}()
 	c := out.continuity
@@ -109,6 +117,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 	ctx, deadlineCancel := context.WithDeadline(parent, c.admission.Request.ExpiresAt)
 	defer deadlineCancel()
 	ctx, cancelCause := context.WithCancelCause(ctx)
+	session = ctx
 	cancel := func() { cancelCause(context.Canceled) }
 	defer func() { cancel(); work.join() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
@@ -176,7 +185,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		}
 		stage = "protection-or-activation-dispatch"
 		if dispatchErr := c.dispatchNextProtection(ctx, authority, until); dispatchErr != nil {
-			return ownershipFailureDiagnostic{OwnershipFailureStage(dispatchErr)}
+			return ownershipFailureDiagnostic{stage: OwnershipFailureStage(dispatchErr)}
 		}
 		if c.dispatchActivation(ctx, authority, until) != nil {
 			return errControllerOwnership
@@ -231,7 +240,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 				stage = "protection-or-activation-dispatch"
 				if dispatchErr := c.dispatchNextProtection(ctx, authority, until); dispatchErr != nil {
 					timer.Stop()
-					return ownershipFailureDiagnostic{OwnershipFailureStage(dispatchErr)}
+					return ownershipFailureDiagnostic{stage: OwnershipFailureStage(dispatchErr)}
 				}
 				if c.dispatchActivation(ctx, authority, until) != nil {
 					timer.Stop()
@@ -247,7 +256,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchangeAuthority, frames <-chan ControllerFrame, sequence uint64, previous, until time.Time) (ControllerOwnershipProof, error) {
 	stage := "refresh-state"
 	fail := func() (ControllerOwnershipProof, error) {
-		return ControllerOwnershipProof{}, ownershipFailureDiagnostic{stage}
+		return ControllerOwnershipProof{}, ownershipFailureDiagnostic{stage: stage}
 	}
 	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()

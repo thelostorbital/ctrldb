@@ -6,6 +6,7 @@ package gcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"sync"
@@ -32,7 +33,34 @@ type iapStream struct {
 	cancel        context.CancelFunc
 	done          chan struct{}
 	once          sync.Once
-	err           error // immutable after done closes
+	err           error  // immutable after done closes
+	exit          string // immutable after done closes
+}
+
+// iapExitSummary records how the tunnel process ended, for a failed session's
+// outcome: whether gcloud exited on its own (the tunnel dropped under the
+// session) or was stopped by CtrlDB, its exit code, how many diagnostic bytes
+// it wrote (the bytes themselves are never kept) and when. Attempt 112 lost
+// its stream at 10:29:13 with nothing recording which side ended it.
+func iapExitSummary(self bool, state *os.ProcessState, stderrBytes int, at time.Time) string {
+	how, code := "stopped", -1
+	if self {
+		how = "exited"
+	}
+	if state != nil {
+		code = state.ExitCode()
+	}
+	return fmt.Sprintf("%s code=%d stderr-bytes=%d at=%s", how, code, stderrBytes, at.Format(time.RFC3339))
+}
+
+// exitSummary is empty until the tunnel process has been reaped.
+func (s *iapStream) exitSummary() string {
+	select {
+	case <-s.done:
+		return s.exit
+	default:
+		return ""
+	}
 }
 
 func (s *iapStream) Read(p []byte) (int, error)  { return s.output.Read(p) }

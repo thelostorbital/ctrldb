@@ -157,6 +157,9 @@ func TestIAPStreamExactArgumentsEchoAndPipeDeadlines(t *testing.T) {
 		t.Fatal("tunnel bytes", err)
 	}
 	waitIAP(t, s, false)
+	if got := s.exitSummary(); !strings.HasPrefix(got, "exited code=0 stderr-bytes=0 at=") {
+		t.Fatal("clean tunnel exit summary", got)
+	}
 	if s.LocalAddr().Network() != "iap" || s.RemoteAddr().String() != "example-project/us-central1-a/ctrldb-test-echo:22" {
 		t.Fatal("wrong scoped address")
 	}
@@ -191,6 +194,11 @@ func TestIAPStreamCancellationExpiryFailureAndOverflow(t *testing.T) {
 				}
 			}
 			waitIAP(t, s, true)
+			// How the tunnel ended is recorded without its diagnostic bytes.
+			want := map[string]string{"cancel": "stopped code=-1 stderr-bytes=0 ", "close": "stopped code=-1 stderr-bytes=0 ", "expire": "stopped code=-1 stderr-bytes=0 ", "fail": "exited code=7 stderr-bytes=22 ", "stderr": "stopped code=-1 stderr-bytes="}[mode]
+			if got := s.exitSummary(); !strings.HasPrefix(got, want) || strings.Contains(got, "SYNTHETIC") {
+				t.Fatalf("exit summary %q want prefix %q", got, want)
+			}
 		})
 	}
 }

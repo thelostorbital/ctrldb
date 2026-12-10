@@ -258,8 +258,12 @@ func verifyPublicApplyStopped(t *testing.T, f deploymentApplySDKFixture, result 
 	if !progress.Activated && outcome.Progress.OwnershipFailure == "" {
 		t.Fatal("ownership failure lost its local stage")
 	}
+	if outcome.Progress.OwnershipFailure != "" && !strings.HasPrefix(outcome.Progress.SessionEnd, "session-") {
+		t.Fatal("failed session lost which side ended it", outcome.Progress)
+	}
 	milestones := outcome.Progress
 	milestones.OwnershipFailure, milestones.ObservationFailure = "", ""
+	milestones.SessionEnd, milestones.TunnelExit = "", ""
 	milestones.ProviderAdmissionFailure, milestones.ProtectionObservationFailure = "", ""
 	if milestones != progress {
 		t.Fatal("disconnect outcome lost partial progress", outcome.Progress)

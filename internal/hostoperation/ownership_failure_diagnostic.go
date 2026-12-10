@@ -26,7 +26,11 @@ func ownershipCancellationStage(ctx context.Context, phase string) string {
 }
 
 // A local stage is retained without wrapping provider or peer error text.
-type ownershipFailureDiagnostic struct{ stage string }
+// end records, for a failed session, which side ended it first: the stream
+// read ending (host or tunnel), a frame overflow, the request deadline, or
+// the controller's own cancellation. Attempt 112 failed mid-refresh with no
+// way to tell these apart.
+type ownershipFailureDiagnostic struct{ stage, end string }
 
 func (e ownershipFailureDiagnostic) Error() string { return errControllerOwnership.Error() }
 func (e ownershipFailureDiagnostic) Unwrap() error { return errControllerOwnership }
@@ -41,6 +45,16 @@ func OwnershipFailureStage(err error) string {
 	var dispatch protectionDispatchFailure
 	if errors.As(err, &dispatch) {
 		return dispatch.stage
+	}
+	return ""
+}
+
+// OwnershipSessionEnd reports the fixed cause that ended a failed session, or
+// "" when none was recorded. Like the stage, it never carries peer text.
+func OwnershipSessionEnd(err error) string {
+	var failure ownershipFailureDiagnostic
+	if errors.As(err, &failure) {
+		return failure.end
 	}
 	return ""
 }

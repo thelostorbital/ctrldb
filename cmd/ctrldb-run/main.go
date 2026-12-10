@@ -129,7 +129,7 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 		return 0
 	}
 	if channel.ServeProtection(initialized, input.Configuration()) != nil {
-		return fail("controller session ended without terminal closure; preserve claim and receipts")
+		return fail("controller session ended without terminal closure (" + channel.EndReason() + "); preserve claim and receipts")
 	}
 	// The signed boot grant is installed and self-verified for this claim. The
 	// controller still verifies quiescence before releasing cloud ownership.

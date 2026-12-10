@@ -14,8 +14,8 @@ func TestOwnershipFailureDiagnosticDiscardsUnknownErrorText(t *testing.T) {
 			t.Fatal("unknown error became a diagnostic")
 		}
 	}
-	err := ownershipFailureDiagnostic{"refresh-issue"}
-	if err.Error() != errControllerOwnership.Error() || !errors.Is(err, errControllerOwnership) || OwnershipFailureStage(fmt.Errorf("wrapped: %w", err)) != "refresh-issue" {
+	err := ownershipFailureDiagnostic{stage: "refresh-issue", end: "session-stream-read"}
+	if err.Error() != errControllerOwnership.Error() || !errors.Is(err, errControllerOwnership) || OwnershipFailureStage(fmt.Errorf("wrapped: %w", err)) != "refresh-issue" || OwnershipSessionEnd(fmt.Errorf("wrapped: %w", err)) != "session-stream-read" || OwnershipSessionEnd(errors.New("session-stream-read")) != "" {
 		t.Fatal("fixed diagnostic changed the ownership error contract")
 	}
 }

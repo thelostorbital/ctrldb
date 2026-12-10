@@ -44,10 +44,14 @@ type DeploymentHostSessionProgress struct {
 	ProviderAdmissionFailure     string `json:",omitempty"`
 	ProtectionObservationFailure string `json:",omitempty"`
 	// These failure stages are fixed local diagnostics, never provider or peer text.
-	OwnershipFailure                   string `json:",omitempty"`
-	ObservationFailure                 string `json:",omitempty"`
-	AdmissionFailure                   string `json:",omitempty"`
-	IssueFailure                       string `json:",omitempty"`
+	OwnershipFailure   string `json:",omitempty"`
+	ObservationFailure string `json:",omitempty"`
+	AdmissionFailure   string `json:",omitempty"`
+	IssueFailure       string `json:",omitempty"`
+	// Which side ended a failed session first, and how the controller's
+	// tunnel process exited. Fixed local values; observations, not failures.
+	SessionEnd                         string `json:",omitempty"`
+	TunnelExit                         string `json:",omitempty"`
 	AdmissionDispatched, ClaimRecorded bool
 	Initialized, ProtectionReady       bool
 	PITRBytesRecorded, Activated       bool
@@ -94,7 +98,7 @@ func RunDeploymentHostSession(ctx context.Context, o DeploymentHostSessionOption
 		}
 	}
 	a.mu.Lock()
-	progress = DeploymentHostSessionProgress{OwnershipFailure: hostoperation.OwnershipFailureStage(err), ObservationFailure: a.observationFailure, IssueFailure: a.issueFailure, AdmissionFailure: a.admissionFailure, AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, ProtectionReady: a.protectionReady, ProtectionCompleted: a.protectionCompleted, BackupObservations: a.backupState.Sequence(), PITRBytesRecorded: a.backupBytesRecorded, Activated: a.activation.done}
+	progress = DeploymentHostSessionProgress{OwnershipFailure: hostoperation.OwnershipFailureStage(err), SessionEnd: hostoperation.OwnershipSessionEnd(err), ObservationFailure: a.observationFailure, IssueFailure: a.issueFailure, AdmissionFailure: a.admissionFailure, AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, ProtectionReady: a.protectionReady, ProtectionCompleted: a.protectionCompleted, BackupObservations: a.backupState.Sequence(), PITRBytesRecorded: a.backupBytesRecorded, Activated: a.activation.done}
 	a.mu.Unlock()
 	if err == nil && !progress.Activated {
 		err = invalidBootstrapRecord("host session ended without verified activation; preserve records and investigate")

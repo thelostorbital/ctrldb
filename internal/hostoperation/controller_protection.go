@@ -94,6 +94,9 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 			if frame.Kind == "activate" {
 				// Exactly one signed grant is accepted; failure keeps the claim.
 				result, err := state.Activate(c.ctx, key, frame.Document, frame.Signature)
+				if err != nil {
+					c.ended("activation-failed")
+				}
 				if c.send("activation-result", struct {
 					Schema    string           `json:"schema"`
 					Receipt   ActivationResult `json:"receipt"`
@@ -108,6 +111,9 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 				return nil
 			}
 			receipt, err := dispatchProtection(c, state, key, escrow, storage, access, frame)
+			if err != nil {
+				c.ended(protectionEndReason(frame.Kind))
+			}
 			report := struct {
 				Schema    string `json:"schema"`
 				Kind      string `json:"kind"`
@@ -138,6 +144,17 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 		}
 	}
 }
+
+// protectionEndReason names a failed host step from the fixed command kinds;
+// a frame's kind is peer input and never reaches the log otherwise.
+func protectionEndReason(kind string) string {
+	switch kind {
+	case "escrow", "storage", "access", "backup":
+		return kind + "-step-failed"
+	}
+	return "unknown-step-failed"
+}
+
 func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte, escrow host.EscrowConfiguration, storage host.PBMStorageConfiguration, access host.AccessConfiguration, frame ControllerFrame) (any, error) {
 	if c == nil || c.ctx == nil || c.ctx.Err() != nil || c.claim == nil || state == nil || state.claim != c.claim {
 		return nil, errControllerChannel

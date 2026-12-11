@@ -30,7 +30,12 @@ tuple. Missing,
 inconsistent or unknown grants stop proof generation; failed queries never count
 as negative permission proof. Each permission request has a 120-second limit;
 the original ten-minute evidence deadline still bounds the whole CLI check.
-These bootstrap queries do not retry automatically. See the
+These bootstrap queries do not retry a refusal, quota rejection or malformed
+answer. Like every provider read, a Troubleshooter request (a POST that only
+reads) that Google answers with 500, 502, 503 or 504 is resent with the
+identical body at most twice, after 1 and 2 seconds, while its deadline leaves
+room; each resend takes a permit from the shared Troubleshooter limiter below.
+Resource Manager `getIamPolicy` reads are resent the same way. See the
 [Policy Troubleshooter v3beta response reference](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot).
 
 These commands do not enable APIs, grant permissions, create resources or acquire
@@ -86,7 +91,9 @@ share at most five retry waits per invocation (1, 2, 4, 8 and 16 seconds); a
 matrix does not reset this budget for each permission. A provider `Retry-After`
 may lengthen a wait only within the shared 31-second waiting budget; an
 unsupported value or a wait exceeding that budget stops the read. Other failures
-stop immediately. Client-library automatic retries stay disabled. Cancellation,
+stop immediately, except that the transient 500, 502, 503 and 504 resends
+described above happen beneath these readers. Client-library automatic retries
+stay disabled. Cancellation,
 request timeouts and the original evidence deadline
 still apply, and an incomplete matrix produces no successful evidence. These
 retries do not change project quotas or make insufficient quota capacity adequate

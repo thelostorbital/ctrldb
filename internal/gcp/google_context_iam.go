@@ -58,7 +58,9 @@ func (r backupAccessReader) googleContextIAM(ctx context.Context, target sdkIAMC
 // troubleshooterTimeoutRetries times: the call only reads, and one of 7,648
 // live calls (attempt 124, 11 Dec 2026) hung for the whole 30-second client
 // timeout, which ended that apply, while the rest took 2.2 s at the median
-// and 3.2 s at the 99th percentile. All other failures stop.
+// and 3.2 s at the 99th percentile. All other failures stop. A 500, 502, 503
+// or 504 answer reaches this loop only after providerReadRetry, beneath every
+// official client, has resent the identical request twice.
 type googleContextIAMRetry struct {
 	attempts int
 	waited   time.Duration

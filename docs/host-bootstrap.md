@@ -205,6 +205,19 @@ The bounded observation expires no later than the resource observation or
 certificate expiry. Checks revalidate local runtime, volume and file identity;
 they do not constitute an atomic snapshot.
 
+A runtime executable (on disk, or the one a daemon process runs) is hashed in
+full the first time it is checked. A later check of the same observation
+reuses that hash only when the file's device, inode, link count, mode, owner,
+size, modification time and change time are all exactly as they were before
+and after the matching hash, and its change time was at least one second older
+than that hash; any difference hashes it again. Linux updates the change time
+on every write, truncation, mode, owner or link change, and only a privileged
+writer can set it back. Such a writer could equally alter the running daemon,
+so the reuse does not weaken what the check proves. Without the reuse, each
+check of both daemons hashed about 560 MB, about 2.6 seconds on a CPU without
+SHA instructions. In live attempt 129, the backup storage check, which
+repeats those checks, ran past its 20-second limit.
+
 This composition performs no writes, mounting or service startup. The separate
 activation path installs the signed boot authorization and automation units
 under the original controller session after its protection checks.

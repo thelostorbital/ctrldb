@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/thelostorbital/ctrldb/internal/hostfs"
 )
 
 func processFixture(t *testing.T) (*Process, string) {
@@ -59,86 +61,100 @@ func processFixture(t *testing.T) (*Process, string) {
 	t.Cleanup(p.Close)
 	return p, root
 }
+
+// Each drift is refused whether or not the earlier executable hash may be reused.
 func TestProcessObservationRejectsDrift(t *testing.T) {
-	for _, fault := range []string{"", "start", "arguments", "plugin namespace", "missing plugin flag", "cgroup", "credentials", "tracer", "duplicate status", "executable bytes", "executable replacement", "permissions", "namespace", "exit", "cancel", "close", "oversized", "truncated stat"} {
-		t.Run(fault, func(t *testing.T) {
-			p, root := processFixture(t)
-			if err := p.Revalidate(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			replace := func(name, old, next string) {
-				t.Helper()
-				f := filepath.Join(root, name)
-				data, err := os.ReadFile(f)
-				if err != nil {
+	for _, reuse := range []bool{false, true} {
+		for _, fault := range []string{"", "start", "arguments", "plugin namespace", "missing plugin flag", "cgroup", "credentials", "tracer", "duplicate status", "executable bytes", "executable replacement", "permissions", "namespace", "exit", "cancel", "close", "oversized", "truncated stat"} {
+			t.Run(fault+map[bool]string{true: " after reuse"}[reuse], func(t *testing.T) {
+				p, root := processFixture(t)
+				if reuse {
+					settleHashes(t)
+				}
+				if err := p.Revalidate(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				if !strings.Contains(string(data), old) {
-					t.Fatal("missing fixture fragment")
+				if reused := p.state.stamp != (hostfs.Status{}); reused != reuse {
+					t.Fatal("hash reuse", reused)
 				}
-				if err := os.WriteFile(f, []byte(strings.Replace(string(data), old, next, 1)), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			switch fault {
-			case "oversized":
-				replace("cmdline", "dockerd", strings.Repeat("x", 65537))
-			case "truncated stat":
-				replace("stat", "123 "+strings.Repeat("0 ", 29)+"0", "123")
-			case "start":
-				replace("stat", "123", "124")
-			case "arguments":
-				replace("cmdline", "daemon.json", "foreign.json")
-			case "plugin namespace":
-				replace("cmdline", "ctrldb-example-plugins", "plugins.moby")
-			case "missing plugin flag":
-				replace("cmdline", "--containerd-plugins-namespace=ctrldb-example-plugins\x00", "")
-			case "cgroup":
-				replace("cgroup", "example", "foreign")
-			case "credentials":
-				replace("status", "Uid:\t0 0 0 0", "Uid:\t0 1 0 0")
-			case "tracer":
-				replace("status", "TracerPid:\t0", "TracerPid:\t9")
-			case "duplicate status":
-				replace("status", "Pid:\t42\n", "Pid:\t42\nPid:\t42\n")
-			case "executable bytes":
-				replace("exe", "catalog", "changed")
-			case "executable replacement":
-				f := filepath.Join(root, "exe")
-				if err := os.Rename(f, f+".original"); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(f, []byte("catalog binary bytes"), 0755); err != nil {
-					t.Fatal(err)
-				}
-			case "permissions":
-				if err := os.Chmod(filepath.Join(root, "exe"), 0777); err != nil {
-					t.Fatal(err)
-				}
-			case "namespace":
-				f := filepath.Join(root, "ns/net")
-				if err := os.Remove(f); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(f, []byte("replacement"), 0600); err != nil {
-					t.Fatal(err)
-				}
-			case "exit":
-				if err := os.Remove(filepath.Join(root, "stat")); err != nil {
-					t.Fatal(err)
-				}
-			case "cancel":
-				cancel()
-			case "close":
-				p.Close()
-			}
-			err := p.Revalidate(ctx)
-			if (err == nil) != (fault == "") {
-				t.Fatal("incorrect process observation outcome", fault, err)
-			}
-		})
+				processDrift(t, p, root, fault)
+			})
+		}
+	}
+}
+func processDrift(t *testing.T, p *Process, root string, fault string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	replace := func(name, old, next string) {
+		t.Helper()
+		f := filepath.Join(root, name)
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), old) {
+			t.Fatal("missing fixture fragment")
+		}
+		if err := os.WriteFile(f, []byte(strings.Replace(string(data), old, next, 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch fault {
+	case "oversized":
+		replace("cmdline", "dockerd", strings.Repeat("x", 65537))
+	case "truncated stat":
+		replace("stat", "123 "+strings.Repeat("0 ", 29)+"0", "123")
+	case "start":
+		replace("stat", "123", "124")
+	case "arguments":
+		replace("cmdline", "daemon.json", "foreign.json")
+	case "plugin namespace":
+		replace("cmdline", "ctrldb-example-plugins", "plugins.moby")
+	case "missing plugin flag":
+		replace("cmdline", "--containerd-plugins-namespace=ctrldb-example-plugins\x00", "")
+	case "cgroup":
+		replace("cgroup", "example", "foreign")
+	case "credentials":
+		replace("status", "Uid:\t0 0 0 0", "Uid:\t0 1 0 0")
+	case "tracer":
+		replace("status", "TracerPid:\t0", "TracerPid:\t9")
+	case "duplicate status":
+		replace("status", "Pid:\t42\n", "Pid:\t42\nPid:\t42\n")
+	case "executable bytes":
+		replace("exe", "catalog", "changed")
+	case "executable replacement":
+		f := filepath.Join(root, "exe")
+		if err := os.Rename(f, f+".original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("catalog binary bytes"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	case "permissions":
+		if err := os.Chmod(filepath.Join(root, "exe"), 0777); err != nil {
+			t.Fatal(err)
+		}
+	case "namespace":
+		f := filepath.Join(root, "ns/net")
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("replacement"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	case "exit":
+		if err := os.Remove(filepath.Join(root, "stat")); err != nil {
+			t.Fatal(err)
+		}
+	case "cancel":
+		cancel()
+	case "close":
+		p.Close()
+	}
+	err := p.Revalidate(ctx)
+	if (err == nil) != (fault == "") {
+		t.Fatal("incorrect process observation outcome", fault, err)
 	}
 }
 func TestProcessRejectsIncompleteOrMalformedIdentity(t *testing.T) {

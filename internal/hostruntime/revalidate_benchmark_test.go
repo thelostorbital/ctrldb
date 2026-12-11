@@ -18,6 +18,8 @@ import (
 // Use synthetic bytes at the pinned catalog's actual sizes. Tiny correctness
 // fixtures cannot reveal the cost of repeatedly hashing a complete runtime.
 // This measures file validation only, not native process, metadata or DBus work.
+// Files written within hashSettle of inspection are hashed on every pass;
+// older ones reuse their first hash (see stampAfterHash).
 func BenchmarkRuntimeRevalidateCatalogSized(b *testing.B) {
 	var catalog catalog
 	if err := json.Unmarshal(catalogJSON, &catalog); err != nil {

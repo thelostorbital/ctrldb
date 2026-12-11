@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 )
@@ -57,6 +58,7 @@ type installation struct {
 	files       []executable
 	identities  []os.FileInfo
 	directories map[string]os.FileInfo
+	stamps      map[string]hostfs.Status // see stampAfterHash; nil always rehashes
 	closed      bool
 }
 
@@ -96,7 +98,7 @@ func inspect(ctx context.Context, root *os.Root, files []executable, digest stri
 	if err != nil {
 		return nil, errRuntime
 	}
-	s := &installation{root: root, rootInfo: info, uid: uid, gid: gid, digest: digest, files: append([]executable(nil), files...), directories: make(map[string]os.FileInfo)}
+	s := &installation{root: root, rootInfo: info, uid: uid, gid: gid, digest: digest, files: append([]executable(nil), files...), directories: make(map[string]os.FileInfo), stamps: make(map[string]hostfs.Status)}
 	if s.directory(".", true) != nil {
 		return nil, errRuntime
 	}
@@ -165,17 +167,35 @@ func (s *installation) verifyFile(ctx context.Context, expected executable) (os.
 	defer func() { _ = file.Close() }()
 	opened, statErr := file.Stat()
 	uid, gid, ownerErr := hostfs.Owner(file)
-	if statErr != nil || ownerErr != nil || uid != s.uid || gid != s.gid || !os.SameFile(info, opened) {
+	before, beforeErr := hostfs.Observe(file)
+	if statErr != nil || ownerErr != nil || beforeErr != nil || uid != s.uid || gid != s.gid || !os.SameFile(info, opened) {
 		return nil, errRuntime
 	}
-	h := sha256.New()
-	n, readErr := io.Copy(h, io.LimitReader(&contextReader{ctx, file}, expected.Size+1))
+	stamp := s.stamps[expected.Path]
+	delete(s.stamps, expected.Path)
+	reused := stamp != (hostfs.Status{}) && stamp == before
+	started := time.Now()
+	n, digest, readErr := expected.Size, expected.SHA256, error(nil)
+	if !reused {
+		h := sha256.New()
+		n, readErr = io.Copy(h, io.LimitReader(&contextReader{ctx, file}, expected.Size+1))
+		digest = hex.EncodeToString(h.Sum(nil))
+	}
 	after, statErr := file.Stat()
 	afterUID, afterGID, afterOwnerErr := hostfs.Owner(file)
+	status, statusErr := hostfs.Observe(file)
 	closeErr := file.Close()
 	current, pathErr := s.root.Lstat(name)
-	if afterOwnerErr != nil || afterUID != s.uid || afterGID != s.gid || readErr != nil || statErr != nil || closeErr != nil || pathErr != nil || ctx.Err() != nil || n != expected.Size || hex.EncodeToString(h.Sum(nil)) != expected.SHA256 || !os.SameFile(info, after) || !os.SameFile(info, current) || after.Mode() != info.Mode() || after.Size() != info.Size() || current.Mode() != info.Mode() {
+	if afterOwnerErr != nil || afterUID != s.uid || afterGID != s.gid || readErr != nil || statErr != nil || statusErr != nil || status != before || closeErr != nil || pathErr != nil || ctx.Err() != nil || n != expected.Size || digest != expected.SHA256 || !os.SameFile(info, after) || !os.SameFile(info, current) || after.Mode() != info.Mode() || after.Size() != info.Size() || current.Mode() != info.Mode() {
 		return nil, errRuntime
+	}
+	if s.stamps != nil {
+		if !reused {
+			stamp = stampAfterHash(before, status, started)
+		}
+		if stamp != (hostfs.Status{}) {
+			s.stamps[expected.Path] = stamp
+		}
 	}
 	return info, nil
 }

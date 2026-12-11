@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 )
@@ -36,6 +37,7 @@ type processState struct {
 	cgroup         string
 	start          uint64
 	uid, gid       uint32
+	stamp          hostfs.Status // see stampAfterHash; zero rehashes
 	closed         bool
 }
 
@@ -190,16 +192,30 @@ func (s *processState) verifyExecutable(ctx context.Context) error {
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	uid, gid, ownerErr := hostfs.Owner(f)
-	if err != nil || ownerErr != nil || uid != s.uid || gid != s.gid || !info.Mode().IsRegular() || info.Mode() != 0755 || info.Size() != s.expected.Size || !os.SameFile(info, s.identity) {
+	before, beforeErr := hostfs.Observe(f)
+	if err != nil || ownerErr != nil || beforeErr != nil || uid != s.uid || gid != s.gid || !info.Mode().IsRegular() || info.Mode() != 0755 || info.Size() != s.expected.Size || !os.SameFile(info, s.identity) {
 		return errRuntime
 	}
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(&contextReader{ctx, f}, s.expected.Size+1))
+	stamp := s.stamp
+	s.stamp = hostfs.Status{}
+	reused := stamp != (hostfs.Status{}) && stamp == before
+	started := time.Now()
+	n, digest := s.expected.Size, s.expected.SHA256
+	if !reused {
+		h := sha256.New()
+		n, err = io.Copy(h, io.LimitReader(&contextReader{ctx, f}, s.expected.Size+1))
+		digest = hex.EncodeToString(h.Sum(nil))
+	}
 	after, statErr := f.Stat()
 	afterUID, afterGID, afterErr := hostfs.Owner(f)
-	if err != nil || statErr != nil || afterErr != nil || n != s.expected.Size || hex.EncodeToString(h.Sum(nil)) != s.expected.SHA256 || !os.SameFile(info, after) || after.Mode() != info.Mode() || after.Size() != info.Size() || afterUID != uid || afterGID != gid || ctx.Err() != nil {
+	status, statusErr := hostfs.Observe(f)
+	if err != nil || statErr != nil || afterErr != nil || statusErr != nil || status != before || n != s.expected.Size || digest != s.expected.SHA256 || !os.SameFile(info, after) || after.Mode() != info.Mode() || after.Size() != info.Size() || afterUID != uid || afterGID != gid || ctx.Err() != nil {
 		return errRuntime
 	}
+	if !reused {
+		stamp = stampAfterHash(before, status, started)
+	}
+	s.stamp = stamp
 	return nil
 }
 func processStart(data []byte, pid uint32, name string) (uint64, error) {

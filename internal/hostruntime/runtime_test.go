@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runtimeFixture(t *testing.T) (*os.Root, []executable) {
@@ -107,46 +108,77 @@ func TestRuntimeInitialRejections(t *testing.T) {
 		})
 	}
 }
+
+// Each drift is refused whether or not the earlier hashes may be reused.
 func TestRuntimeRevalidationRejectsDrift(t *testing.T) {
-	for _, fault := range []string{"contents", "replacement", "parent replacement", "permissions", "missing", "cancel"} {
-		t.Run(fault, func(t *testing.T) {
-			root, files := runtimeFixture(t)
-			i := inspectFixture(t, root, files)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var err error
-			switch fault {
-			case "contents":
-				err = root.WriteFile("usr/bin/containerd", []byte("tampered"), 0755)
-			case "replacement":
-				var data []byte
-				data, err = root.ReadFile("usr/bin/containerd")
-				if err == nil {
-					err = root.Rename("usr/bin/containerd", "usr/bin/old")
+	for _, reuse := range []bool{false, true} {
+		for _, fault := range []string{"contents", "same-size contents", "replacement", "parent replacement", "permissions", "missing", "cancel"} {
+			t.Run(fault+map[bool]string{true: " after reuse"}[reuse], func(t *testing.T) {
+				root, files := runtimeFixture(t)
+				if reuse {
+					settleHashes(t)
 				}
-				if err == nil {
-					err = root.WriteFile("usr/bin/containerd", data, 0755)
+				i := inspectFixture(t, root, files)
+				if reused := len(i.state.stamps) == len(files); reused != reuse || (!reuse && len(i.state.stamps) != 0) {
+					t.Fatal("hash reuse", len(i.state.stamps))
 				}
-			case "parent replacement":
-				err = root.Rename("usr/bin", "usr/old")
-				if err == nil {
-					err = root.Mkdir("usr/bin", 0755)
-				}
-			case "permissions":
-				err = root.Chmod("usr/bin", 0777)
-			case "missing":
-				err = root.Remove("usr/bin/dockerd")
-			case "cancel":
-				cancel()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if i.Revalidate(ctx) == nil {
-				t.Fatal("drift retained runtime proof")
-			}
-		})
+				runtimeDrift(t, root, i, fault)
+			})
+		}
 	}
+}
+func runtimeDrift(t *testing.T, root *os.Root, i *Installation, fault string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var err error
+	switch fault {
+	case "contents":
+		err = root.WriteFile("usr/bin/containerd", []byte("tampered"), 0755)
+	case "same-size contents":
+		var f *os.File
+		f, err = root.OpenFile("usr/bin/containerd", os.O_WRONLY, 0)
+		if err == nil {
+			_, err = f.WriteAt([]byte("S"), 0)
+			_ = f.Close()
+		}
+	case "replacement":
+		var data []byte
+		data, err = root.ReadFile("usr/bin/containerd")
+		if err == nil {
+			err = root.Rename("usr/bin/containerd", "usr/bin/old")
+		}
+		if err == nil {
+			err = root.WriteFile("usr/bin/containerd", data, 0755)
+		}
+	case "parent replacement":
+		err = root.Rename("usr/bin", "usr/old")
+		if err == nil {
+			err = root.Mkdir("usr/bin", 0755)
+		}
+	case "permissions":
+		err = root.Chmod("usr/bin", 0777)
+	case "missing":
+		err = root.Remove("usr/bin/dockerd")
+	case "cancel":
+		cancel()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i.Revalidate(ctx) == nil {
+		t.Fatal("drift retained runtime proof")
+	}
+}
+
+// settleHashes lets fixture files written just now be reused after hashing;
+// call it after writing them. Tests in this package never run in parallel.
+func settleHashes(t *testing.T) {
+	t.Helper()
+	saved := hashSettle
+	hashSettle = 50 * time.Millisecond
+	t.Cleanup(func() { hashSettle = saved })
+	time.Sleep(100 * time.Millisecond)
 }
 func TestCompiledCatalogIsDetachedAndComplete(t *testing.T) {
 	data := CatalogJSON()

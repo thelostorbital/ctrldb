@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -178,6 +179,24 @@ func TestGoogleContextIAMRetryBudgetMatchesLegacy(t *testing.T) {
 	b = googleContextIAMRetry{}
 	if d, ok := b.delay(quota("00")); !ok || d != time.Second {
 		t.Fatal("canonical legacy decimal handling changed")
+	}
+	// A client timeout repeats the read at once, at most twice, and leaves the
+	// quota budget alone.
+	timedOut := &url.Error{Op: "Post", URL: "https://policytroubleshooter.googleapis.com/v3beta/iam:troubleshoot", Err: &net.DNSError{IsTimeout: true}}
+	b = googleContextIAMRetry{}
+	for range troubleshooterTimeoutRetries {
+		if d, ok := b.delay(timedOut); !ok || d != 0 {
+			t.Fatal("timed-out read not repeated")
+		}
+	}
+	if _, ok := b.delay(timedOut); ok {
+		t.Fatal("timeout retries unbounded")
+	}
+	if d, ok := b.delay(quota()); !ok || d != time.Second {
+		t.Fatal("timeouts consumed the quota budget")
+	}
+	if _, ok := (&googleContextIAMRetry{}).delay(&url.Error{Op: "Post", URL: "https://x", Err: errors.New("reset")}); ok {
+		t.Fatal("non-timeout transport failure retried")
 	}
 }
 func TestGoogleContextIAMRetriesOnlyQuotaWithSameTuple(t *testing.T) {

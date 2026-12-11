@@ -69,7 +69,7 @@ func (r *googleIdentityReader) backupDenyAccessWithCredentials(ctx context.Conte
 	if err != nil {
 		return nil, errBackupDeny
 	}
-	client.Timeout = 30 * time.Second
+	client.Timeout = troubleshooterAttemptTimeout
 	client.CheckRedirect = noGoogleIdentityRedirect
 	api, err := troubleshooter.NewService(ctx, option.WithHTTPClient(client), option.WithEndpoint("https://policytroubleshooter.googleapis.com/"), option.WithLogger(logger))
 	if err != nil {
@@ -82,7 +82,7 @@ func (r *googleIdentityReader) backupDenyAccessWithCredentials(ctx context.Conte
 	}}
 	for {
 		// Every attempt, including quota retries, shares the SDK workers' pacing.
-		// Waiting is bounded by the caller context, outside the HTTP30s timeout.
+		// Waiting is bounded by the caller context, outside the per-attempt HTTP timeout.
 		if sharedTroubleshooterPacer.wait(ctx, target.Project) != nil {
 			return nil, errBackupDeny
 		}

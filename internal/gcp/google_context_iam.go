@@ -53,13 +53,34 @@ func (r backupAccessReader) googleContextIAM(ctx context.Context, target sdkIAMC
 }
 
 // A single observation retains the legacy five-delay,31-second wait budget.
-// Only an explicit quota response can consume it; all other failures stop.
+// Only an explicit quota response can consume it. A request that timed out
+// in the client (troubleshooterAttemptTimeout) is retried at once, at most
+// troubleshooterTimeoutRetries times: the call only reads, and one of 7,648
+// live calls (attempt 124, 11 Dec 2026) hung for the whole 30-second client
+// timeout, which ended that apply, while the rest took 2.2 s at the median
+// and 3.2 s at the 99th percentile. All other failures stop.
 type googleContextIAMRetry struct {
 	attempts int
 	waited   time.Duration
+	timeouts int
 }
 
+// troubleshooterAttemptTimeout bounds one Troubleshooter HTTP attempt.
+const troubleshooterAttemptTimeout = 15 * time.Second
+
+// troubleshooterTimeoutRetries is how many timed-out attempts one
+// observation may repeat.
+const troubleshooterTimeoutRetries = 2
+
 func (b *googleContextIAMRetry) delay(err error) (time.Duration, bool) {
+	var timeout interface{ Timeout() bool }
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		if b.timeouts >= troubleshooterTimeoutRetries {
+			return 0, false
+		}
+		b.timeouts++
+		return 0, true
+	}
 	var apiError *googleapi.Error
 	if !errors.As(err, &apiError) || apiError.Code != 429 || b.attempts >= 5 {
 		return 0, false
@@ -117,7 +138,7 @@ func (r *googleIdentityReader) contextIAMWithCredentials(ctx context.Context, ta
 	if err != nil {
 		return nil, errBackupDeny
 	}
-	client.Timeout = 30 * time.Second
+	client.Timeout = troubleshooterAttemptTimeout
 	client.CheckRedirect = noGoogleIdentityRedirect
 	api, err := troubleshooter.NewService(ctx, option.WithHTTPClient(client), option.WithEndpoint("https://policytroubleshooter.googleapis.com/"), option.WithLogger(logger))
 	if err != nil {
@@ -130,7 +151,7 @@ func (r *googleIdentityReader) contextIAMWithCredentials(ctx context.Context, ta
 	}}
 	for {
 		// Every attempt, including quota retries, shares the SDK workers' pacing.
-		// Waiting is bounded by the caller context, outside the HTTP30s timeout.
+		// Waiting is bounded by the caller context, outside the per-attempt HTTP timeout.
 		if sharedTroubleshooterPacer.wait(ctx, target.Project) != nil {
 			return nil, errBackupDeny
 		}

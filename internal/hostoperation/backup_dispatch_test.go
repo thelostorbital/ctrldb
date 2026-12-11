@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -100,8 +102,8 @@ func TestBackupAttemptSharedAcrossConcurrentHostHandles(t *testing.T) {
 func TestBackupHostRefusesMissingStateAndImpossibleReceipt(t *testing.T) {
 	for _, s := range []*InitializedHost{nil, {}, {closed: true}} {
 		r, err := s.DispatchBackup(context.Background(), host.PBMStorageConfiguration{}, &SignedPBMBackupProtection{})
-		if err != errInitialization || r != (hostmongo.BackupDispatchReceipt{}) {
-			t.Fatal("missing state dispatched")
+		if !errors.Is(err, errInitialization) || BackupFailedStage(err) != "state" || r != (hostmongo.BackupDispatchReceipt{}) {
+			t.Fatal("missing state dispatched", BackupFailedStage(err))
 		}
 	}
 	a := &hostBackupAuthority{intent: &hostmongo.BackupCommandIntent{}, records: map[string]jobEvidence{}}
@@ -165,5 +167,38 @@ func TestBackupPartialResultPreservedUnderOriginalClaim(t *testing.T) {
 				t.Fatal("result replay accepted")
 			}
 		})
+	}
+}
+
+// Live attempts 118 and 119 stopped the backup step before any record with no
+// reason on the host. Each failed gate now has a fixed name for the host log.
+func TestBackupDispatchNamesItsFailedCheck(t *testing.T) {
+	root, request, key, now := fixture(t)
+	claim := acquire(t, root, request, key, now)
+	a := &hostBackupAuthority{host: &InitializedHost{claim: claim}, permit: &SignedPBMBackupProtection{}, records: map[string]jobEvidence{}}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := a.checkStage(canceled); got != "context-canceled" {
+		t.Fatal("canceled check named", got)
+	}
+	if a.check(context.Background()) == nil || a.stage != "permit" {
+		t.Fatal("invalid permit not named", a.stage)
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{{errHostIdentity, "recovery-identity"}, {fmt.Errorf("wrapped: %w", errControllerOwnership), "recovery-ownership"}, {errMongoKernel, "recovery-kernel"}, {errors.New("host input contents changed"), "recovery-inputs"}} {
+		if got := backupRecoveryStage(c.err); got != c.want {
+			t.Fatal("recovery stage", got, c.want)
+		}
+	}
+	for _, stage := range []string{"check-recovery-identity-deadline", "dispatch-storage-observe-canceled", "final-check-permit-after-observe", "permit-verify", "protection-write-deadline"} {
+		if !accessFailedStage.MatchString(stage) {
+			t.Fatal("stage not loggable", stage)
+		}
+	}
+	staged := backupStageError{"ca"}
+	if BackupFailedStage(staged) != "ca" || BackupFailedStage(errInitialization) != "" || !errors.Is(staged, errInitialization) || staged.Error() != errInitialization.Error() {
+		t.Fatal("stage error does not keep the initialization refusal")
 	}
 }

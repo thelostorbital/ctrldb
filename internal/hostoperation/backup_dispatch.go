@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -17,25 +18,28 @@ import (
 // public callback authority. It consumes one attempt and preserves all records
 // on failure. A successful dispatch does not certify backup completion.
 func (s *InitializedHost) DispatchBackup(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMBackupProtection) (hostmongo.BackupDispatchReceipt, error) {
-	fail := func() (hostmongo.BackupDispatchReceipt, error) {
-		return hostmongo.BackupDispatchReceipt{}, errInitialization
+	fail := func(stage string) (hostmongo.BackupDispatchReceipt, error) {
+		return hostmongo.BackupDispatchReceipt{}, backupStageError{stage}
 	}
 	if s == nil || ctx == nil || ctx.Err() != nil || permit == nil {
-		return fail()
+		return fail("state")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.claim == nil || s.pbm == nil || s.pbm.authority == nil || s.recovery == nil {
-		return fail()
+		return fail("state")
 	}
 	if !s.pbm.authority.consumeBackupAttempt() {
-		return fail()
+		return fail("attempt")
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.claim.record.Request.ExpiresAt)
 	defer cancel()
 	authority := &hostBackupAuthority{host: s, desired: desired, permit: permit, records: map[string]jobEvidence{}}
-	if authority.check(ctx) != nil || authority.write(ctx, "pbm.backup.protection.json", json.RawMessage(permit.evidence)) != nil {
-		return fail()
+	if stage := authority.checkStage(ctx); stage != "" {
+		return fail("check-" + stage)
+	}
+	if authority.write(ctx, "pbm.backup.protection.json", json.RawMessage(permit.evidence)) != nil {
+		return fail(accessContextStage(ctx, "protection-write"))
 	}
 	c := s.claim
 	c.mu.Lock()
@@ -44,17 +48,46 @@ func (s *InitializedHost) DispatchBackup(ctx context.Context, desired host.PBMSt
 	c.mu.Unlock()
 	defer clear(ca)
 	if err != nil || hex.EncodeToString(sum[:]) != c.record.Request.CASHA256 {
-		return fail()
+		return fail("ca")
 	}
 	receipt, err := hostmongo.DispatchPBMBackup(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, s.pbm.inputs.password, desired, authority)
-	if err != nil || authority.result == nil || *authority.result != receipt || authority.check(ctx) != nil {
-		return receipt, errInitialization
+	if err != nil {
+		stage := "dispatch"
+		if authority.stage != "" {
+			stage += "-" + authority.stage
+		}
+		return receipt, backupStageError{accessContextStage(ctx, stage)}
+	}
+	if authority.result == nil || *authority.result != receipt {
+		return receipt, backupStageError{"result"}
+	}
+	if stage := authority.checkStage(ctx); stage != "" {
+		return receipt, backupStageError{"final-check-" + stage}
 	}
 	return receipt, nil
 }
 
+// backupStageError names the fixed check at which a backup dispatch stopped,
+// so the host log can say which (live attempts 118 and 119 stopped before
+// any backup record with no reason). It carries no database or provider text.
+type backupStageError struct{ stage string }
+
+func (e backupStageError) Error() string        { return errInitialization.Error() }
+func (e backupStageError) Is(target error) bool { return target == errInitialization }
+
+// BackupFailedStage returns the fixed stage of a failed backup dispatch, or
+// "" for any other error.
+func BackupFailedStage(err error) string {
+	var e backupStageError
+	if errors.As(err, &e) {
+		return e.stage
+	}
+	return ""
+}
+
 type hostBackupAuthority struct {
 	dispatchAdmitted bool
+	stage            string // first failed check inside the PBM dispatch
 	host             *InitializedHost
 	desired          host.PBMStorageConfiguration
 	permit           *SignedPBMBackupProtection
@@ -64,29 +97,75 @@ type hostBackupAuthority struct {
 }
 
 func (a *hostBackupAuthority) check(ctx context.Context) error {
-	if a == nil || a.host == nil || a.host.claim == nil || a.permit == nil || ctx == nil || ctx.Err() != nil || !validBackupPermit(a.permit.permit, time.Now().UTC()) {
+	if stage := a.checkStage(ctx); stage != "" {
+		if a != nil && a.stage == "" {
+			a.stage = stage
+		}
 		return errInitialization
 	}
+	return nil
+}
+
+// checkStage returns "" when every backup gate holds, else the fixed name of
+// the first that failed, with -deadline or -canceled when the context ended.
+func (a *hostBackupAuthority) checkStage(ctx context.Context) string {
+	if a == nil || a.host == nil || a.host.claim == nil || a.permit == nil || ctx == nil {
+		return "state"
+	}
+	if ctx.Err() != nil {
+		return accessContextStage(ctx, "context")
+	}
+	if !validBackupPermit(a.permit.permit, time.Now().UTC()) {
+		return "permit"
+	}
 	s, c, p := a.host, a.host.claim, a.permit.permit
-	if s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.authority.storageStepsIncomplete() || s.recovery == nil || len(s.pbm.authority.storageEvidence.data) == 0 || a.permit.keySHA256 != c.record.Request.PBMControllerKeySHA256 {
-		return errInitialization
+	if s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.authority.storageStepsIncomplete() || s.recovery == nil || len(s.pbm.authority.storageEvidence.data) == 0 {
+		return "storage-state"
+	}
+	if a.permit.keySHA256 != c.record.Request.PBMControllerKeySHA256 {
+		return "permit-key"
 	}
 	r := c.record.Request
 	expected := PBMStorageProtectionRequest{c.Digest(), s.pbm.authority.running.Creation.ContainerID, r.Project, r.Zone, r.InstanceID, r.ManifestSHA256, a.desired.SHA256(), r.ExpiresAt}
 	if p.Request != expected {
-		return errInitialization
+		return "request"
 	}
 	observed, err := s.pbm.ObserveStorage(ctx, a.desired)
-	if err != nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
-		return errInitialization
+	if err != nil {
+		return accessContextStage(ctx, "storage-observe")
+	}
+	if err := s.recovery.Verify(ctx, time.Now().UTC()); err != nil {
+		return accessContextStage(ctx, backupRecoveryStage(err))
 	}
 	var receipt PBMStorageReceipt
-	if json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !backupStorageMatches(receipt, observed, c.Digest(), a.desired) || receipt.ContainerID != expected.ContainerID || observed.ConfigID != p.StorageConfigID || observed.DocumentSHA256 != p.StorageDocumentSHA256 || observed.Epoch != p.StorageEpoch || !validBackupPermit(p, time.Now().UTC()) {
-		return errInitialization
+	if json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !backupStorageMatches(receipt, observed, c.Digest(), a.desired) || receipt.ContainerID != expected.ContainerID {
+		return "storage-receipt"
+	}
+	if observed.ConfigID != p.StorageConfigID || observed.DocumentSHA256 != p.StorageDocumentSHA256 || observed.Epoch != p.StorageEpoch {
+		return "storage-permit"
+	}
+	if !validBackupPermit(p, time.Now().UTC()) {
+		return "permit-after-observe"
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return a.recordsCurrent(ctx)
+	if a.recordsCurrent(ctx) != nil {
+		return accessContextStage(ctx, "records")
+	}
+	return ""
+}
+
+// backupRecoveryStage names which part of the staged-input recheck failed.
+func backupRecoveryStage(err error) string {
+	switch {
+	case errors.Is(err, errHostIdentity):
+		return "recovery-identity"
+	case errors.Is(err, errControllerOwnership):
+		return "recovery-ownership"
+	case errors.Is(err, errMongoKernel):
+		return "recovery-kernel"
+	}
+	return "recovery-inputs"
 }
 
 // Caller holds claim.mu. This deliberately checks original custody without
@@ -118,7 +197,15 @@ func (a *hostBackupAuthority) write(ctx context.Context, name string, value any)
 	return nil
 }
 func (a *hostBackupAuthority) BeforeBackupCommand(ctx context.Context, intent hostmongo.BackupCommandIntent) error {
-	if a == nil || a.intent != nil || a.check(ctx) != nil || a.checkAvailability(ctx) != nil || len(a.records["pbm.backup.protection.json"].data) == 0 || !validBackupCommandIntent(intent, a.desired, time.Now().UTC()) {
+	if a == nil || a.intent != nil || a.check(ctx) != nil {
+		return errInitialization
+	}
+	if a.checkAvailability(ctx) != nil {
+		a.stage = accessContextStage(ctx, "availability")
+		return errInitialization
+	}
+	if len(a.records["pbm.backup.protection.json"].data) == 0 || !validBackupCommandIntent(intent, a.desired, time.Now().UTC()) {
+		a.stage = "intent"
 		return errInitialization
 	}
 	copy := intent
@@ -138,6 +225,9 @@ func (a *hostBackupAuthority) RevalidateBackupCommand(ctx context.Context, inten
 	}
 	if !a.dispatchAdmitted {
 		if a.checkAvailability(ctx) != nil {
+			if a.stage == "" {
+				a.stage = accessContextStage(ctx, "availability")
+			}
 			return errInitialization
 		}
 		a.dispatchAdmitted = true

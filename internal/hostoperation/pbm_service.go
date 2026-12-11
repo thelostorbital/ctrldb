@@ -44,7 +44,9 @@ func (s *StartedPBM) revalidateWithStage(ctx context.Context) (stage string, err
 		return stage, errPBMInputs
 	}
 	stage = "inspection"
+	inspected := time.Now()
 	r, err := s.started.InspectRunning(ctx)
+	phaseSince(ctx, "pbm-inspect", inspected)
 	if err != nil {
 		return stage, errEngineInstall
 	}

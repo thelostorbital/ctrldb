@@ -197,8 +197,11 @@ func TestBackupDispatchNamesItsFailedCheck(t *testing.T) {
 			t.Fatal("stage not loggable", stage)
 		}
 	}
-	staged := backupStageError{"ca"}
+	staged := backupStageError{"ca", "check-observe=1x20012ms"}
 	if BackupFailedStage(staged) != "ca" || BackupFailedStage(errInitialization) != "" || !errors.Is(staged, errInitialization) || staged.Error() != errInitialization.Error() {
 		t.Fatal("stage error does not keep the initialization refusal")
+	}
+	if BackupFailedTiming(staged) != "check-observe=1x20012ms" || BackupFailedTiming(errInitialization) != "" || strings.Contains(staged.Error(), "ms") {
+		t.Fatal("stage error timing", BackupFailedTiming(staged))
 	}
 }

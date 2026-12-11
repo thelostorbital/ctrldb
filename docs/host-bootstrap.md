@@ -314,7 +314,10 @@ The host checks its independently pinned controller key, original running PBM
 process, claim, protected inputs and storage readback at each mutation gate.
 The dispatch, including those checks before and after the PBM command, must
 finish within 60 seconds; the controller issues the permit only when it leaves
-the host at least 90 seconds.
+the host at least 90 seconds. When a dispatch fails, the host log names the
+failed check and, for each timed check part (claim identity, engine
+revalidation, storage read and so on), how many times it ran and its total
+milliseconds; it contains no provider or database text.
 Before dispatch, bounded majority reads reject existing PBM operation locks
 except the exact current single-member PITR worker. Stale or foreign locks
 are refused and never removed. These observations require continuous exclusive

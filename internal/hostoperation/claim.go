@@ -214,11 +214,17 @@ func (c *Claim) check(ctx context.Context, now time.Time) error {
 		return errControllerOwnership
 	}
 	if c.nativeKernelChecked {
-		if _, err := CheckMongoKernel(ctx); err != nil {
+		started := time.Now()
+		_, err := CheckMongoKernel(ctx)
+		phaseSince(ctx, "claim-kernel", started)
+		if err != nil {
 			return err
 		}
 	}
-	if err := c.checkOwnership(ctx); err != nil {
+	started := time.Now()
+	err := c.checkOwnership(ctx)
+	phaseSince(ctx, "claim-ownership", started)
+	if err != nil {
 		return err
 	}
 	target, err := c.root.Readlink("bin")
@@ -231,7 +237,10 @@ func (c *Claim) check(ctx context.Context, now time.Time) error {
 	// erase evidence of an action that was already dispatched.
 	identityCtx, cancel := context.WithDeadline(ctx, c.record.Request.ExpiresAt)
 	defer cancel()
-	if verifyHostIdentity(identityCtx, c.metadata, c.record.Request) != nil {
+	started = time.Now()
+	err = verifyHostIdentity(identityCtx, c.metadata, c.record.Request)
+	phaseSince(ctx, "claim-identity", started)
+	if err != nil {
 		return errHostIdentity
 	}
 	if len(c.record.Admission) != 0 && !c.controllerAllows(time.Now().UTC()) {

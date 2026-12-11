@@ -15,6 +15,7 @@ import (
 // This does not authorize DNS changes, grant application access or replace the
 // controller's exact VPC/subnet/firewall and provider disk-incarnation checks.
 func verifyMongoNetwork(ctx context.Context, client *http.Client, request Request, address netip.Addr) error {
+	defer phaseSince(ctx, "mongo-network", time.Now())
 	if ctx == nil || client == nil || !address.Is4() || !address.IsPrivate() || ctx.Err() != nil {
 		return errHostIdentity
 	}

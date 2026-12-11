@@ -18,8 +18,9 @@ import (
 // public callback authority. It consumes one attempt and preserves all records
 // on failure. A successful dispatch does not certify backup completion.
 func (s *InitializedHost) DispatchBackup(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMBackupProtection) (hostmongo.BackupDispatchReceipt, error) {
+	var timer *phaseTimer
 	fail := func(stage string) (hostmongo.BackupDispatchReceipt, error) {
-		return hostmongo.BackupDispatchReceipt{}, backupStageError{stage}
+		return hostmongo.BackupDispatchReceipt{}, backupStageError{stage, timer.String()}
 	}
 	if s == nil || ctx == nil || ctx.Err() != nil || permit == nil {
 		return fail("state")
@@ -34,6 +35,7 @@ func (s *InitializedHost) DispatchBackup(ctx context.Context, desired host.PBMSt
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.claim.record.Request.ExpiresAt)
 	defer cancel()
+	ctx, timer = withPhaseTimer(ctx)
 	authority := &hostBackupAuthority{host: s, desired: desired, permit: permit, records: map[string]jobEvidence{}}
 	if stage := authority.checkStage(ctx); stage != "" {
 		return fail("check-" + stage)
@@ -56,21 +58,22 @@ func (s *InitializedHost) DispatchBackup(ctx context.Context, desired host.PBMSt
 		if authority.stage != "" {
 			stage += "-" + authority.stage
 		}
-		return receipt, backupStageError{accessContextStage(ctx, stage)}
+		return receipt, backupStageError{accessContextStage(ctx, stage), timer.String()}
 	}
 	if authority.result == nil || *authority.result != receipt {
-		return receipt, backupStageError{"result"}
+		return receipt, backupStageError{"result", timer.String()}
 	}
 	if stage := authority.checkStage(ctx); stage != "" {
-		return receipt, backupStageError{"final-check-" + stage}
+		return receipt, backupStageError{"final-check-" + stage, timer.String()}
 	}
 	return receipt, nil
 }
 
 // backupStageError names the fixed check at which a backup dispatch stopped,
 // so the host log can say which (live attempts 118 and 119 stopped before
-// any backup record with no reason). It carries no database or provider text.
-type backupStageError struct{ stage string }
+// any backup record with no reason), and the time each timed check used
+// (see phaseTimer). It carries no database or provider text.
+type backupStageError struct{ stage, timing string }
 
 func (e backupStageError) Error() string        { return errInitialization.Error() }
 func (e backupStageError) Is(target error) bool { return target == errInitialization }
@@ -81,6 +84,16 @@ func BackupFailedStage(err error) string {
 	var e backupStageError
 	if errors.As(err, &e) {
 		return e.stage
+	}
+	return ""
+}
+
+// BackupFailedTiming returns the phase timing summary of a failed backup
+// dispatch, or "" for any other error.
+func BackupFailedTiming(err error) string {
+	var e backupStageError
+	if errors.As(err, &e) {
+		return e.timing
 	}
 	return ""
 }
@@ -130,11 +143,16 @@ func (a *hostBackupAuthority) checkStage(ctx context.Context) string {
 	if p.Request != expected {
 		return "request"
 	}
+	started := time.Now()
 	observed, err := s.pbm.ObserveStorage(ctx, a.desired)
+	phaseSince(ctx, "check-observe", started)
 	if err != nil {
 		return accessContextStage(ctx, "storage-observe")
 	}
-	if err := s.recovery.Verify(ctx, time.Now().UTC()); err != nil {
+	started = time.Now()
+	err = s.recovery.Verify(ctx, time.Now().UTC())
+	phaseSince(ctx, "check-recovery", started)
+	if err != nil {
 		return accessContextStage(ctx, backupRecoveryStage(err))
 	}
 	var receipt PBMStorageReceipt
@@ -149,6 +167,7 @@ func (a *hostBackupAuthority) checkStage(ctx context.Context) string {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer phaseSince(ctx, "check-records", time.Now())
 	if a.recordsCurrent(ctx) != nil {
 		return accessContextStage(ctx, "records")
 	}
@@ -277,6 +296,7 @@ func (a *pbmServiceAuthority) consumeBackupAttempt() bool {
 }
 
 func (a *hostBackupAuthority) checkAvailability(ctx context.Context) error {
+	defer phaseSince(ctx, "availability", time.Now())
 	c := a.host.claim
 	c.mu.Lock()
 	ca, err := readPBMCA(c.root)

@@ -211,16 +211,24 @@ func (r *EngineObservation) revalidateLocked(ctx context.Context, checkAPI bool)
 	defer cancel()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer phaseSince(ctx, "engine-revalidate", time.Now())
 	if len(r.imageResult) > 0 && verifyEngineRecord(c.root, "engine.images.result.json", r.imageResult, r.imageIdentity) != nil {
 		return errEngineInstall
 	}
 	if len(r.record) > 0 && verifyEngineRecord(c.root, "engine.observe.result.json", r.record, r.identity) != nil {
 		return errEngineInstall
 	}
-	if r.installed.verifyStartedLocked(ctx, r.running) != nil || r.processes.Revalidate(ctx) != nil || r.volume.Revalidate(ctx) != nil || r.sockets.check(ctx, hostpeer.Read, false) != nil || (checkAPI && r.client.VerifyConfiguration(ctx, r.installed.state.staged.files) != nil) || r.processes.Revalidate(ctx) != nil || r.volume.Revalidate(ctx) != nil {
+	timed := func(name string, check func() error) error {
+		defer phaseSince(ctx, name, time.Now())
+		return check()
+	}
+	started := func() error { return r.installed.verifyStartedLocked(ctx, r.running) }
+	processes := func() error { return r.processes.Revalidate(ctx) }
+	volume := func() error { return r.volume.Revalidate(ctx) }
+	if timed("engine-started", started) != nil || timed("engine-processes", processes) != nil || timed("engine-volume", volume) != nil || timed("engine-sockets", func() error { return r.sockets.check(ctx, hostpeer.Read, false) }) != nil || (checkAPI && r.client.VerifyConfiguration(ctx, r.installed.state.staged.files) != nil) || timed("engine-processes", processes) != nil || timed("engine-volume", volume) != nil {
 		return errEngineInstall
 	}
-	return r.installed.verifyStartedLocked(ctx, r.running)
+	return timed("engine-started", started)
 }
 func (r *EngineObservation) Close() {
 	if r == nil {

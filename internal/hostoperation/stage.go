@@ -351,6 +351,7 @@ func (s *StagedInputs) verifyLocked(ctx context.Context, now time.Time) error {
 	if err := s.claim.check(ctx, now); err != nil {
 		return err
 	}
+	defer phaseSince(ctx, "inputs-files", time.Now())
 	for _, dir := range s.directories {
 		info, err := s.claim.root.Lstat(dir.name)
 		uid, gid, ownerErr := hostfs.Owner(dir.file)

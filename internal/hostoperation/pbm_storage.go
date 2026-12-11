@@ -34,9 +34,13 @@ func (s *StartedPBM) ObserveStorage(ctx context.Context, desired host.PBMStorage
 	ctx, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
 	check := func() error {
-		if s.Revalidate(ctx) != nil {
+		started := time.Now()
+		err := s.Revalidate(ctx)
+		phaseSince(ctx, "observe-pbm-revalidate", started)
+		if err != nil {
 			return errEngineInstall
 		}
+		defer phaseSince(ctx, "observe-pbm-current", time.Now())
 		return a.withCurrent(ctx, func(c *Claim) error { return a.verifyRecordsLocked() })
 	}
 	if check() != nil {
@@ -53,7 +57,9 @@ func (s *StartedPBM) ObserveStorage(ctx context.Context, desired host.PBMStorage
 	if err != nil {
 		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
 	}
+	started := time.Now()
 	observed, err := hostmongo.ObservePBMStorage(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, s.inputs.password, desired)
+	phaseSince(ctx, "observe-read", started)
 	if err != nil || check() != nil || ctx.Err() != nil {
 		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
 	}

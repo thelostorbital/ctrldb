@@ -120,6 +120,9 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 				}
 				if stage := BackupFailedStage(err); accessFailedStage.MatchString(stage) {
 					reason += " at " + stage
+					if timing := BackupFailedTiming(err); phaseTimingPattern.MatchString(timing) {
+						reason += " (" + timing + ")"
+					}
 				}
 				c.ended(reason)
 			}
@@ -190,7 +193,7 @@ func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte
 	case "backup":
 		permit, err := VerifyPBMBackupPermit(key, frame.Document, frame.Signature, time.Now().UTC())
 		if err != nil {
-			return nil, backupStageError{"permit-verify"}
+			return nil, backupStageError{stage: "permit-verify"}
 		}
 		return state.DispatchBackup(c.ctx, storage, permit)
 	default:

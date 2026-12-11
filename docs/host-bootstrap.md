@@ -424,6 +424,12 @@ chunks remain pending; gaps, conflicting chunks and changed evidence fail.
 This checks indexed metadata only. Stored bytes, continuing PITR coverage,
 scheduled execution and live restore acceptance still require verification.
 
+PBM writes an `error` field on every backup and replica-set state change,
+empty on success. Completed-backup metadata may carry it at either level only
+as an empty string. Any message or non-string value refuses the backup. In
+live attempt 130, the completion read refused a successful backup because
+this field was not accepted.
+
 After recording backup completion, the controller channel also polls the native
 PITR observer every five seconds for up to 15 minutes, capped by the original
 ownership deadline. Pending and covering-chunk reports share the ordered backup

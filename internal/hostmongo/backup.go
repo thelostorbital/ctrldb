@@ -167,6 +167,22 @@ func parseBackupSnapshot(raw, hello bson.Raw, id Identity, desired host.PBMStora
 	return parseBackupSnapshotFrom(raw, hello, id, id.MemberDNS+":27017", desired, want, now)
 }
 
+// emptyPBMError returns 1 for an empty "error" field, 0 for none and -1 for a
+// message or non-string. PBM v2.15.0 sets "error" on every backup and
+// replica-set state change (pbm/backup/query.go changeBackupState and
+// ChangeRSState), empty on success. Live attempt 130: a completed backup
+// carried error "" at both levels and the completion read refused it.
+func emptyPBMError(doc map[string]bson.RawValue) int {
+	value, present := doc["error"]
+	switch {
+	case !present:
+		return 0
+	case textIs(value, ""):
+		return 1
+	}
+	return -1
+}
+
 // parseBackupSnapshotFrom checks a backup written by member node; on the
 // source that is the observing member itself.
 func parseBackupSnapshotFrom(raw, hello bson.Raw, id Identity, node string, desired host.PBMStorageConfiguration, want BackupIdentity, now time.Time) (BackupSnapshot, error) {
@@ -195,8 +211,9 @@ func parseBackupSnapshotFrom(raw, hello bson.Raw, id Identity, node string, desi
 	if err != nil || len(items) != 1 {
 		return fail()
 	}
-	backup, err := subdocument(items[0], "_id name opid type compression status start_ts last_transition_ts first_write_ts last_write_ts size pbm_version mongodb_version fcv store replsets")
-	if err != nil || len(backup) != 16 || !textIs(backup["name"], want.Name) || !textIs(backup["opid"], want.OperationID) || !textIs(backup["type"], "logical") || !textIs(backup["compression"], "s2") || !textIs(backup["status"], "done") || !textIs(backup["pbm_version"], pbmVersion) || !textIs(backup["mongodb_version"], mongoVersion) || !textIs(backup["fcv"], "8.0") {
+	backup, err := subdocument(items[0], "_id name opid type compression status start_ts last_transition_ts first_write_ts last_write_ts size pbm_version mongodb_version fcv store replsets error")
+	backupError := emptyPBMError(backup)
+	if err != nil || backupError < 0 || len(backup) != 16+backupError || !textIs(backup["name"], want.Name) || !textIs(backup["opid"], want.OperationID) || !textIs(backup["type"], "logical") || !textIs(backup["compression"], "s2") || !textIs(backup["status"], "done") || !textIs(backup["pbm_version"], pbmVersion) || !textIs(backup["mongodb_version"], mongoVersion) || !textIs(backup["fcv"], "8.0") {
 		return fail()
 	}
 	oid, ok := backup["_id"].ObjectIDOK()
@@ -225,8 +242,9 @@ func parseBackupSnapshotFrom(raw, hello bson.Raw, id Identity, node string, desi
 	if err != nil || len(members) != 1 {
 		return fail()
 	}
-	member, err := subdocument(members[0], "name node status start_ts last_transition_ts first_write_ts last_write_ts")
-	if err != nil || len(member) != 7 || !textIs(member["name"], id.ReplicaSet) || !textIs(member["node"], node) || !textIs(member["status"], "done") {
+	member, err := subdocument(members[0], "name node status start_ts last_transition_ts first_write_ts last_write_ts error")
+	memberError := emptyPBMError(member)
+	if err != nil || memberError < 0 || len(member) != 7+memberError || !textIs(member["name"], id.ReplicaSet) || !textIs(member["node"], node) || !textIs(member["status"], "done") {
 		return fail()
 	}
 	rsStart, rsStartOK := member["start_ts"].Int64OK()

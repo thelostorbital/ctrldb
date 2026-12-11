@@ -17,7 +17,7 @@ func TestBackupProgressRejectsDriftWithoutClaimingCompletion(t *testing.T) {
 	base := bson.D{}
 	for _, e := range complete {
 		switch e.Key {
-		case "start_ts", "last_transition_ts", "first_write_ts", "last_write_ts", "size", "replsets":
+		case "start_ts", "last_transition_ts", "first_write_ts", "last_write_ts", "size", "replsets", "error":
 			continue
 		}
 		base = append(base, e)

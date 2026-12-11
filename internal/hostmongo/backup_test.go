@@ -27,8 +27,8 @@ func backupFixture(t *testing.T) (host.PBMStorageConfiguration, BackupIdentity, 
 	}
 	gcs := storage.Lookup("storage", "gcs").Document()
 	first, last := bson.Timestamp{T: uint32(now.Unix() - 30), I: 1}, bson.Timestamp{T: uint32(now.Unix() - 10), I: 1}
-	member := bson.D{{Key: "name", Value: id.ReplicaSet}, {Key: "node", Value: id.MemberDNS + ":27017"}, {Key: "status", Value: "done"}, {Key: "start_ts", Value: now.Unix() - 39}, {Key: "last_transition_ts", Value: now.Unix() - 5}, {Key: "first_write_ts", Value: first}, {Key: "last_write_ts", Value: last}}
-	doc := bson.D{{Key: "_id", Value: bson.NewObjectID()}, {Key: "name", Value: want.Name}, {Key: "opid", Value: want.OperationID}, {Key: "type", Value: "logical"}, {Key: "compression", Value: "s2"}, {Key: "status", Value: "done"}, {Key: "start_ts", Value: now.Unix() - 40}, {Key: "last_transition_ts", Value: now.Unix() - 4}, {Key: "first_write_ts", Value: first}, {Key: "last_write_ts", Value: last}, {Key: "size", Value: int64(4096)}, {Key: "pbm_version", Value: pbmVersion}, {Key: "mongodb_version", Value: mongoVersion}, {Key: "fcv", Value: "8.0"}, {Key: "store", Value: bson.D{{Key: "type", Value: "gcs"}, {Key: "gcs", Value: bson.D{{Key: "bucket", Value: gcs.Lookup("bucket").StringValue()}, {Key: "prefix", Value: gcs.Lookup("prefix").StringValue()}}}}}, {Key: "replsets", Value: bson.A{member}}}
+	member := bson.D{{Key: "name", Value: id.ReplicaSet}, {Key: "node", Value: id.MemberDNS + ":27017"}, {Key: "status", Value: "done"}, {Key: "start_ts", Value: now.Unix() - 39}, {Key: "last_transition_ts", Value: now.Unix() - 5}, {Key: "first_write_ts", Value: first}, {Key: "last_write_ts", Value: last}, {Key: "error", Value: ""}}
+	doc := bson.D{{Key: "_id", Value: bson.NewObjectID()}, {Key: "name", Value: want.Name}, {Key: "opid", Value: want.OperationID}, {Key: "type", Value: "logical"}, {Key: "compression", Value: "s2"}, {Key: "status", Value: "done"}, {Key: "start_ts", Value: now.Unix() - 40}, {Key: "last_transition_ts", Value: now.Unix() - 4}, {Key: "first_write_ts", Value: first}, {Key: "last_write_ts", Value: last}, {Key: "size", Value: int64(4096)}, {Key: "pbm_version", Value: pbmVersion}, {Key: "mongodb_version", Value: mongoVersion}, {Key: "fcv", Value: "8.0"}, {Key: "store", Value: bson.D{{Key: "type", Value: "gcs"}, {Key: "gcs", Value: bson.D{{Key: "bucket", Value: gcs.Lookup("bucket").StringValue()}, {Key: "prefix", Value: gcs.Lookup("prefix").StringValue()}}}}}, {Key: "replsets", Value: bson.A{member}}, {Key: "error", Value: ""}}
 	return desired, want, doc, hello, id, now
 }
 func backupReply(docs ...bson.D) bson.D {
@@ -40,7 +40,27 @@ func TestBackupCompletionRejectsUntrustedMetadata(t *testing.T) {
 	if err != nil || got.Name != want.Name || got.OperationID != want.OperationID || got.Size != 4096 || len(got.MetadataSHA256) != 64 {
 		t.Fatal("valid completion metadata rejected", err)
 	}
-	for _, fault := range []string{"pending", "error", "foreign name", "foreign opid", "physical", "profile", "partial", "wrong bucket", "credentials", "extra member", "foreign node", "member pending", "member clock", "future", "zero size", "wrong size type", "version", "duplicate", "unknown", "empty", "extra", "cursor", "namespace", "clock regression"} {
+	// PBM sets an empty error on each state change; a record without it is
+	// also complete.
+	withoutError := func(d bson.D) bson.D {
+		kept := bson.D{}
+		for _, e := range d {
+			if e.Key != "error" {
+				kept = append(kept, e)
+			}
+		}
+		return kept
+	}
+	withoutErrors := withoutError(doc)
+	for i, e := range withoutErrors {
+		if e.Key == "replsets" {
+			withoutErrors[i].Value = bson.A{withoutError(e.Value.(bson.A)[0].(bson.D))}
+		}
+	}
+	if _, err := parseBackupSnapshot(rawBSON(t, backupReply(withoutErrors)), rawBSON(t, hello), id, desired, want, now); err != nil {
+		t.Fatal("completion without error fields rejected", err)
+	}
+	for _, fault := range []string{"pending", "error", "error type", "member error", "foreign name", "foreign opid", "physical", "profile", "partial", "wrong bucket", "credentials", "extra member", "foreign node", "member pending", "member clock", "future", "zero size", "wrong size type", "version", "duplicate", "unknown", "empty", "extra", "cursor", "namespace", "clock regression"} {
 		t.Run(fault, func(t *testing.T) {
 			d := append(bson.D(nil), doc...)
 			switch fault {
@@ -48,6 +68,8 @@ func TestBackupCompletionRejectsUntrustedMetadata(t *testing.T) {
 				d = setField(d, "status", "running")
 			case "error":
 				d = setField(d, "error", "synthetic-secret-do-not-return")
+			case "error type":
+				d = setField(d, "error", false)
 			case "foreign name":
 				d = setField(d, "name", "other")
 			case "foreign opid":
@@ -76,7 +98,7 @@ func TestBackupCompletionRejectsUntrustedMetadata(t *testing.T) {
 				d = setField(d, "unknown", true)
 			case "clock regression":
 				d = setField(d, "first_write_ts", bson.Timestamp{T: uint32(now.Unix()), I: 1})
-			case "extra member", "foreign node", "member pending", "member clock":
+			case "extra member", "foreign node", "member pending", "member clock", "member error":
 				var rs bson.D
 				for _, e := range d {
 					if e.Key == "replsets" {
@@ -90,6 +112,8 @@ func TestBackupCompletionRejectsUntrustedMetadata(t *testing.T) {
 					rs = setField(rs, "status", "running")
 				case "member clock":
 					rs = setField(rs, "last_transition_ts", now.Unix())
+				case "member error":
+					rs = setField(rs, "error", "synthetic member failure")
 				}
 				members := bson.A{rs}
 				if fault == "extra member" {

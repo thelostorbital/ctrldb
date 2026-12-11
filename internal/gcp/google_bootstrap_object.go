@@ -120,14 +120,41 @@ func (r *googleIdentityReader) bootstrapObjectService(ctx context.Context, t boo
 	return storage.NewService(ctx, option.WithHTTPClient(client), option.WithEndpoint("https://storage.googleapis.com/storage/v1/"), option.WithLogger(logger))
 }
 
-// insertBootstrapObject dispatches one create-only multipart upload of the
-// exact executable and returns the response's field projection. It never
-// retries; an unknown outcome is investigated from the journal.
+// bootstrapObjectAttemptTimeout bounds one upload attempt. Live uploads of the
+// executable took 1.8 to 18 seconds in attempts 118 to 126 (11 Dec 2026); in
+// attempt 127 one upload stalled for 271 seconds, while every other provider
+// call kept working, until the stage window closed and the apply stopped.
+var bootstrapObjectAttemptTimeout = 90 * time.Second
+
+// bootstrapObjectAttempts is how many uploads one insert may send.
+const bootstrapObjectAttempts = 3
+
+// insertBootstrapObject uploads the exact executable create-only and returns
+// the stored object's field projection. An attempt that its own time limit
+// ends is sent again, at most bootstrapObjectAttempts times in all, while the
+// caller's context lasts. Resending cannot create a second or different
+// object: the name is the executable's SHA-256, every upload requires that no
+// object exists (ifGenerationMatch=0), and an existing object is adopted only
+// when its size and both checksums equal the reviewed executable's. Any other
+// failure stops; an unknown outcome is investigated from the journal.
 func (r *googleIdentityReader) insertBootstrapObject(ctx context.Context, t bootstrapObjectTarget, executable []byte) ([]byte, error) {
 	sum := sha256.Sum256(executable)
 	if int64(len(executable)) != t.Size || hex.EncodeToString(sum[:]) != t.SHA256 {
 		return nil, errBootstrapObject
 	}
+	for attempt := 1; ; attempt++ {
+		bounded, cancel := context.WithTimeout(ctx, bootstrapObjectAttemptTimeout)
+		raw, err := r.insertBootstrapObjectOnce(bounded, t, executable)
+		stalled := errors.Is(bounded.Err(), context.DeadlineExceeded)
+		cancel()
+		if err == nil || !stalled || ctx.Err() != nil || attempt == bootstrapObjectAttempts {
+			return raw, err
+		}
+	}
+}
+
+// insertBootstrapObjectOnce sends one create-only multipart upload.
+func (r *googleIdentityReader) insertBootstrapObjectOnce(ctx context.Context, t bootstrapObjectTarget, executable []byte) ([]byte, error) {
 	defer r.closeIdle()
 	transport := &googleBootstrapObjectUploadHTTP{base: r.base, target: t}
 	api, err := r.bootstrapObjectService(ctx, t, transport, 15*time.Minute)

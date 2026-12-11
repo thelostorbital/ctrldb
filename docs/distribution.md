@@ -268,7 +268,9 @@ For interrupted operations, follow [the recovery precautions](commands.md#cleanu
 
 Replacing the binary does not roll back anything in Google Cloud:
 
-- Provider changes are dispatched once and never replayed. An older binary
+- Provider changes are dispatched once and never replayed, except that the
+  create-only, content-addressed bootstrap executable upload is resent after an
+  attempt stalls (see [host bootstrap](host-bootstrap.md)). An older binary
   cannot undo them, and an unknown outcome stays unresolved until fresh
   provider evidence shows what happened.
 - There is no command to resume or take over an interrupted operation. Preserve

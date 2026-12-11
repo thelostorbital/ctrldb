@@ -68,6 +68,15 @@ release, through `sudo`; they call `mkfs.xfs`, `wipefs`, `udevadm`, `mount` and
 `systemctl` with fixed arguments and use XFS kernel calls to grow the
 filesystem.
 
+The controller uploads that object create-only. One upload attempt may take at
+most 90 seconds (live uploads took 2 to 18 seconds); an attempt that reaches
+this limit is sent again, at most three attempts in all, within the stage's
+own deadline. Resending cannot store a second or different object: the name is
+the executable's SHA-256, every upload requires that no object exists, and an
+object that an earlier stalled attempt stored is adopted only when its size,
+CRC32C and MD5 equal the reviewed executable's. Any other upload failure stops
+the apply.
+
 - **Installation (no CtrlDB file exists yet):** a fixed `/bin/sh` loader, then
   `ctrldb-bootstrap install`. Pinning: the controller uploads `ctrldb-bootstrap`
   over stdin. The loader reads exactly its size into a private file in a new

@@ -34,10 +34,19 @@ type SignedPBMBackupProtection struct {
 	evidence  []byte
 }
 
+// PBMBackupPermitLifetime is the longest a backup permit may outlive its
+// custody observation. The controller must still issue it within 20 seconds
+// and dispatch it within 30 seconds of that observation; this bound covers
+// the host's run, whose PBM command alone may take 30 seconds and which
+// rechecks the permit after it. Live attempt 118 (11 Dec 2026) spent about
+// 13 seconds on the custody reads, so a permit ending 30 seconds after the
+// observation expired one second before the host's final check.
+const PBMBackupPermitLifetime = 2 * time.Minute
+
 func validBackupPermit(p PBMBackupPermit, now time.Time) bool {
 	id, err := hex.DecodeString(p.StorageConfigID)
 	storage := PBMStorageProtectionPermit{"HostPBMStorageProtectionV1", p.Request, p.ProtectionSHA256, p.ObservedAt, p.ValidUntil}
-	return p.Schema == "HostPBMBackupProtectionV1" && validStoragePermit(storage, now) && !p.ValidUntil.After(p.ObservedAt.Add(30*time.Second)) && hashPattern.MatchString(p.BudgetSHA256) && err == nil && len(id) == 12 && p.StorageConfigID != "000000000000000000000000" && hex.EncodeToString(id) == p.StorageConfigID && hashPattern.MatchString(p.StorageDocumentSHA256) && p.StorageEpoch.Seconds > 0
+	return p.Schema == "HostPBMBackupProtectionV1" && validStoragePermit(storage, now) && !p.ValidUntil.After(p.ObservedAt.Add(PBMBackupPermitLifetime)) && hashPattern.MatchString(p.BudgetSHA256) && err == nil && len(id) == 12 && p.StorageConfigID != "000000000000000000000000" && hex.EncodeToString(id) == p.StorageConfigID && hashPattern.MatchString(p.StorageDocumentSHA256) && p.StorageEpoch.Seconds > 0
 }
 func VerifyPBMBackupPermit(trustedKey, document, signature []byte, now time.Time) (*SignedPBMBackupProtection, error) {
 	if len(trustedKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize || len(document) == 0 || len(document) > 4096 || !ed25519.Verify(ed25519.PublicKey(trustedKey), document, signature) {

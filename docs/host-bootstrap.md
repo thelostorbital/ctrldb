@@ -307,7 +307,8 @@ completion, cleanup safety or restoration proof. No live dispatch is claimed.
 
 `InitializedHost.DispatchBackup` now supplies the concrete host authority for
 that adapter. A distinct, canonical Ed25519-signed backup permit expires within
-30 seconds and binds the original claim/container/manifest, exact storage
+two minutes of its custody observation (the controller issues it within 20
+seconds and dispatches it within 30 seconds of that observation) and binds the original claim/container/manifest, exact storage
 configuration ID/content/epoch, and controller protection and budget evidence.
 The host checks its independently pinned controller key, original running PBM
 process, claim, protected inputs and storage readback at each mutation gate.

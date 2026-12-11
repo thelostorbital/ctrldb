@@ -35,12 +35,17 @@ const accessPermitLifetime = 5 * time.Minute
 // its midpoint. Issuing waits for a renewed window instead.
 const accessPermitMinimumRun = 3*time.Minute + 30*time.Second
 
-// accessPermitCoversRun reports whether a permit valid until valid leaves the
-// host its run from now. window is the renewable admission window (evidence
-// lifetime bounded by the lock lease); a window too short to ever cover the
-// full run requires three quarters of it, so a renewed window still issues.
-func accessPermitCoversRun(valid, now time.Time, window time.Duration) bool {
-	return !valid.Before(now.Add(min(accessPermitMinimumRun, window*3/4)))
+// backupPermitMinimumRun is the least time a backup permit must leave the
+// host when issued: its PBM command may take 30 seconds, plus the storage,
+// recovery and ownership checks before and after it.
+const backupPermitMinimumRun = 75 * time.Second
+
+// permitCoversRun reports whether a permit valid until valid leaves the host
+// run from now. window is the renewable admission window (evidence lifetime
+// bounded by the lock lease); a window too short to ever cover the full run
+// requires three quarters of it, so a renewed window still issues.
+func permitCoversRun(valid, now time.Time, window, run time.Duration) bool {
+	return !valid.Before(now.Add(min(run, window*3/4)))
 }
 
 func accessPermitValidUntil(observedAt, until, expires time.Time) time.Time {

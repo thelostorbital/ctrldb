@@ -18,7 +18,7 @@ import (
 
 func TestBackupPermitPurposeFreshnessAndOriginalStorage(t *testing.T) {
 	pub, key, storage, now := storagePermitFixture(t)
-	base := PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: storage.Request, StorageConfigID: strings.Repeat("1", 24), StorageDocumentSHA256: strings.Repeat("b", 64), StorageEpoch: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}, ProtectionSHA256: storage.ProtectionSHA256, BudgetSHA256: strings.Repeat("c", 64), ObservedAt: now, ValidUntil: now.Add(30 * time.Second)}
+	base := PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: storage.Request, StorageConfigID: strings.Repeat("1", 24), StorageDocumentSHA256: strings.Repeat("b", 64), StorageEpoch: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}, ProtectionSHA256: storage.ProtectionSHA256, BudgetSHA256: strings.Repeat("c", 64), ObservedAt: now, ValidUntil: now.Add(PBMBackupPermitLifetime)}
 	for _, fault := range []string{"none", "purpose", "budget", "storage ID", "storage hash", "epoch", "future", "expired", "long window", "wrong key", "signature", "unknown", "duplicate", "whitespace"} {
 		t.Run(fault, func(t *testing.T) {
 			permit, at := base, now
@@ -38,7 +38,7 @@ func TestBackupPermitPurposeFreshnessAndOriginalStorage(t *testing.T) {
 			case "expired":
 				at = permit.ValidUntil
 			case "long window":
-				permit.ValidUntil = now.Add(31 * time.Second)
+				permit.ValidUntil = now.Add(PBMBackupPermitLifetime + time.Second)
 			}
 			raw, err := json.Marshal(permit)
 			if err != nil {

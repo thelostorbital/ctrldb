@@ -827,7 +827,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 			return nil, hostoperation.ErrProtectionPending
 		}
 		valid := accessPermitValidUntil(s.granted.observedAt, until, request.ExpiresAt)
-		if !accessPermitCoversRun(valid, now, min(p.owner.store.read.evidenceTTL, control.EnvironmentLockLease)) {
+		if !permitCoversRun(valid, now, min(p.owner.store.read.evidenceTTL, control.EnvironmentLockLease), accessPermitMinimumRun) {
 			return nil, hostoperation.ErrProtectionPending
 		}
 		document, err := json.Marshal(hostoperation.AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.access.SHA256(), ProtectionSHA256: s.granted.digest, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.granted.observedAt, ValidUntil: valid})
@@ -881,11 +881,14 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		if s.custody == nil || now.Before(s.custody.observedAt) || !now.Before(s.custody.observedAt.Add(20*time.Second)) {
 			return nil, hostoperation.ErrProtectionPending
 		}
-		valid := s.custody.observedAt.Add(30 * time.Second)
+		valid := s.custody.observedAt.Add(hostoperation.PBMBackupPermitLifetime)
 		for _, limit := range []time.Time{until, request.ExpiresAt} {
 			if limit.Before(valid) {
 				valid = limit
 			}
+		}
+		if !permitCoversRun(valid, now, min(p.owner.store.read.evidenceTTL, control.EnvironmentLockLease), backupPermitMinimumRun) {
+			return nil, hostoperation.ErrProtectionPending
 		}
 		o := s.receipt.Observed
 		protection, _ := json.Marshal(struct{ Storage, Custody string }{s.storage.SHA256(), s.custody.digest})

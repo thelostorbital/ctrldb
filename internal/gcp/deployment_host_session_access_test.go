@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
@@ -68,7 +69,12 @@ func TestBackupPermitLeavesTheHostItsRun(t *testing.T) {
 	if permitCoversRun(observed.Add(30*time.Second), issued, lease, backupPermitMinimumRun) {
 		t.Fatal("attempt 118 permit accepted")
 	}
-	if backupPermitMinimumRun < 30*time.Second+20*time.Second {
-		t.Fatal("minimum run shorter than the PBM command and its checks")
+	if backupPermitMinimumRun < hostmongo.PBMBackupDispatchWindow+15*time.Second {
+		t.Fatal("minimum run shorter than the host check and its dispatch window")
+	}
+	// Issued at the end of its 20-second window, the permit still leaves the
+	// minimum run.
+	if hostoperation.PBMBackupPermitLifetime-20*time.Second < backupPermitMinimumRun {
+		t.Fatal("permit lifetime cannot leave the minimum run")
 	}
 }

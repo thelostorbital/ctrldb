@@ -36,9 +36,10 @@ const accessPermitLifetime = 5 * time.Minute
 const accessPermitMinimumRun = 3*time.Minute + 30*time.Second
 
 // backupPermitMinimumRun is the least time a backup permit must leave the
-// host when issued: its PBM command may take 30 seconds, plus the storage,
-// recovery and ownership checks before and after it.
-const backupPermitMinimumRun = 75 * time.Second
+// host when issued: the host's full check before dispatch (about 9 seconds
+// on live attempt 120) plus the whole dispatch window, which includes the
+// checks around the PBM command.
+const backupPermitMinimumRun = 90 * time.Second
 
 // permitCoversRun reports whether a permit valid until valid leaves the host
 // run from now. window is the renewable admission window (evidence lifetime

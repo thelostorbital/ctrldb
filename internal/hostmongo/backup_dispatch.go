@@ -46,6 +46,14 @@ type BackupDispatchAuthority interface {
 	RecordBackupCommand(context.Context, BackupDispatchReceipt) error
 }
 
+// PBMBackupDispatchWindow bounds one backup dispatch, including the authority
+// checks it calls: one before the command, one immediately before the insert
+// and two after it, plus an availability probe in each of the first two. On
+// live attempt 120 (11 Dec 2026) each full check took about 8.5 seconds, so
+// the dispatch needed about 40 seconds and a 30-second window expired in its
+// last check after the command was inserted, acknowledged and read back.
+const PBMBackupDispatchWindow = 60 * time.Second
+
 // DispatchPBMBackup inserts one fixed full logical-backup command. It never
 // calls vendor retry, cancellation, resync or cleanup APIs. Caller must retain
 // host/control ownership through independent completion and storage verification.
@@ -60,7 +68,7 @@ func DispatchPBMBackup(ctx context.Context, id Identity, ca []byte, password hos
 	if err != nil {
 		return receipt, errBackupDispatch
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, PBMBackupDispatchWindow)
 	defer cancel()
 	client, err := mongo.Connect(opts)
 	if err != nil {

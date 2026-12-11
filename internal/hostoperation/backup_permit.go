@@ -37,8 +37,9 @@ type SignedPBMBackupProtection struct {
 // PBMBackupPermitLifetime is the longest a backup permit may outlive its
 // custody observation. The controller must still issue it within 20 seconds
 // and dispatch it within 30 seconds of that observation; this bound covers
-// the host's run, whose PBM command alone may take 30 seconds and which
-// rechecks the permit after it. Live attempt 118 (11 Dec 2026) spent about
+// the host's run, a full check followed by a dispatch of up to
+// hostmongo.PBMBackupDispatchWindow, which rechecks the permit after the
+// command. Live attempt 118 (11 Dec 2026) spent about
 // 13 seconds on the custody reads, so a permit ending 30 seconds after the
 // observation expired one second before the host's final check.
 const PBMBackupPermitLifetime = 2 * time.Minute

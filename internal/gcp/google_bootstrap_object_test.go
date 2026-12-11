@@ -19,7 +19,8 @@ import (
 )
 
 // bootstrapUploadFixture answers each upload with the next scripted outcome:
-// "stall" blocks until the attempt's context ends, "ok" stores the object,
+// "stall" reads the whole body and then blocks until the attempt's context
+// ends, "crawl" reads one byte and then blocks, "ok" stores the object,
 // "exists" answers 412, and "fail" answers 403. A stall may still store the
 // object, as Google can complete an upload whose response never arrives.
 func bootstrapUploadFixture(t *testing.T, outcomes []string, stallStores bool) (*googleIdentityReader, bootstrapObjectTarget, []byte, *[]string) {
@@ -73,6 +74,12 @@ func bootstrapUploadFixture(t *testing.T, outcomes []string, stallStores bool) (
 			mu.Unlock()
 			t.Fatal("upload not create-only")
 		}
+		if outcome == "crawl" {
+			mu.Unlock()
+			_, _ = req.Body.Read(make([]byte, 1))
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
 		_, _ = io.Copy(io.Discard, req.Body)
 		switch {
 		case outcome == "stall":
@@ -96,13 +103,18 @@ func bootstrapUploadFixture(t *testing.T, outcomes []string, stallStores bool) (
 	return r, target, executable, seen
 }
 
-// Live attempt 127: one upload of the executable stalled for 271 s. An attempt
+func fastBootstrapUploadLimits(t *testing.T, attempt, check time.Duration) {
+	t.Helper()
+	savedAttempt, savedCheck := bootstrapObjectAttemptTimeout, bootstrapObjectProgressCheck
+	bootstrapObjectAttemptTimeout, bootstrapObjectProgressCheck = attempt, check
+	t.Cleanup(func() { bootstrapObjectAttemptTimeout, bootstrapObjectProgressCheck = savedAttempt, savedCheck })
+}
+
+// Live attempts 127 and 128: uploads of the executable stalled. An attempt
 // ended by its own limit is sent again; a stalled upload that Google stored
 // is adopted through the create-only refusal; other failures stop at once.
 func TestInsertBootstrapObjectResendsStalledUpload(t *testing.T) {
-	saved := bootstrapObjectAttemptTimeout
-	bootstrapObjectAttemptTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { bootstrapObjectAttemptTimeout = saved })
+	fastBootstrapUploadLimits(t, 200*time.Millisecond, time.Minute)
 	cases := []struct {
 		name        string
 		outcomes    []string
@@ -113,7 +125,7 @@ func TestInsertBootstrapObjectResendsStalledUpload(t *testing.T) {
 		{"stall then upload", []string{"stall", "ok"}, false, true, "stall ok"},
 		{"stalled upload stored then adopted", []string{"stall", "ok"}, true, true, "stall ok read"},
 		{"stall twice then upload", []string{"stall", "stall", "ok"}, false, true, "stall stall ok"},
-		{"stalls every time", []string{"stall", "stall", "stall"}, false, false, "stall stall stall"},
+		{"stalls every time", strings.Fields(strings.Repeat("stall ", bootstrapObjectAttempts)), false, false, strings.TrimSpace(strings.Repeat("stall ", bootstrapObjectAttempts))},
 		{"refusal not resent", []string{"fail"}, false, false, "fail"},
 		{"stall then refusal stops", []string{"stall", "fail"}, false, false, "stall fail"},
 	}
@@ -138,10 +150,26 @@ func TestInsertBootstrapObjectResendsStalledUpload(t *testing.T) {
 	}
 }
 
+// A connection that has sent too little by the progress check is abandoned
+// long before the attempt limit; one that has sent the whole body is not.
+func TestInsertBootstrapObjectAbandonsCrawlingConnection(t *testing.T) {
+	fastBootstrapUploadLimits(t, time.Minute, 100*time.Millisecond)
+	r, target, executable, seen := bootstrapUploadFixture(t, []string{"crawl", "crawl", "ok"}, false)
+	started := time.Now()
+	raw, err := r.insertBootstrapObject(context.Background(), target, executable)
+	if observed, parseErr := parseBootstrapObjectObservation(raw); err != nil || parseErr != nil || !observed.matches(target) || strings.Join(*seen, " ") != "crawl crawl ok" || time.Since(started) > 10*time.Second {
+		t.Fatal("crawling connection not replaced", err, *seen)
+	}
+	fastBootstrapUploadLimits(t, 500*time.Millisecond, 100*time.Millisecond)
+	r, target, executable, seen = bootstrapUploadFixture(t, []string{"stall", "ok"}, false)
+	started = time.Now()
+	if _, err := r.insertBootstrapObject(context.Background(), target, executable); err != nil || strings.Join(*seen, " ") != "stall ok" || time.Since(started) < 500*time.Millisecond {
+		t.Fatal("fully sent upload abandoned before its limit", err, *seen)
+	}
+}
+
 func TestInsertBootstrapObjectStopsWhenCallerContextEnds(t *testing.T) {
-	saved := bootstrapObjectAttemptTimeout
-	bootstrapObjectAttemptTimeout = time.Minute
-	t.Cleanup(func() { bootstrapObjectAttemptTimeout = saved })
+	fastBootstrapUploadLimits(t, time.Minute, time.Minute)
 	r, target, executable, seen := bootstrapUploadFixture(t, []string{"stall", "ok"}, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

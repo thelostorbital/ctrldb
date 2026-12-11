@@ -69,9 +69,12 @@ release, through `sudo`; they call `mkfs.xfs`, `wipefs`, `udevadm`, `mount` and
 filesystem.
 
 The controller uploads that object create-only. One upload attempt may take at
-most 90 seconds (live uploads took 2 to 18 seconds); an attempt that reaches
-this limit is sent again, at most three attempts in all, within the stage's
-own deadline. Resending cannot store a second or different object: the name is
+most 90 seconds (live uploads of the 44.7 MB executable took 2 to 18 seconds),
+and an attempt that has sent less than 10 MiB after 20 seconds is abandoned:
+some connections from a workstation to Cloud Storage send at only about
+130 KB/s while a new connection sends at full speed. An abandoned attempt is
+sent again on a new connection, at most ten attempts in all, within the
+stage's own deadline. Resending cannot store a second or different object: the name is
 the executable's SHA-256, every upload requires that no object exists, and an
 object that an earlier stalled attempt stored is adopted only when its size,
 CRC32C and MD5 equal the reviewed executable's. Any other upload failure stops

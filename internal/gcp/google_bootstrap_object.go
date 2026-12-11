@@ -120,23 +120,35 @@ func (r *googleIdentityReader) bootstrapObjectService(ctx context.Context, t boo
 	return storage.NewService(ctx, option.WithHTTPClient(client), option.WithEndpoint("https://storage.googleapis.com/storage/v1/"), option.WithLogger(logger))
 }
 
-// bootstrapObjectAttemptTimeout bounds one upload attempt. Live uploads of the
-// executable took 1.8 to 18 seconds in attempts 118 to 126 (11 Dec 2026); in
-// attempt 127 one upload stalled for 271 seconds, while every other provider
-// call kept working, until the stage window closed and the apply stopped.
-var bootstrapObjectAttemptTimeout = 90 * time.Second
+// Upload attempt limits. Live uploads of the 44.7 MB executable took 1.8 to 18
+// seconds in attempts 118 to 126 (11 Dec 2026). In attempts 127 and 128 the
+// uploads stalled (271 s, then three 90 s attempts) while every other
+// provider call kept working. A probe from the same workstation then showed
+// each new connection to storage.googleapis.com, over IPv4 or IPv6, either
+// sending at 3.4 to 5 MB/s or crawling at 120 to 140 KB/s. An attempt that
+// has sent less than bootstrapObjectMinimumProgress after
+// bootstrapObjectProgressCheck is therefore abandoned for a fresh connection
+// (a crawling connection has sent about 3 MB by then, a working one has
+// finished), and no attempt may run past bootstrapObjectAttemptTimeout.
+var (
+	bootstrapObjectAttemptTimeout  = 90 * time.Second
+	bootstrapObjectProgressCheck   = 20 * time.Second
+	bootstrapObjectMinimumProgress = int64(10 << 20)
+)
 
-// bootstrapObjectAttempts is how many uploads one insert may send.
-const bootstrapObjectAttempts = 3
+// bootstrapObjectAttempts is how many uploads one insert may send; the
+// caller's stage deadline normally ends the sequence first.
+const bootstrapObjectAttempts = 10
 
 // insertBootstrapObject uploads the exact executable create-only and returns
-// the stored object's field projection. An attempt that its own time limit
-// ends is sent again, at most bootstrapObjectAttempts times in all, while the
-// caller's context lasts. Resending cannot create a second or different
-// object: the name is the executable's SHA-256, every upload requires that no
-// object exists (ifGenerationMatch=0), and an existing object is adopted only
-// when its size and both checksums equal the reviewed executable's. Any other
-// failure stops; an unknown outcome is investigated from the journal.
+// the stored object's field projection. An attempt ended by its own time
+// limit or by too little progress is sent again on a new connection, at most
+// bootstrapObjectAttempts times in all, while the caller's context lasts.
+// Resending cannot create a second or different object: the name is the
+// executable's SHA-256, every upload requires that no object exists
+// (ifGenerationMatch=0), and an existing object is adopted only when its size
+// and both checksums equal the reviewed executable's. Any other failure
+// stops; an unknown outcome is investigated from the journal.
 func (r *googleIdentityReader) insertBootstrapObject(ctx context.Context, t bootstrapObjectTarget, executable []byte) ([]byte, error) {
 	sum := sha256.Sum256(executable)
 	if int64(len(executable)) != t.Size || hex.EncodeToString(sum[:]) != t.SHA256 {
@@ -144,8 +156,17 @@ func (r *googleIdentityReader) insertBootstrapObject(ctx context.Context, t boot
 	}
 	for attempt := 1; ; attempt++ {
 		bounded, cancel := context.WithTimeout(ctx, bootstrapObjectAttemptTimeout)
-		raw, err := r.insertBootstrapObjectOnce(bounded, t, executable)
-		stalled := errors.Is(bounded.Err(), context.DeadlineExceeded)
+		transport := &googleBootstrapObjectUploadHTTP{base: r.base, target: t}
+		var slow atomic.Bool
+		watch := time.AfterFunc(bootstrapObjectProgressCheck, func() {
+			if transport.sent.Load() < min(bootstrapObjectMinimumProgress, t.Size) {
+				slow.Store(true)
+				cancel()
+			}
+		})
+		raw, err := r.insertBootstrapObjectOnce(bounded, t, executable, transport)
+		watch.Stop()
+		stalled := slow.Load() || errors.Is(bounded.Err(), context.DeadlineExceeded)
 		cancel()
 		if err == nil || !stalled || ctx.Err() != nil || attempt == bootstrapObjectAttempts {
 			return raw, err
@@ -154,9 +175,8 @@ func (r *googleIdentityReader) insertBootstrapObject(ctx context.Context, t boot
 }
 
 // insertBootstrapObjectOnce sends one create-only multipart upload.
-func (r *googleIdentityReader) insertBootstrapObjectOnce(ctx context.Context, t bootstrapObjectTarget, executable []byte) ([]byte, error) {
+func (r *googleIdentityReader) insertBootstrapObjectOnce(ctx context.Context, t bootstrapObjectTarget, executable []byte, transport *googleBootstrapObjectUploadHTTP) ([]byte, error) {
 	defer r.closeIdle()
-	transport := &googleBootstrapObjectUploadHTTP{base: r.base, target: t}
 	api, err := r.bootstrapObjectService(ctx, t, transport, 15*time.Minute)
 	if err != nil {
 		return nil, err
@@ -247,6 +267,19 @@ type googleBootstrapObjectUploadHTTP struct {
 	target bootstrapObjectTarget
 	used   atomic.Bool
 	raw    atomic.Pointer[[]byte]
+	sent   atomic.Int64 // request body bytes the network transport has read
+}
+
+// countedBody counts the bytes read from an upload body.
+type countedBody struct {
+	io.ReadCloser
+	n *atomic.Int64
+}
+
+func (b countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n.Add(int64(n))
+	return n, err
 }
 
 func (t *googleBootstrapObjectUploadHTTP) response() []byte {
@@ -260,10 +293,12 @@ func (t *googleBootstrapObjectUploadHTTP) RoundTrip(req *http.Request) (*http.Re
 	invalid := errors.New("bootstrap object upload transport rejected")
 	if req == nil || req.URL == nil || req.Method != http.MethodPost || req.URL.Scheme != "https" || req.URL.Host != "storage.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" ||
 		req.URL.EscapedPath() != "/upload/storage/v1/b/"+url.PathEscape(t.target.Bucket)+"/o" || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil ||
-		!bootstrapObjectQuery(req, map[string]string{"uploadType": "multipart", "ifGenerationMatch": "0", "fields": bootstrapObjectFields, "alt": "json", "prettyPrint": "false"}) || t.used.Swap(true) {
+		!bootstrapObjectQuery(req, map[string]string{"uploadType": "multipart", "ifGenerationMatch": "0", "fields": bootstrapObjectFields, "alt": "json", "prettyPrint": "false"}) || t.used.Swap(true) || req.Body == nil {
 		return nil, invalid
 	}
-	sent, sendErr := t.base.RoundTrip(req)
+	forwarded := req.Clone(req.Context())
+	forwarded.Body = countedBody{req.Body, &t.sent}
+	sent, sendErr := t.base.RoundTrip(forwarded)
 	raw, res, err := readBootstrapObjectResponse(req, sent, sendErr)
 	if err != nil {
 		return nil, err

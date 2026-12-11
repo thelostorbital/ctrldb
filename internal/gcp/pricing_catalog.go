@@ -174,16 +174,12 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 	var last time.Time
 	for _, request := range requests {
 		target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
-		pages, err := client.readPricingPages(ctx, processRequest, target, started, until)
+		catalog, observed, err := client.readPricingCatalog(ctx, processRequest, target, started, until)
 		if err != nil {
 			return nil, err
 		}
-		catalog, err := pricing.ParseCatalog(request.Service, pages)
-		if err != nil {
-			return nil, catalogReadError(ReadFailureSchema)
-		}
 		parsed[request] = catalog
-		last = pages[len(pages)-1].ObservedAt
+		last = observed
 	}
 	final, err := client.readIdentity(ctx, common)
 	if err != nil {
@@ -198,6 +194,43 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 		catalogs[request] = PricingCatalog{catalog: catalog, request: request, projectNumber: common.projectNumber, observedAt: ended, validUntil: until}
 	}
 	return catalogs, nil
+}
+
+// pricingCatalogReads is how many complete reads one catalog observation may
+// make, and pricingCatalogRereadWait the pause before each repeat. Google
+// publishes a new daily price list (effective 08:00 UTC) gradually: on live
+// attempt 125 (11 Dec 2026, about 12:30 UTC) one complete read returned eight
+// SKUs on both sides of a page boundary with different effectiveTime values,
+// and a read two minutes later had no duplicates. Each read is still parsed in
+// full and alone; pages from different reads are never combined.
+const pricingCatalogReads = 3
+
+var pricingCatalogRereadWait = 20 * time.Second
+
+// readPricingCatalog reads and parses one complete catalog, repeating the
+// whole read when the pages do not form one valid catalog. It returns the
+// catalog and the observation time of its last page.
+func (client *ReadClient) readPricingCatalog(ctx context.Context, request runner.Request, target sdkPricingCatalogTarget, started, until time.Time) (pricing.Catalog, time.Time, error) {
+	for read := 1; ; read++ {
+		pages, err := client.readPricingPages(ctx, request, target, started, until)
+		if err != nil {
+			return pricing.Catalog{}, time.Time{}, err
+		}
+		catalog, err := pricing.ParseCatalog(target.Service, pages)
+		if err == nil {
+			return catalog, pages[len(pages)-1].ObservedAt, nil
+		}
+		if read >= pricingCatalogReads || !client.clock().UTC().Add(pricingCatalogRereadWait).Before(until) {
+			return pricing.Catalog{}, time.Time{}, catalogReadError(ReadFailureSchema)
+		}
+		timer := time.NewTimer(pricingCatalogRereadWait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return pricing.Catalog{}, time.Time{}, catalogReadError(ReadFailureInvalid)
+		case <-timer.C:
+		}
+	}
 }
 
 func (client *ReadClient) readPricingPages(ctx context.Context, request runner.Request, target sdkPricingCatalogTarget, started, until time.Time) ([]pricing.CatalogPage, error) {

@@ -85,6 +85,51 @@ func TestPricingCatalogPagesNoPartialSuccess(t *testing.T) {
 	}
 }
 
+// Live attempt 125: during Google's daily price-list rollout one complete read
+// repeated SKUs across a page boundary. The whole catalog is read again; pages
+// from different reads are never combined, and the repeats are bounded.
+func TestPricingCatalogRereadsInconsistentCatalog(t *testing.T) {
+	wait := pricingCatalogRereadWait
+	pricingCatalogRereadWait = time.Millisecond
+	t.Cleanup(func() { pricingCatalogRereadWait = wait })
+	sku := func(id string) string {
+		return `{"name":"services/AAAA-BBBB-CCCC/skus/` + id + `","skuId":"` + id + `","serviceProviderName":"Google"}`
+	}
+	for _, c := range []struct {
+		name        string
+		consistent  int // the complete read (1-based) whose pages agree; 0 for none
+		wantReads   int32
+		wantSuccess bool
+	}{{"second read consistent", 2, 2, true}, {"never consistent", 0, pricingCatalogReads, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			var reads atomic.Int32
+			client, dispatched := pricingPagesFixture(t, func(req *http.Request) (int, string) {
+				if req.URL.Query().Get("pageToken") == "" {
+					reads.Add(1)
+					return http.StatusOK, `{"skus":[` + sku("1111-2222-3333") + `],"nextPageToken":"next"}`
+				}
+				second := "1111-2222-3333"
+				if int(reads.Load()) == c.consistent {
+					second = "4444-5555-6666"
+				}
+				return http.StatusOK, `{"skus":[` + sku(second) + `]}`
+			})
+			now := client.clock()
+			// Only the consistent read parses, so success means its pages were used.
+			_, observed, err := client.readPricingCatalog(context.Background(), runner.Request{}, pricingBridgeTarget(), now, now.Add(time.Minute))
+			if (err == nil) != c.wantSuccess || reads.Load() != c.wantReads || dispatched.Load() != 2*c.wantReads || c.wantSuccess && observed.IsZero() {
+				t.Fatal("reread behavior", err, reads.Load(), dispatched.Load())
+			}
+		})
+	}
+	// No repeat that would outlast the observation window.
+	client, dispatched := pricingPagesFixture(t, pricingPagesBody(`{"skus":[`+sku("1111-2222-3333")+`,`+sku("1111-2222-3333")+`]}`))
+	now := client.clock()
+	if _, _, err := client.readPricingCatalog(context.Background(), runner.Request{}, pricingBridgeTarget(), now, now.Add(pricingCatalogRereadWait)); err == nil || dispatched.Load() != 1 {
+		t.Fatal("reread past the observation window", dispatched.Load())
+	}
+}
+
 func TestPricingCatalogPagesTokenAndTimeBinding(t *testing.T) {
 	client, dispatched := pricingPagesFixture(t, func(req *http.Request) (int, string) {
 		switch token := req.URL.Query().Get("pageToken"); {

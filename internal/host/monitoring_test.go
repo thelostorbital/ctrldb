@@ -220,7 +220,9 @@ func TestMonitoringChannelLimitIncludesRequiredMobile(t *testing.T) {
 	}
 }
 
-func TestMonitoringRefusesDisposableEnvironment(t *testing.T) {
+// Disposable acceptance environments install the same reviewed policies, scoped
+// to their own environment label, so apply can complete and teardown removes them.
+func TestMonitoringRendersDisposableEnvironment(t *testing.T) {
 	m, target, channels := monitoringFixture(t)
 	raw, err := json.Marshal(m)
 	if err != nil {
@@ -233,8 +235,25 @@ func TestMonitoringRefusesDisposableEnvironment(t *testing.T) {
 	metadata := m["metadata"].(map[string]any)
 	metadata["name"], metadata["class"] = "test-staging", "disposable"
 	got, err := RenderProvisionedMonitoring(stackConfiguration(t, m), target, channels)
-	if err == nil || len(got.JSON()) != 0 {
-		t.Fatal("disposable profile gained standing monitoring policies")
+	if err != nil {
+		t.Fatal("disposable environment refused", err)
+	}
+	var review struct {
+		Policies []struct {
+			Check string
+			Body  struct {
+				DisplayName string            `json:"displayName"`
+				UserLabels  map[string]string `json:"userLabels"`
+			}
+		}
+	}
+	if json.Unmarshal(got.JSON(), &review) != nil || len(review.Policies) != len(phaseOneAlerts()) {
+		t.Fatal("disposable policy set incomplete")
+	}
+	for _, p := range review.Policies {
+		if p.Body.UserLabels["environment"] != "test-staging" || p.Body.UserLabels["managed_by"] != "ctrldb" || !strings.HasPrefix(p.Body.DisplayName, "MongoDB test-staging ") {
+			t.Fatal("disposable policy not scoped to its environment", p.Check, p.Body)
+		}
 	}
 }
 

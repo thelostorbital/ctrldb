@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
-	"github.com/thelostorbital/ctrldb/internal/domain"
 )
 
 // MonitoringTarget must be resolved from the original VM creation evidence.
@@ -86,11 +85,14 @@ func phaseOneAlerts() []alertShape {
 // RenderProvisionedMonitoring binds explicit instance/channel inputs and the
 // reviewed manifest. Unknown overrides are refused, never silently dropped or
 // mapped to different checks. This does not enable any API or notification.
+// Disposable environments render the same policies: their acceptance runs under
+// the maintainer's identity (TESTING.md D-108), and teardown deletes the policies
+// and channels apply recorded.
 func RenderProvisionedMonitoring(c config.ProvisioningConfiguration, target MonitoringTarget, channels MonitoringChannels) (MonitoringPolicies, error) {
 	fail := func() (MonitoringPolicies, error) {
 		return MonitoringPolicies{}, errors.New("unsupported monitoring configuration or target")
 	}
-	if c.Revision() == "" || c.Manifest().Identity().Metadata.Class == domain.EnvironmentDisposable || !monitoringNumericID.MatchString(target.ProjectNumber) || !monitoringNumericID.MatchString(target.InstanceID) {
+	if c.Revision() == "" || !monitoringNumericID.MatchString(target.ProjectNumber) || !monitoringNumericID.MatchString(target.InstanceID) {
 		return fail()
 	}
 	if _, err := strconv.ParseUint(target.InstanceID, 10, 64); err != nil {

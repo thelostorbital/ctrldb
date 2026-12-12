@@ -118,7 +118,11 @@ environment lock:
     are only referenced, never changed or test-sent.
 4. Any existing `managed_by=ctrldb` policy for the environment stops the apply;
     policies are never adopted or replaced. The 15 reviewed policies for the
-    original instance ID are created and read back.
+    original instance ID are created and read back. Disposable acceptance
+    environments install the same policies under their own environment label
+    (live acceptance runs under the maintainer's identity); teardown deletes
+    them. Until fix 2026-12-12 rendering refused disposable environments, so no
+    acceptance apply could pass this stage (live attempt 133).
 
 Every mutation is separately admitted against current ownership, policy seeds
 and the approved cost, records intent and the raw response, and is sent once

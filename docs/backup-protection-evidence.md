@@ -67,14 +67,17 @@ under the same environment lock:
     and no job with the operation's name to exist.
 2. It grants that agent `roles/iam.serviceAccountTokenCreator` on the transfer
     identity, conditioned on the observed etag, and reads the grant back.
+    Storage Transfer checks the delegated identity when the job is created, so
+    apply then waits seven minutes (the documented maximum IAM propagation
+    time), sending nothing and rechecking ownership. Live attempt 134 created
+    the job six seconds after the readback and was refused with HTTP 403.
 3. It creates one job, `transferJobs/ctrldb-<env>-dr-<operation digest>`. The
     job runs as the transfer identity, copies `<prefix>/` from home to DR with
     `overwriteWhen=DIFFERENT`, removes sink-only objects so they become retained
     noncurrent DR versions, and never deletes from home. Storage Transfer keeps a
     deleted job's name reserved for 30 days, so each operation uses a new name.
 4. The job's first run is scheduled for the first whole UTC minute at least
-    seven minutes (the documented maximum IAM propagation time) after the grant
-    was read back, so apply does not wait for propagation. It then repeats every
+    seven minutes after that wait. It then repeats every
     `pbm.replication.schedule`, which must be 1 to 24 whole hours (D-126;
     Storage Transfer cannot repeat more often than hourly). Apply reads the
     created job back once and records it.

@@ -23,6 +23,7 @@ type drProvider struct {
 	log                      []string
 	failMutation             string
 	foreignJob, noDelegation bool
+	interrupted              bool
 	changedReadback          bool
 	slowCreate               time.Duration
 }
@@ -42,6 +43,14 @@ func (m *drProvider) ops() drTransferOperations {
 	return drTransferOperations{
 		now:   func() time.Time { return m.now },
 		stage: func(string) {},
+		wait: func(d time.Duration) error {
+			m.log = append(m.log, "wait:"+d.String())
+			if m.interrupted {
+				return errors.New("synthetic lost ownership")
+			}
+			m.now = m.now.Add(d)
+			return nil
+		},
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			m.log = append(m.log, "read:"+t.Kind)
 			var v any
@@ -118,13 +127,13 @@ func TestDRTransferDelegatesThenSchedulesTheFirstRunAfterPropagation(t *testing.
 	if err != nil {
 		t.Fatal(err, m.log)
 	}
-	// 21:00:30 + 7 min rounds up to the next whole minute.
+	// 21:00:30 + the (test-shortened) propagation wait + 7 min rounds up to the next whole minute.
 	if want := time.Date(2026, 10, 6, 21, 8, 0, 0, time.UTC); !got.FirstRun.Equal(want) || got.Schema != "DeploymentDRTransferV2" || got.JobSHA256 != backupHash(got.JobBody) || got.Agent != m.agent {
 		t.Fatal("incomplete record", got)
 	}
 	order := strings.Join(m.log, ",")
-	delegate, create := strings.Index(order, "mutate:dr-transfer-delegation"), strings.Index(order, "mutate:dr-transfer-job")
-	if delegate < 0 || create < delegate || strings.Count(order, "mutate:") != 2 || !strings.HasSuffix(order, "mutate:dr-transfer-job,read:job") {
+	delegate, wait, create := strings.Index(order, "mutate:dr-transfer-delegation"), strings.Index(order, "wait:"+drTransferDelegationWait.String()), strings.Index(order, "mutate:dr-transfer-job")
+	if delegate < 0 || wait < delegate || create < wait || strings.Count(order, "mutate:") != 2 || !strings.HasSuffix(order, "mutate:dr-transfer-job,read:job") {
 		t.Fatal("job not created once after the delegation and read back", m.log)
 	}
 	var job drTransferJob
@@ -150,12 +159,13 @@ func TestDRTransferRefusesWithoutRetry(t *testing.T) {
 		"changed identity": {func(m *drProvider) {
 			m.policy["bindings"] = []any{map[string]any{"role": "roles/owner", "members": []any{"user:x@example.invalid"}}}
 		}, 0},
-		"existing job":        {func(m *drProvider) { m.foreignJob = true }, 0},
-		"uncertain delegate":  {func(m *drProvider) { m.failMutation = "dr-transfer-delegation" }, 1},
-		"delegation not seen": {func(m *drProvider) { m.noDelegation = true }, 1},
-		"uncertain job":       {func(m *drProvider) { m.failMutation = "dr-transfer-job" }, 2},
-		"changed job":         {func(m *drProvider) { m.changedReadback = true }, 2},
-		"created too late":    {func(m *drProvider) { m.slowCreate = drTransferPropagation + time.Minute }, 2},
+		"existing job":          {func(m *drProvider) { m.foreignJob = true }, 0},
+		"uncertain delegate":    {func(m *drProvider) { m.failMutation = "dr-transfer-delegation" }, 1},
+		"delegation not seen":   {func(m *drProvider) { m.noDelegation = true }, 1},
+		"propagation wait lost": {func(m *drProvider) { m.interrupted = true }, 1},
+		"uncertain job":         {func(m *drProvider) { m.failMutation = "dr-transfer-job" }, 2},
+		"changed job":           {func(m *drProvider) { m.changedReadback = true }, 2},
+		"created too late":      {func(m *drProvider) { m.slowCreate = drTransferPropagation + time.Minute }, 2},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

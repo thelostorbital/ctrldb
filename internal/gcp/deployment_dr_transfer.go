@@ -26,16 +26,22 @@ var (
 	drTransferPrefix    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,510}/$`)
 )
 
-// IAM changes can take up to seven minutes to apply, so the job's first run
-// is scheduled that long after the delegation is read back instead of apply
-// waiting for it. provision verify later proves the first run; a run that has
-// not started within drTransferStartWait, or finished within
-// drTransferRunWait after that, is reported failed.
+// IAM changes can take up to seven minutes to apply. Storage Transfer checks
+// the delegated identity when the job is created, not only when it runs (live
+// attempt 134: a create sent 6 s after the delegation readback was refused with
+// 403), so apply waits that long before its single job creation and schedules
+// the first run that long after creation. provision verify later proves the
+// first run; a run that has not started within drTransferStartWait, or
+// finished within drTransferRunWait after that, is reported failed.
 const (
 	drTransferPropagation = 7 * time.Minute
 	drTransferStartWait   = 20 * time.Minute
 	drTransferRunWait     = 40 * time.Minute
 )
+
+// drTransferDelegationWait is the wait between the delegation readback and job
+// creation; package tests shorten it.
+var drTransferDelegationWait = drTransferPropagation
 
 type drTransferReadTarget struct {
 	Account       string `json:"account"`
@@ -285,6 +291,7 @@ type DRCopyCheck struct {
 type drTransferOperations struct {
 	now    func() time.Time
 	stage  func(string)
+	wait   func(time.Duration) error
 	read   func(drTransferReadTarget) (json.RawMessage, error)
 	mutate func(kind, name, resource string, body []byte) ([]byte, error)
 }
@@ -336,6 +343,13 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 	ops := drTransferOperations{
 		now:   func() time.Time { return c.clock().UTC() },
 		stage: func(stage string) { p.stage = stage },
+		// Waiting sends nothing; ownership is rechecked before continuing.
+		wait: func(d time.Duration) error {
+			if waitMonitoring(ctx, d) != nil || !p.current(ctx) {
+				return errDeploymentDRTransfer
+			}
+			return nil
+		},
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 4 << 20, StderrLimitBytes: readStderrLimit}
@@ -415,9 +429,8 @@ type drTransferPolicy struct {
 }
 
 // installDRTransfer delegates the transfer identity to the project's
-// Storage Transfer agent and creates the hourly job, whose first run is
-// scheduled after the delegation can have propagated. The first run itself is
-// proved later by checkDRCopy.
+// Storage Transfer agent, waits for the delegation to propagate, and creates
+// the hourly job once. The first run itself is proved later by checkDRCopy.
 func installDRTransfer(ctx context.Context, ops drTransferOperations, c config.ProvisioningConfiguration, s drTransferSettings, transferID, projectNumber, operationID string) (result DeploymentDRTransfer, err error) {
 	ops.stage("DR copy agent and initial state")
 	agentRaw, err := ops.read(drTransferReadTarget{Kind: "agent"})
@@ -458,7 +471,12 @@ func installDRTransfer(ctx context.Context, ops drTransferOperations, c config.P
 	if raw, err = ops.read(drTransferReadTarget{Kind: "identity-policy", Name: transferID}); err != nil || !matchesDelegation(raw) {
 		return result, errDeploymentDRTransfer
 	}
-	// The propagation window starts at the readback that saw the delegation.
+	// The propagation window starts at the readback that saw the delegation;
+	// job creation itself requires the delegation to be effective.
+	ops.stage("DR copy delegation propagation")
+	if ops.wait(drTransferDelegationWait) != nil {
+		return result, errDeploymentDRTransfer
+	}
 	firstRun := drTransferFirstRun(ops.now())
 	jobBody, _, err := renderDRTransferJob(c, s, operationID, firstRun)
 	if err != nil {

@@ -1,0 +1,105 @@
+# Copyright 2026 CtrlBoard.dev
+# SPDX-License-Identifier: Apache-2.0
+
+import json, sys, time
+stage = "setup"
+try:
+    root, text = sys.argv[1:]
+    sys.path[:0] = [root + "/lib/third_party", root + "/lib"]
+    from googlecloudsdk.core import properties
+    from googlecloudsdk.core.credentials.creds_context_managers import CredentialProvidersManager
+    from googlecloudsdk.api_lib.util import apis
+    from googlecloudsdk.generated_clients.apis.policytroubleshooter.v3beta import policytroubleshooter_v3beta_messages as m
+    target = json.loads(text)
+    properties.VALUES.core.account.Set(target["account"])
+    properties.VALUES.core.project.Set(target["project"])
+    properties.VALUES.core.disable_prompts.Set(True)
+    properties.VALUES.core.disable_usage_reporting.Set(True)
+    properties.VALUES.core.log_http.Set(False)
+    properties.VALUES.core.log_http_redact_token.Set(True)
+    properties.VALUES.core.verbosity.Set("error")
+    properties.VALUES.core.trace_token.Set("")
+    properties.VALUES.auth.impersonate_service_account.Set("")
+    properties.VALUES.auth.credential_file_override.Set("")
+    properties.VALUES.auth.access_token_file.Set("")
+    properties.VALUES.auth.disable_credentials.Set(False)
+    properties.VALUES.auth.disable_ssl_validation.Set(False)
+    properties.VALUES.auth.authorization_token_file.Set("")
+    properties.VALUES.billing.quota_project.Set(target["project"])
+    properties.VALUES.api_endpoint_overrides.policytroubleshooter.Set("https://policytroubleshooter.googleapis.com/")
+    with CredentialProvidersManager():
+        client = apis.GetClientInstance("policytroubleshooter", "v3beta", http_timeout_sec=30, skip_activation_prompt=True)
+        client.num_retries = 0
+        # Only a definite quota rejection of this read may be retried. The
+        # shared budget bounds waits across the whole matrix; parent process
+        # cancellation and the original evidence deadline remain authoritative.
+        retry_delays = iter((1, 2, 4, 8, 16))
+        retry_wait_remaining = [31]
+        def troubleshoot(request):
+            while True:
+                try:
+                    _ctrldb_quota(target["project"])
+                    return client.iam.Troubleshoot(request)
+                except Exception as error:
+                    status = getattr(error, "status_code", None)
+                    if type(status) is not int or status != 429:
+                        raise
+                    delay = next(retry_delays, None)
+                    if delay is None:
+                        raise
+                    # Never retry earlier than a provider Retry-After. Unknown
+                    # forms or a wait beyond our budget fail closed.
+                    retry_after = getattr(error, "response", {}).get("retry-after")
+                    if retry_after is not None:
+                        if not isinstance(retry_after, str) or not retry_after.isascii() or not retry_after.isdigit() or len(retry_after) > 2:
+                            raise
+                        delay = max(delay, int(retry_after))
+                    if delay > retry_wait_remaining[0]:
+                        raise
+                    retry_wait_remaining[0] -= delay
+                    time.sleep(delay)
+        probes = target["probes"]
+        if not isinstance(probes, list) or not 1 <= len(probes) <= 16:
+            raise ValueError("invalid matrix")
+        rows = []
+        for probe in probes:
+            stage = "request"
+            response = troubleshoot(
+                m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
+                    accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(
+                        principal=probe["principal"],
+                        fullResourceName=probe["fullResourceName"],
+                        permission=probe["permission"],
+                        conditionContext=m.GoogleCloudPolicytroubleshooterIamV3betaConditionContext(
+                            resource=m.GoogleCloudPolicytroubleshooterIamV3betaConditionContextResource(
+                                name=probe["resourceName"],
+                                service=probe["resourceService"], type=probe["resourceType"])))))
+            stage = "response"
+            from apitools.base.py import encoding
+            raw = json.loads(encoding.MessageToJson(response))
+            # Retain the authoritative tuple and all four decisions. Do not emit
+            # unrelated policy members or omit PAB when it is unknown/unavailable.
+            rows.append({
+                "conditionContext": {"resource": raw["accessTuple"]["conditionContext"]["resource"]},
+                "decision": {
+                "accessTuple": {key: raw["accessTuple"][key] for key in
+                                ("principal", "fullResourceName", "permission")},
+                "overall": raw["overallAccessState"],
+                "allow": raw["allowPolicyExplanation"]["allowAccessState"],
+                "deny": raw["denyPolicyExplanation"]["denyAccessState"],
+                "boundary": raw["pabPolicyExplanation"]["principalAccessBoundaryAccessState"],
+            }})
+        print(json.dumps(rows))
+
+except Exception as error:
+    # Never log exception messages, response bodies, tuples or credentials.
+    status = getattr(error, "status_code", None)
+    if type(status) is not int or not 100 <= status <= 599:
+        status = None
+    category = "http" if status is not None else (
+        "missing-field" if stage == "response" and isinstance(error, KeyError)
+        else "invalid-response" if stage == "response" else "unavailable")
+    sys.stderr.write("SDK contextual IAM matrix read failed; no complete evidence available\n")
+    sys.stderr.write(json.dumps({"stage": stage, "category": category,
+                                 "httpStatus": status}, sort_keys=True) + "\n")
+    sys.exit(1)

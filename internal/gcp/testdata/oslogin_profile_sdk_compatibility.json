@@ -1,0 +1,317 @@
+[
+  {
+    "name": "baseline",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "numeric uid",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": 1001234567,
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "numeric gid",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": 1001234567,
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "null shell",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX",
+          "shell": null
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "empty shell",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX",
+          "shell": ""
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"shell\": \"\",\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "all optional",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX",
+          "accountId": "example",
+          "gecos": "Example User",
+          "homeDirectory": "/home/example",
+          "name": "users/example",
+          "shell": "/bin/bash",
+          "systemId": ""
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"accountId\": \"example\",\n      \"gecos\": \"Example User\",\n      \"gid\": \"1001234567\",\n      \"homeDirectory\": \"/home/example\",\n      \"name\": \"users/example\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"shell\": \"/bin/bash\",\n      \"systemId\": \"\",\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "unicode",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX",
+          "gecos": "Example \u00e9\u2028\u2029<&>"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gecos\": \"Example \u00e9\u2028\u2029<&>\",\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "literal escape",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX",
+          "gecos": "Example \\u2028"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gecos\": \"Example \\\\u2028\",\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "numeric enum",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": 1
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "false primary",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": false,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": false,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "null primary",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": null,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "windows",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "WINDOWS"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"WINDOWS\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "foreign system",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX",
+          "systemId": "other"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"systemId\": \"other\",\n      \"uid\": \"1001234567\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "zero uid",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "0",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"0\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "max uid",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "4294967295",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"4294967295\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "overflow uid",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "4294967296",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"4294967296\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "max int64",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "9223372036854775807",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"9223372036854775807\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "negative uid",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "operator_example_invalid",
+          "uid": "-1",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"-1\",\n      \"username\": \"operator_example_invalid\"\n    }\n  ]\n}\n"
+  },
+  {
+    "name": "invalid username",
+    "input": {
+      "name": "123456789012345678901",
+      "posixAccounts": [
+        {
+          "primary": true,
+          "username": "user;command",
+          "uid": "1001234567",
+          "gid": "1001234567",
+          "operatingSystemType": "LINUX"
+        }
+      ]
+    },
+    "output": "{\n  \"name\": \"123456789012345678901\",\n  \"posixAccounts\": [\n    {\n      \"gid\": \"1001234567\",\n      \"operatingSystemType\": \"LINUX\",\n      \"primary\": true,\n      \"uid\": \"1001234567\",\n      \"username\": \"user;command\"\n    }\n  ]\n}\n"
+  }
+]

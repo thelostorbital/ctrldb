@@ -1,0 +1,302 @@
+name: Wipe image
+
+# Pull requests build and scan without credentials or publication. Publication
+# is possible only through workflow_dispatch on the default branch, behind the
+# wipe-image-publication environment and Workload Identity Federation.
+on:
+  pull_request:
+    paths:
+      - .dockerignore
+      - Dockerfile
+      - .github/workflows/wipe-image.yml
+      - cmd/ctrldb-wipe/**
+      - internal/**
+      - go.mod
+      - go.sum
+  workflow_dispatch:
+    inputs:
+      confirm_publication:
+        description: Type "publish" to publish the selected default-branch commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wipe-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUILDER_IMAGE: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+  RUNTIME_IMAGE: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+  LOCAL_IMAGE: ctrldb-wipe:verification
+  # Grype from its official release archive, checked against the release's
+  # published SHA-256 (repository policy allows only GitHub-owned actions).
+  GRYPE_VERSION: v0.110.0
+  GRYPE_SHA256: aaa98d27d2d7efd9317c6a1ad6d9b15f3e65bab320e7d03bde41e251387bb71c
+
+jobs:
+  scan-inputs:
+    name: Scan pinned input (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Build-stage packages never reach the published image, and Debian
+          # marks some critical findings "won't fix", which no pin can clear.
+          # The builder fails only on critical findings that have a fix (owner,
+          # 3 Dec 2026); the runtime base and the built image stay strict.
+          - name: go-builder
+            image: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+            fixed-only: true
+          - name: static-runtime
+            image: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+            fixed-only: false
+    steps:
+      - name: Install pinned Grype
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$archive" "https://github.com/anchore/grype/releases/download/$GRYPE_VERSION/$archive"
+          echo "$GRYPE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/grype"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/grype" grype
+          echo "$RUNNER_TEMP/grype" >> "$GITHUB_PATH"
+
+      - name: Scan immutable input image
+        shell: bash
+        env:
+          SCAN_IMAGE: registry:${{ matrix.image }}
+          FIXED_ONLY: ${{ matrix.fixed-only }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$FIXED_ONLY" = true ]; then
+            flags=(--only-fixed)
+          fi
+          grype "$SCAN_IMAGE" --fail-on critical "${flags[@]}" --output table
+
+  build:
+    name: Build and scan without publication
+    if: github.event_name == 'pull_request'
+    needs: scan-inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify immutable Dockerfile inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t bases < <(awk '/^FROM / { print $2 }' Dockerfile)
+          test "${#bases[@]}" -eq 2
+          test "${bases[0]}" = "$BUILDER_IMAGE"
+          test "${bases[1]}" = "$RUNTIME_IMAGE"
+
+      - name: Build image without pushing
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
+
+      - name: Install pinned Grype
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$archive" "https://github.com/anchore/grype/releases/download/$GRYPE_VERSION/$archive"
+          echo "$GRYPE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/grype"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/grype" grype
+          echo "$RUNNER_TEMP/grype" >> "$GITHUB_PATH"
+
+      - name: Scan built image
+        shell: bash
+        env:
+          SCAN_IMAGE: docker:${{ env.LOCAL_IMAGE }}
+        run: grype "$SCAN_IMAGE" --fail-on critical --output table
+
+      - name: Verify fixed non-root runtime contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Config.User}}' "$LOCAL_IMAGE")" = "65532:65532"
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$LOCAL_IMAGE")" = '["/ctrldb-wipe"]'
+          cmd="$(docker image inspect --format '{{json .Config.Cmd}}' "$LOCAL_IMAGE")"
+          # An empty CMD serializes as [] or null depending on the Docker version.
+          test "$cmd" = '[]' || test "$cmd" = 'null'
+          status=0
+          docker run --rm "$LOCAL_IMAGE" --mode=test-wipe || status=$?
+          test "$status" -eq 2
+
+  verify-publication:
+    name: Verify manual publication candidate
+    if: github.event_name == 'workflow_dispatch'
+    needs: scan-inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse an unapproved ref or repository
+        shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirm_publication }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          IMAGE_REPOSITORY: ${{ vars.WIPE_IMAGE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = "publish"
+          test "$REF_TYPE" = "branch"
+          test "$REF_NAME" = "$DEFAULT_BRANCH"
+          [[ "$IMAGE_REPOSITORY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z][a-z0-9._-]{0,62}/ctrldb-wipe$ ]]
+
+      - name: Check out the selected ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify immutable Dockerfile inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t bases < <(awk '/^FROM / { print $2 }' Dockerfile)
+          test "${#bases[@]}" -eq 2
+          test "${bases[0]}" = "$BUILDER_IMAGE"
+          test "${bases[1]}" = "$RUNTIME_IMAGE"
+
+      - name: Build before authentication
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
+
+      - name: Install pinned Grype
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$archive" "https://github.com/anchore/grype/releases/download/$GRYPE_VERSION/$archive"
+          echo "$GRYPE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/grype"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/grype" grype
+          echo "$RUNNER_TEMP/grype" >> "$GITHUB_PATH"
+
+      - name: Scan the publication candidate before credential grant
+        shell: bash
+        env:
+          SCAN_IMAGE: docker:${{ env.LOCAL_IMAGE }}
+        run: grype "$SCAN_IMAGE" --fail-on critical --output table
+
+      - name: Verify fixed non-root runtime contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Config.User}}' "$LOCAL_IMAGE")" = "65532:65532"
+          test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$LOCAL_IMAGE")" = '["/ctrldb-wipe"]'
+          cmd="$(docker image inspect --format '{{json .Config.Cmd}}' "$LOCAL_IMAGE")"
+          # An empty CMD serializes as [] or null depending on the Docker version.
+          test "$cmd" = '[]' || test "$cmd" = 'null'
+          status=0
+          docker run --rm "$LOCAL_IMAGE" --mode=test-wipe || status=$?
+          test "$status" -eq 2
+
+  publish:
+    name: Publish immutable image (manual)
+    if: github.event_name == 'workflow_dispatch'
+    needs:
+      - scan-inputs
+      - verify-publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: wipe-image-publication
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Revalidate the approved ref and repository
+        shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirm_publication }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          IMAGE_REPOSITORY: ${{ vars.WIPE_IMAGE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = "publish"
+          test "$REF_TYPE" = "branch"
+          test "$REF_NAME" = "$DEFAULT_BRANCH"
+          [[ "$IMAGE_REPOSITORY" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z][a-z0-9._-]{0,62}/ctrldb-wipe$ ]]
+
+      - name: Check out the approved default-branch commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify immutable Dockerfile inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t bases < <(awk '/^FROM / { print $2 }' Dockerfile)
+          test "${#bases[@]}" -eq 2
+          test "${bases[0]}" = "$BUILDER_IMAGE"
+          test "${bases[1]}" = "$RUNTIME_IMAGE"
+
+      - name: Rebuild the approved source and immutable bases
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
+
+      # Workload Identity Federation without third-party actions: exchange the
+      # GitHub OIDC token at Google STS, then mint a ten-minute access token for
+      # the publisher service account. Tokens stay inside this step and masked.
+      - name: Authenticate through Workload Identity Federation and push
+        shell: bash
+        env:
+          IMAGE_REPOSITORY: ${{ vars.WIPE_IMAGE_REPOSITORY }}
+          SOURCE_SHA: ${{ github.sha }}
+          WIF_PROVIDER: ${{ vars.WIPE_IMAGE_WIF_PROVIDER }}
+          PUBLISHER_SA: ${{ vars.WIPE_IMAGE_PUBLISHER_SA }}
+        run: |
+          set -euo pipefail
+          [[ "$WIF_PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          [[ "$PUBLISHER_SA" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$ ]]
+          audience="//iam.googleapis.com/$WIF_PROVIDER"
+          oidc="$(curl -fsS --proto '=https' -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --get --data-urlencode "audience=$audience" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value')"
+          echo "::add-mask::$oidc"
+          federated="$(jq -n --arg audience "$audience" --arg token "$oidc" '{
+            grantType: "urn:ietf:params:oauth:grant-type:token-exchange", audience: $audience,
+            scope: "https://www.googleapis.com/auth/cloud-platform",
+            requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
+            subjectTokenType: "urn:ietf:params:oauth:token-type:jwt", subjectToken: $token}' |
+            curl -fsS --proto '=https' -H 'Content-Type: application/json' --data @- https://sts.googleapis.com/v1/token |
+            jq -r '.access_token')"
+          echo "::add-mask::$federated"
+          ACCESS_TOKEN="$(jq -n '{scope: ["https://www.googleapis.com/auth/cloud-platform"], lifetime: "600s"}' |
+            curl -fsS --proto '=https' -H "Authorization: Bearer $federated" -H 'Content-Type: application/json' --data @- \
+              "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$PUBLISHER_SA:generateAccessToken" |
+            jq -r '.accessToken')"
+          echo "::add-mask::$ACCESS_TOKEN"
+          unset oidc federated
+          test -n "$ACCESS_TOKEN" && test "$ACCESS_TOKEN" != null
+          registry="${IMAGE_REPOSITORY%%/*}"
+          tag="$IMAGE_REPOSITORY:src-$SOURCE_SHA"
+          trap 'docker logout "https://$registry" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://$registry"
+          docker tag "$LOCAL_IMAGE" "$tag"
+          docker push "$tag"
+          digest="$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          immutable="$IMAGE_REPOSITORY@$digest"
+          echo "Published immutable reference: $immutable"
+          echo "Published immutable reference: \`$immutable\`" >> "$GITHUB_STEP_SUMMARY"

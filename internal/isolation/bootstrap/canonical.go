@@ -24,10 +24,11 @@ import (
 var (
 	desiredProjectPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 	desiredLocationPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+	desiredImagePattern    = regexp.MustCompile(`^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?@sha256:[0-9a-f]{64}$`)
 )
 
 // CanonicalJSON returns the compact, hash-bound representation suitable for
-// review, approval, and M1-05's BootstrapEnvelopeV1 handoff.
+// review, approval, and BootstrapEnvelopeV2 handoff.
 func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	contract, err := validateCompiledPayload(value.payload)
 	if err != nil || contract.Digest() != value.contract.Digest() {
@@ -37,7 +38,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV1, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: compiledPermissionSchema(value.payload.Permissions), Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -59,7 +60,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV1 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != compiledPermissionSchema(wire.Payload.Permissions) || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -106,8 +107,11 @@ func validateCompiledPayload(payload compiledPayloadV1) (domain.ExecutionContrac
 	if !slices.Equal(payload.CleanupCapabilities, isolation.InitialCleanupCapabilities()) {
 		return domain.ExecutionContract{}, invalidCompiled("cleanup capabilities")
 	}
-	definitions := stepRegistry(expectedResources)
-	if err := validatePermissionEvidence(payload.Permissions, definitions, payload.Desired.Account, payload.Desired.Project, payload.Plan.CreatedAt); err != nil {
+	definitions, err := bindStepPermissionMatrices(planningStepRegistry(expectedResources, payload.Permissions), expectedResources, payload.Desired.Account)
+	if err != nil {
+		return domain.ExecutionContract{}, invalidCompiled("permission matrices")
+	}
+	if err := validatePlanningPermissionEvidence(payload.Permissions, definitions, payload.Desired.Account, payload.Desired.Project, payload.Plan.CreatedAt); err != nil {
 		return domain.ExecutionContract{}, invalidCompiled("permission evidence")
 	}
 	if err := validateBinding(payload.Binding, payload.Plan, payload.Permissions.Revision); err != nil {
@@ -116,7 +120,7 @@ func validateCompiledPayload(payload compiledPayloadV1) (domain.ExecutionContrac
 	expectedPlan, contract, err := buildPlanValues(
 		payload.Plan.PlanID, payload.Desired.Project, payload.Plan.Environment, payload.Desired.Account,
 		payload.Plan.CreatedAt, payload.Plan.ExpiresAt, payload.Plan.PolicyHash.Local, payload.Plan.PolicyHash.Approved,
-		payload.Pricing, definitions, expectedResources, payload.Limits,
+		payload.Pricing, definitions, expectedResources, payload.Limits, payload.Permissions,
 	)
 	if err != nil || !equalCanonicalValue(expectedPlan, payload.Plan) {
 		return domain.ExecutionContract{}, invalidCompiled("plan bindings")
@@ -141,6 +145,9 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		!plan.ExpiresAt.Equal(plan.CreatedAt.Add(time.Duration(desired.PlanValiditySeconds)*time.Second)) {
 		return invalidCompiled("plan validity")
 	}
+	if desired.WipeMaxLifetimeSeconds <= 0 {
+		return invalidCompiled("wipe lifetime")
+	}
 	prefix, err := netip.ParsePrefix(desired.CIDR)
 	if err != nil || prefix != prefix.Masked() || !prefix.Addr().IsPrivate() {
 		return invalidCompiled("desired CIDR")
@@ -149,13 +156,14 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		config.LabelManagedBy:   config.LabelManagedByValue,
 		config.LabelEnvironment: config.TestEnvironmentLabel,
 		config.LabelPurpose:     config.TestResourcePurposeLabel,
-	}) || desired.NamePrefix != config.TestResourcePrefix {
+	}) || !config.ValidHarnessPrefix(desired.NamePrefix) {
 		return invalidCompiled("desired labels")
 	}
 	values := []string{desired.ControlBucket, desired.AuditBucket, desired.VPC, desired.Subnet, desired.Router, desired.NAT,
 		desired.IAPFirewall, desired.InternalFirewall, desired.NodeTag, desired.OperatorPrincipal,
 		desired.DestructivePrincipal, desired.VMPrincipal, desired.WipePrincipal, desired.CIPrincipal,
-		desired.OperatorRole, desired.DestructiveRole, desired.WipeRunJob, desired.WipeSchedulerJob, desired.ImageDigest}
+		desired.OperatorRole, desired.DestructiveRole, desired.OperatorSupportRole, desired.DestructiveSupportRole,
+		desired.SubnetUserRole, desired.WipeRunJob, desired.WipeSchedulerJob}
 	for _, value := range values {
 		if value == "" || strings.TrimSpace(value) != value {
 			return invalidCompiled("desired value")
@@ -164,10 +172,16 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 	if desired.ControlBucket == desired.AuditBucket {
 		return invalidCompiled("distinct control and audit buckets")
 	}
-	if desired.IAPFirewall != iapFirewallName || desired.InternalFirewall != internalFirewallName ||
-		desired.NodeTag != testNodeTag || desired.OperatorRole != operatorRoleName ||
-		desired.DestructiveRole != destructiveRoleName || desired.WipeScheduleUTC != wipeScheduleUTC ||
-		!strings.HasPrefix(desired.ImageDigest, "sha256:") || !sha256Pattern.MatchString(strings.TrimPrefix(desired.ImageDigest, "sha256:")) {
+	names, err := config.NamesForHarnessPrefix(desired.NamePrefix)
+	if err != nil || desired.VPC != names.VPC || desired.Router != names.Router || desired.NAT != names.NAT ||
+		!strings.HasPrefix(desired.Subnet, desired.NamePrefix) {
+		return invalidCompiled("desired namespace")
+	}
+	if desired.IAPFirewall != names.IAPFirewall || desired.InternalFirewall != names.InternalFirewall ||
+		desired.NodeTag != names.NodeTag || desired.OperatorRole != names.OperatorRole ||
+		desired.DestructiveRole != names.DestructiveRole || desired.OperatorSupportRole != names.OperatorSupportRole ||
+		desired.DestructiveSupportRole != names.DestructiveSupportRole || desired.SubnetUserRole != names.SubnetUserRole ||
+		!NightlyWipeContractMatches(desired) || !equalCanonicalValue(desired.IAMIdentities, iamIdentitiesDesiredState(desired)) {
 		return invalidCompiled("protocol-owned desired state")
 	}
 	if err := config.ValidateHarnessPrincipalSet(
@@ -179,17 +193,29 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 	return nil
 }
 
+// NightlyWipeContractMatches reports whether desired carries the complete
+// compiler-owned T7 contract, including an immutable same-project image.
+// Provider adapters call this before translating plan fields to API inputs.
+func NightlyWipeContractMatches(desired HarnessDesiredState) bool {
+	imageParts := strings.Split(desired.NightlyWipe.RunJob.ImageReference, "/")
+	return len(imageParts) == 4 && imageParts[1] == desired.Project &&
+		desiredImagePattern.MatchString(desired.NightlyWipe.RunJob.ImageReference) &&
+		equalCanonicalValue(desired.NightlyWipe, nightlyWipeDesiredState(desired))
+}
+
 func validateLimitsAndPricing(limits RunLimits, price PricingEvidence, plan domain.Plan, desired HarnessDesiredState) error {
 	if limits.MaximumMachineType == "" || limits.MaximumMachineType != price.MachineType ||
 		price.Region != desired.Region || price.Zone != desired.Zone || !strings.HasPrefix(price.Zone, price.Region+"-") ||
 		limits.MaximumGuestCPUs != price.GuestCPUs || limits.MaximumMemoryMiB != price.MemoryMiB ||
 		limits.MaximumDiskGiB != price.DiskGiB || limits.MaximumInstances != price.Instances ||
-		limits.MaximumLifetimeSec != price.LifetimeSeconds || price.Currency != "USD" ||
+		limits.MaximumLifetimeSec != price.LifetimeSeconds || limits.MaximumLifetimeSec != desired.WipeMaxLifetimeSeconds || price.Currency != "USD" ||
 		limits.MaximumDiskGiB <= 0 || limits.MaximumInstances <= 0 || limits.MaximumLifetimeSec <= 0 ||
 		limits.MaximumCostMicros < 0 || limits.MaximumCostMicros > maximumExactMicros ||
 		limits.EstimatedCostMicros != price.EstimatedRunMicros || limits.EstimatedCostMicros < 0 ||
-		limits.EstimatedCostMicros > limits.MaximumCostMicros || price.Schema != PricingSchemaV1 ||
-		!sha256Pattern.MatchString(price.Revision) || !validUTC(price.ObservedAt) || !validUTC(price.ValidUntil) ||
+		limits.EstimatedCostMicros > limits.MaximumCostMicros || price.Schema != PricingSchemaV3 ||
+		!sha256Pattern.MatchString(price.Revision) || !sha256Pattern.MatchString(price.PriceTableRevision) ||
+		!validPricingProvenance(price) || !validPricingComponents(price) ||
+		!validUTC(price.ObservedAt) || !validUTC(price.ValidUntil) ||
 		!price.ObservedAt.Before(price.ValidUntil) || price.ObservedAt.After(plan.CreatedAt) ||
 		!plan.CreatedAt.Before(price.ValidUntil) {
 		return invalidCompiled("limits or pricing")
@@ -282,6 +308,7 @@ func clonePayload(payload compiledPayloadV1) compiledPayloadV1 {
 	payload.Plan = clonePlan(payload.Plan)
 	payload.Desired = cloneDesired(payload.Desired)
 	payload.DesiredResources = append([]DesiredResource(nil), payload.DesiredResources...)
+	payload.Pricing = clonePricingEvidence(payload.Pricing)
 	payload.Permissions = clonePermissionEvidence(payload.Permissions)
 	payload.CleanupCapabilities = append([]isolation.CleanupCapability(nil), payload.CleanupCapabilities...)
 	payload.Intents = cloneIntents(payload.Intents)
@@ -289,15 +316,38 @@ func clonePayload(payload compiledPayloadV1) compiledPayloadV1 {
 	return payload
 }
 
-func clonePlan(plan domain.Plan) domain.Plan {
-	encoded, _ := json.Marshal(plan)
-	var result domain.Plan
-	_ = json.Unmarshal(encoded, &result)
+func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
+	value.Labels = cloneMap(value.Labels)
+	value.IAMIdentities.Roles = append([]IAMRoleDesiredState(nil), value.IAMIdentities.Roles...)
+	for index := range value.IAMIdentities.Roles {
+		value.IAMIdentities.Roles[index].Permissions = cloneStrings(value.IAMIdentities.Roles[index].Permissions)
+	}
+	value.IAMIdentities.ProjectBindings = cloneIAMBindings(value.IAMIdentities.ProjectBindings)
+	value.IAMIdentities.SubnetBindings = cloneIAMBindings(value.IAMIdentities.SubnetBindings)
+	value.IAMIdentities.ServiceAccountBindings = cloneIAMBindings(value.IAMIdentities.ServiceAccountBindings)
+	value.NightlyWipe.RunJob.Args = cloneStrings(value.NightlyWipe.RunJob.Args)
+	value.NightlyWipe.Compensation.DeleteOrder = cloneStrings(value.NightlyWipe.Compensation.DeleteOrder)
+	return value
+}
+
+func cloneIAMBindings(values []IAMBindingDesiredState) []IAMBindingDesiredState {
+	result := append([]IAMBindingDesiredState(nil), values...)
+	for index := range result {
+		if result[index].Condition != nil {
+			condition := *result[index].Condition
+			result[index].Condition = &condition
+		}
+	}
 	return result
 }
 
-func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
-	value.Labels = cloneMap(value.Labels)
+func clonePricingEvidence(value PricingEvidence) PricingEvidence {
+	value.PriceTableRegions = cloneStrings(value.PriceTableRegions)
+	value.Sources = append([]PricingSource(nil), value.Sources...)
+	components := pricingComponentEstimates(&value.Components)
+	for _, component := range components {
+		component.SourceIDs = cloneStrings(component.SourceIDs)
+	}
 	return value
 }
 
@@ -308,6 +358,8 @@ func cloneIntents(values []StepIntent) []StepIntent {
 		value.Dependencies = cloneStrings(value.Dependencies)
 		value.Preconditions = cloneStrings(value.Preconditions)
 		value.Verification = cloneStrings(value.Verification)
+		value.ForwardPermissions = append([]PermissionRequirement{}, value.ForwardPermissions...)
+		value.CompensationPermissions = append([]PermissionRequirement{}, value.CompensationPermissions...)
 		value.Transition = cloneTransition(value.Transition)
 		result[index] = value
 	}
@@ -332,6 +384,7 @@ func cloneRisks(value RiskSummary) RiskSummary {
 
 func clonePermissionEvidence(value PermissionEvidence) PermissionEvidence {
 	value.Grants = append([]PermissionGrant(nil), value.Grants...)
+	value.Deferred = append([]PermissionRequirement(nil), value.Deferred...)
 	return value
 }
 

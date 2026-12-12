@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -12,10 +13,10 @@ import (
 )
 
 const (
-	schemaVersion          = "gcloud-560/version-v1"
 	schemaAuth             = "gcloud-560/auth-list-v1"
 	schemaConfiguration    = "gcloud-560/config-list-v1"
 	schemaProject          = "gcloud-560/project-describe-v1"
+	schemaIdentity         = "IdentitySnapshotV2"
 	schemaRegions          = "gcloud-560/compute-regions-v1"
 	schemaZones            = "gcloud-560/compute-zones-v1"
 	schemaMachineTypes     = "gcloud-560/compute-machine-types-v1"
@@ -30,7 +31,7 @@ const (
 	schemaResourcePolicies = "gcloud-560/compute-resource-policies-v1"
 	schemaServiceAccounts  = "gcloud-560/iam-service-accounts-v1"
 	schemaRoles            = "gcloud-560/iam-roles-v1"
-	schemaBuckets          = "gcloud-560/storage-buckets-v1"
+	schemaBuckets          = "gcloud-560/storage-buckets-v2"
 	schemaSecrets          = "gcloud-560/secrets-v1"
 	schemaRunJobs          = "gcloud-560/run-jobs-v1"
 	schemaSchedulerJobs    = "gcloud-560/scheduler-jobs-v1"
@@ -138,8 +139,9 @@ type roleWire struct {
 	Deleted bool   `json:"deleted"`
 }
 type bucketWire struct {
-	Name     string `json:"name"`
-	Location string `json:"location"`
+	Generation json.Number `json:"generation"`
+	Name       string      `json:"name"`
+	Location   string      `json:"location"`
 }
 type secretWire struct {
 	Name string `json:"name"`
@@ -159,18 +161,8 @@ type serviceWire struct {
 	} `json:"config"`
 }
 
-func authArguments(ctx commandContext) []string {
-	return globalArguments(ctx, "auth", "list", "--filter=account="+ctx.account, "--format=json(account)")
-}
-func configurationArguments(ctx commandContext) []string {
-	return globalArguments(ctx, "config", "list", "--format=json(core.account,core.project,auth.impersonate_service_account)")
-}
-func projectArguments(ctx commandContext) []string {
-	return globalArguments(ctx, "projects", "describe", ctx.project, "--format=json(projectId,projectNumber,lifecycleState)")
-}
-
 func (client *ReadClient) readRegions(ctx context.Context, command commandContext) ([]observation.Region, error) {
-	data, err := client.run(ctx, schemaRegions, globalArguments(command, "compute", "regions", "list", "--format=json(name,status,deprecated.state,selfLink)"))
+	data, err := client.googleRegions(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +182,7 @@ func (client *ReadClient) readRegions(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readZones(ctx context.Context, command commandContext) ([]observation.Zone, error) {
-	data, err := client.run(ctx, schemaZones, globalArguments(command, "compute", "zones", "list", "--format=json(name,region,status,deprecated.state,selfLink)"))
+	data, err := client.googleZones(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -214,11 +206,14 @@ func (client *ReadClient) readZones(ctx context.Context, command commandContext)
 }
 
 func (client *ReadClient) readMachineTypes(ctx context.Context, command commandContext) ([]observation.MachineType, error) {
-	args := globalArguments(command, "compute", "machine-types", "list", "--zones="+command.zone, "--format=json(name,zone,guestCpus,memoryMb,isSharedCpu,deprecated.state,selfLink)")
-	data, err := client.run(ctx, schemaMachineTypes, args)
+	data, err := client.googleMachineTypes(ctx, command)
 	if err != nil {
 		return nil, err
 	}
+	return parseMachineTypes(data, command)
+}
+
+func parseMachineTypes(data []byte, command commandContext) ([]observation.MachineType, error) {
 	var wire []machineWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schemaMachineTypes, err)
@@ -226,6 +221,13 @@ func (client *ReadClient) readMachineTypes(ctx context.Context, command commandC
 	result := make([]observation.MachineType, 0, len(wire))
 	for _, item := range wire {
 		zone, locationOK := normalizeComputeLocation(item.Zone, command.project, "zones")
+		// gcloud 560 projects machine-type zones as short names. Only accept
+		// that shape when the full selfLink independently binds the exact
+		// project, requested zone, collection, and machine name.
+		if !locationOK && item.Zone == command.zone && computeSelfLinkMatches(item.SelfLink,
+			networkProvider(command.project, "zones", command.zone, "machineTypes", item.Name)) {
+			zone, locationOK = command.zone, true
+		}
 		if !locationOK {
 			return nil, sourceError(schemaMachineTypes, errInvalidJSON)
 		}
@@ -239,11 +241,15 @@ func (client *ReadClient) readMachineTypes(ctx context.Context, command commandC
 }
 
 func (client *ReadClient) readNetworks(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readGlobalResources(ctx, command, schemaNetworks, observation.ResourceNetwork, []string{"compute", "networks", "list", "--format=json(name,selfLink)"})
+	data, err := client.googleNetworks(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return parseGlobalResources(data, command, schemaNetworks, observation.ResourceNetwork)
 }
 
 func (client *ReadClient) readSubnets(ctx context.Context, command commandContext) ([]observation.SubnetRange, []observation.Resource, error) {
-	data, err := client.run(ctx, schemaSubnets, globalArguments(command, "compute", "networks", "subnets", "list", "--format=json(name,region,ipCidrRange,secondaryIpRanges.ipCidrRange,selfLink)"))
+	data, err := client.googleSubnets(ctx, command)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -268,7 +274,7 @@ func (client *ReadClient) readSubnets(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readRouters(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaRouters, globalArguments(command, "compute", "routers", "list", "--format=json(name,region,nats.name,selfLink)"))
+	data, err := client.googleRouters(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +298,7 @@ func (client *ReadClient) readRouters(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readFirewalls(ctx context.Context, command commandContext) ([]observation.FirewallRule, []observation.Resource, error) {
-	data, err := client.run(ctx, schemaFirewalls, globalArguments(command, "compute", "firewall-rules", "list", "--format=json(name,selfLink,direction,disabled,sourceRanges,allowed.IPProtocol,allowed.ports)"))
+	data, err := client.googleFirewalls(ctx, command)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -314,10 +320,27 @@ func (client *ReadClient) readFirewalls(ctx context.Context, command commandCont
 }
 
 func (client *ReadClient) readInstances(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readZonalResources(ctx, command, schemaInstances, observation.ResourceInstance, []string{"compute", "instances", "list", "--format=json(name,zone,selfLink)"})
+	data, err := client.googleInstances(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	var wire []namedZonalWire
+	if err := decodeStrictJSON(data, &wire); err != nil {
+		return nil, sourceError(schemaInstances, err)
+	}
+	result := make([]observation.Resource, 0, len(wire))
+	for _, item := range wire {
+		location, locationOK := normalizeComputeLocation(item.Zone, command.project, "zones")
+		if !locationOK {
+			return nil, sourceError(schemaInstances, errInvalidJSON)
+		}
+		result = append(result, resource(command.project, observation.ResourceInstance, item.Name, location, item.SelfLink))
+	}
+	return result, nil
 }
+
 func (client *ReadClient) readDisks(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaDisks, globalArguments(command, "compute", "disks", "list", "--format=json(name,zone,region,selfLink)"))
+	data, err := client.googleDisks(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -342,10 +365,14 @@ func (client *ReadClient) readDisks(ctx context.Context, command commandContext)
 	return result, nil
 }
 func (client *ReadClient) readSnapshots(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readGlobalResources(ctx, command, schemaSnapshots, observation.ResourceSnapshot, []string{"compute", "snapshots", "list", "--format=json(name,selfLink)"})
+	data, err := client.googleSnapshots(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return parseGlobalResources(data, command, schemaSnapshots, observation.ResourceSnapshot)
 }
 func (client *ReadClient) readAddresses(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaAddresses, globalArguments(command, "compute", "addresses", "list", "--format=json(name,region,selfLink)"))
+	data, err := client.googleAddresses(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -368,11 +395,15 @@ func (client *ReadClient) readAddresses(ctx context.Context, command commandCont
 	return result, nil
 }
 func (client *ReadClient) readResourcePolicies(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readRegionalResources(ctx, command, schemaResourcePolicies, observation.ResourceResourcePolicy, []string{"compute", "resource-policies", "list", "--format=json(name,region,selfLink)"})
+	data, err := client.googleResourcePolicies(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return parseRegionalResources(data, command, schemaResourcePolicies, observation.ResourceResourcePolicy)
 }
 
 func (client *ReadClient) readServiceAccounts(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaServiceAccounts, globalArguments(command, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)"))
+	data, err := client.serviceAccounts(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +425,7 @@ func (client *ReadClient) readServiceAccounts(ctx context.Context, command comma
 }
 
 func (client *ReadClient) readRoles(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaRoles, globalArguments(command, "iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)"))
+	data, err := client.customRoles(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +445,7 @@ func (client *ReadClient) readRoles(ctx context.Context, command commandContext)
 }
 
 func (client *ReadClient) readBuckets(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaBuckets, globalArguments(command, "storage", "buckets", "list", "--format=json(name,location)"))
+	data, err := client.googleBuckets(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -425,16 +456,22 @@ func (client *ReadClient) readBuckets(ctx context.Context, command commandContex
 	result := make([]observation.Resource, 0, len(wire))
 	for _, item := range wire {
 		providerID := normalizedProviderID(command.project, observation.ResourceBucket, "global", item.Name)
-		result = append(result, resource(command.project, observation.ResourceBucket, item.Name, strings.ToLower(item.Location), providerID))
+		entry := resource(command.project, observation.ResourceBucket, item.Name, strings.ToLower(item.Location), providerID)
+		entry.ImmutableID = string(item.Generation)
+		result = append(result, entry)
 	}
 	return result, nil
 }
 
 func (client *ReadClient) readSecrets(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaSecrets, globalArguments(command, "secrets", "list", "--format=json(name)"))
+	data, err := client.googleSecrets(ctx, command)
 	if err != nil {
 		return nil, err
 	}
+	return parseSecrets(data, command)
+}
+
+func parseSecrets(data []byte, command commandContext) ([]observation.Resource, error) {
 	var wire []secretWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schemaSecrets, err)
@@ -442,17 +479,22 @@ func (client *ReadClient) readSecrets(ctx context.Context, command commandContex
 	result := make([]observation.Resource, 0, len(wire))
 	prefix := "projects/" + command.project + "/secrets/"
 	for _, item := range wire {
-		if !strings.HasPrefix(item.Name, prefix) {
+		name := strings.TrimPrefix(item.Name, prefix)
+		if name == item.Name && command.projectNumber != "" {
+			// Secret Manager returns a project number. The mapping was read
+			// and verified from this exact project's Resource Manager response.
+			name = strings.TrimPrefix(item.Name, "projects/"+command.projectNumber+"/secrets/")
+		}
+		if name == item.Name || name == "" || strings.Contains(name, "/") {
 			return nil, sourceError(schemaSecrets, errInvalidJSON)
 		}
-		result = append(result, resource(command.project, observation.ResourceSecret, strings.TrimPrefix(item.Name, prefix), "global", item.Name))
+		result = append(result, resource(command.project, observation.ResourceSecret, name, "global", prefix+name))
 	}
 	return result, nil
 }
 
 func (client *ReadClient) readRunJobs(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	args := globalArguments(command, "run", "jobs", "list", "--region="+command.region, "--format=json(metadata.name)")
-	data, err := client.run(ctx, schemaRunJobs, args)
+	data, err := client.googleRunJobs(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -469,11 +511,14 @@ func (client *ReadClient) readRunJobs(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readSchedulerJobs(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	args := globalArguments(command, "scheduler", "jobs", "list", "--location="+command.region, "--format=json(name)")
-	data, err := client.run(ctx, schemaSchedulerJobs, args)
+	data, err := client.googleSchedulerJobs(ctx, command)
 	if err != nil {
 		return nil, err
 	}
+	return parseSchedulerJobs(data, command)
+}
+
+func parseSchedulerJobs(data []byte, command commandContext) ([]observation.Resource, error) {
 	var wire []schedulerJobWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schemaSchedulerJobs, err)
@@ -490,7 +535,7 @@ func (client *ReadClient) readSchedulerJobs(ctx context.Context, command command
 }
 
 func (client *ReadClient) readAPIs(ctx context.Context, command commandContext, required []string) ([]observation.APIService, error) {
-	data, err := client.run(ctx, schemaAPIs, globalArguments(command, "services", "list", "--enabled", "--format=json(config.name,state)"))
+	data, err := client.enabledServices(ctx, command)
 	if err != nil {
 		return nil, err
 	}
@@ -519,11 +564,7 @@ func (client *ReadClient) readAPIs(ctx context.Context, command commandContext, 
 	return result, nil
 }
 
-func (client *ReadClient) readGlobalResources(ctx context.Context, command commandContext, schema string, kind observation.ResourceKind, commandParts []string) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schema, globalArguments(command, commandParts...))
-	if err != nil {
-		return nil, err
-	}
+func parseGlobalResources(data []byte, command commandContext, schema string, kind observation.ResourceKind) ([]observation.Resource, error) {
 	var wire []namedGlobalWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schema, err)
@@ -534,11 +575,7 @@ func (client *ReadClient) readGlobalResources(ctx context.Context, command comma
 	}
 	return result, nil
 }
-func (client *ReadClient) readRegionalResources(ctx context.Context, command commandContext, schema string, kind observation.ResourceKind, commandParts []string) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schema, globalArguments(command, commandParts...))
-	if err != nil {
-		return nil, err
-	}
+func parseRegionalResources(data []byte, command commandContext, schema string, kind observation.ResourceKind) ([]observation.Resource, error) {
 	var wire []namedRegionalWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schema, err)
@@ -553,37 +590,7 @@ func (client *ReadClient) readRegionalResources(ctx context.Context, command com
 	}
 	return result, nil
 }
-func (client *ReadClient) readZonalResources(ctx context.Context, command commandContext, schema string, kind observation.ResourceKind, commandParts []string) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schema, globalArguments(command, commandParts...))
-	if err != nil {
-		return nil, err
-	}
-	var wire []namedZonalWire
-	if err := decodeStrictJSON(data, &wire); err != nil {
-		return nil, sourceError(schema, err)
-	}
-	result := make([]observation.Resource, 0, len(wire))
-	for _, item := range wire {
-		location, locationOK := normalizeComputeLocation(item.Zone, command.project, "zones")
-		if !locationOK {
-			return nil, sourceError(schema, errInvalidJSON)
-		}
-		result = append(result, resource(command.project, kind, item.Name, location, item.SelfLink))
-	}
-	return result, nil
-}
 
-func parseVersion(data []byte) (string, error) {
-	var values map[string]string
-	if err := decodeVersionJSON(data, &values); err != nil {
-		return "", err
-	}
-	value := values["Google Cloud SDK"]
-	if value == "" {
-		return "", errInvalidJSON
-	}
-	return value, nil
-}
 func verifyAuth(data []byte, expected string) error {
 	var values []authWire
 	if err := decodeStrictJSON(data, &values); err != nil || len(values) != 1 || values[0].Account != expected {
@@ -599,12 +606,12 @@ func verifyConfiguration(data []byte, expectedAccount, expectedProject string) e
 	}
 	return nil
 }
-func verifyProject(data []byte, expected string) error {
+func verifiedProjectNumber(data []byte, expected string) (string, error) {
 	var value projectWire
-	if err := decodeStrictJSON(data, &value); err != nil || value.ProjectID != expected || value.ProjectNumber == "" || value.LifecycleState != "ACTIVE" {
-		return errInvalidJSON
+	if err := decodeStrictJSON(data, &value); err != nil || value.ProjectID != expected || !validNetworkID(value.ProjectNumber) || value.LifecycleState != "ACTIVE" {
+		return "", errInvalidJSON
 	}
-	return nil
+	return value.ProjectNumber, nil
 }
 
 func availability(status string, deprecated *deprecatedWire) (observation.Availability, bool) {

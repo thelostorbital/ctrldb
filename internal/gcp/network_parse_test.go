@@ -66,7 +66,13 @@ func TestNetworkParseRejectsHostileProviderOutputWithoutMutation(t *testing.T) {
 			target := networkTarget(t)
 			client, fake := testNetworkClient(t, ok(test.output))
 			result, err := client.ApplyStep(context.Background(), networkAuthorization(intent, target.Preflight), intent, networkStepResources(test.kind), target)
-			assertNetworkFailure(t, test.name, err, NetworkFailureSchema, domain.MutationNotOccurred)
+			kind := NetworkFailureSchema
+			if test.name == "oversized" {
+				// The official-client transport stops reading at the limit
+				// and reports a failed read, before any parse.
+				kind = NetworkFailureProcess
+			}
+			assertNetworkFailure(t, test.name, err, kind, domain.MutationNotOccurred)
 			assertNoCreate(t, fake.calls)
 			if len(fake.calls) != 1 || len(result.Created) != 0 {
 				t.Fatalf("calls = %d created = %d", len(fake.calls), len(result.Created))

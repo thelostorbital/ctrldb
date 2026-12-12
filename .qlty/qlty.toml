@@ -25,9 +25,14 @@ default = true
 
 [[plugin]]
 name = "golangci-lint"
-version = "2.13.2"
+version = "2.14.0"
 drivers = ["lint", "format"]
 mode = "block"
+
+# Match CI's module scope even when this checkout sits inside a Go workspace.
+[[plugins.definitions.golangci-lint.environment]]
+name = "GOWORK"
+value = "off"
 
 [[plugin]]
 name = "gitleaks"
@@ -36,7 +41,9 @@ mode = "block"
 
 [[plugin]]
 name = "osv-scanner"
-version = "2.3.0"
+# Call analysis loads this module's packages, so the scanner must be built
+# with a Go release that reads the go.mod language version (2.7.1: go 1.27.3).
+version = "2.7.1"
 mode = "block"
 
 [[plugin]]

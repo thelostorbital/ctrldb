@@ -1,0 +1,42 @@
+{
+  "create": {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/regions/us-central1/routers/ctrldb-example-router",
+        "service": "compute",
+        "type": "compute.routers"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.routers.create"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  "parent": {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/global/networks/2001",
+        "service": "compute",
+        "type": "compute.networks"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//compute.googleapis.com/projects/example-project/global/networks/2001",
+        "permission": "compute.networks.updatePolicy"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  }
+}

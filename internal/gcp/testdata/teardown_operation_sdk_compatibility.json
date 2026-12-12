@@ -1,0 +1,2880 @@
+[
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "minimal",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "futureField": {
+        "example": [
+          null,
+          1
+        ]
+      },
+      "name": "operation-example",
+      "status": "FUTURE"
+    },
+    "name": "future",
+    "output": {
+      "futureField": {
+        "example": [
+          null,
+          1
+        ]
+      },
+      "name": "operation-example",
+      "status": "FUTURE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": null,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error-null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {},
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error-empty",
+    "output": {
+      "error": {},
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": []
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error-empty-errors",
+    "output": {
+      "error": {},
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "code": "FUTURE",
+          "data": [
+            {
+              "key": "example",
+              "value": "fictional"
+            }
+          ],
+          "message": "fictional"
+        }
+      ]
+    },
+    "name": "warnings-message",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "code": "FUTURE",
+          "data": [
+            {
+              "key": "example",
+              "value": "fictional"
+            }
+          ],
+          "message": "fictional"
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": null
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors/null",
+    "output": {
+      "error": {},
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": []
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors/empty",
+    "output": {
+      "error": {},
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "error": {
+        "errors": [
+          null
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {}
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors/object",
+    "output": {
+      "error": {
+        "errors": [
+          {}
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": {}
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors/wrong-object",
+    "output": {
+      "error": {
+        "errors": [
+          {}
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": null
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails/null",
+    "output": {
+      "error": {
+        "errors": [
+          {}
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": []
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails/empty",
+    "output": {
+      "error": {
+        "errors": [
+          {}
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              null
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {}
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails/object",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {}
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": {}
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails/wrong-object",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {}
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].help.links/null",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": []
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].help.links/empty",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": [
+                    null
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].help.links/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": [
+                    {}
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].help.links/object",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": [
+                    {}
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].help.links/wrong-object",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "help": {
+                  "links": [
+                    {}
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": null
+    },
+    "name": "warnings/null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": []
+    },
+    "name": "warnings/empty",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        null
+      ]
+    },
+    "name": "warnings/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {}
+      ]
+    },
+    "name": "warnings/object",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": {}
+    },
+    "name": "warnings/wrong-object",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": null
+        }
+      ]
+    },
+    "name": "warnings[].data/null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": []
+        }
+      ]
+    },
+    "name": "warnings[].data/empty",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": [
+            null
+          ]
+        }
+      ]
+    },
+    "name": "warnings[].data/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": [
+            {}
+          ]
+        }
+      ]
+    },
+    "name": "warnings[].data/object",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": [
+            {}
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": {}
+        }
+      ]
+    },
+    "name": "warnings[].data/wrong-object",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "warnings": [
+        {
+          "data": [
+            {}
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": null
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.details/null",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {}
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": []
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.details/empty",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {}
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": [
+                null
+              ]
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.details/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": [
+                {}
+              ]
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.details/object",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": [
+                {}
+              ]
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": {}
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.details/wrong-object",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": [
+                {}
+              ]
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "id": 9007199254740993,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/numeric",
+    "output": {
+      "id": "9007199254740993",
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "id": "9007199254740993",
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/quoted",
+    "output": {
+      "id": "9007199254740993",
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "id": "9223372036854775808",
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/beyondint64",
+    "output": {
+      "id": "9223372036854775808",
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "id": null,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "id": 0,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/zero",
+    "output": {
+      "id": "0",
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "id": -1,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/negative",
+    "output": {
+      "id": "-1",
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "id": 1.5,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "id/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": 9007199254740993
+    },
+    "name": "targetId/numeric",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "9007199254740993"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "9007199254740993"
+    },
+    "name": "targetId/quoted",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "9007199254740993"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "9223372036854775808"
+    },
+    "name": "targetId/beyondint64",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "9223372036854775808"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": null
+    },
+    "name": "targetId/null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": 0
+    },
+    "name": "targetId/zero",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "0"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": -1
+    },
+    "name": "targetId/negative",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": "-1"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "status": "DONE",
+      "targetId": 1.5
+    },
+    "name": "targetId/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "progress": 9007199254740993,
+      "status": "DONE"
+    },
+    "name": "progress/numeric",
+    "output": {
+      "name": "operation-example",
+      "progress": 9007199254740993,
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "progress": "9007199254740993",
+      "status": "DONE"
+    },
+    "name": "progress/quoted",
+    "output": {
+      "name": "operation-example",
+      "progress": 9007199254740993,
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "progress": "9223372036854775808",
+      "status": "DONE"
+    },
+    "name": "progress/beyondint64",
+    "output": {
+      "name": "operation-example",
+      "progress": 9223372036854775808,
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "progress": null,
+      "status": "DONE"
+    },
+    "name": "progress/null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "progress": 0,
+      "status": "DONE"
+    },
+    "name": "progress/zero",
+    "output": {
+      "name": "operation-example",
+      "progress": 0,
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "progress": -1,
+      "status": "DONE"
+    },
+    "name": "progress/negative",
+    "output": {
+      "name": "operation-example",
+      "progress": -1,
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "progress": 1.5,
+      "status": "DONE"
+    },
+    "name": "progress/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "httpErrorStatusCode": 9007199254740993,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/numeric",
+    "output": {
+      "httpErrorStatusCode": 9007199254740993,
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "httpErrorStatusCode": "9007199254740993",
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/quoted",
+    "output": {
+      "httpErrorStatusCode": 9007199254740993,
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "httpErrorStatusCode": "9223372036854775808",
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/beyondint64",
+    "output": {
+      "httpErrorStatusCode": 9223372036854775808,
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "httpErrorStatusCode": null,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/null",
+    "output": {
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "httpErrorStatusCode": 0,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/zero",
+    "output": {
+      "httpErrorStatusCode": 0,
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "httpErrorStatusCode": -1,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/negative",
+    "output": {
+      "httpErrorStatusCode": -1,
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "httpErrorStatusCode": 1.5,
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "httpErrorStatusCode/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/numeric",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": "9007199254740993"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/quoted",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": "9223372036854775808"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/beyondint64",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 9223372036854775808
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": null
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/null",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {}
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/zero",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/negative",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "createdVmCount": 1.5
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.createdVmCount/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/numeric",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": "9007199254740993"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/quoted",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": "9223372036854775808"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/beyondint64",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 9223372036854775808
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": null
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/null",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {}
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/zero",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/negative",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "deletedVmCount": 1.5
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.deletedVmCount/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/numeric",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": "9007199254740993"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/quoted",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": "9223372036854775808"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/beyondint64",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 9223372036854775808
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": null
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/null",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {}
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/zero",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/negative",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "failedToCreateVmCount": 1.5
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.failedToCreateVmCount/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/numeric",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": "9007199254740993"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/quoted",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 9007199254740993
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": "9223372036854775808"
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/beyondint64",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 9223372036854775808
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": null
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/null",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {}
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/zero",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 0
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/negative",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": -1
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": {
+            "targetVmCount": 1.5
+          }
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus.example-zone.targetVmCount/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 9007199254740993
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/numeric",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 9007199254740993
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": "9007199254740993"
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/quoted",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 9007199254740993
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": "9223372036854775808"
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/beyondint64",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 9223372036854775808
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": null
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/null",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {}
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 0
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/zero",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 0
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": -1
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/negative",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": -1
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "code": 1.5
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations.example-zone.error.code/fraction",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {
+                  "metadatas": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].errorInfo.metadatas/null",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {
+                  "metadatas": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].errorInfo.metadatas/empty",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {
+                  "metadatas": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {
+                  "metadatas": []
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].errorInfo.metadatas/empty-list",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {
+                  "metadatas": {
+                    "example-zone": null
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].errorInfo.metadatas/null-value",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "errorInfo": {
+                  "metadatas": {
+                    "example-zone": null
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "dimensions": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.dimensions/null",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "dimensions": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.dimensions/empty",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "dimensions": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "dimensions": []
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.dimensions/empty-list",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "dimensions": {
+                    "example-zone": null
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.dimensions/null-value",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "dimensions": {
+                    "example-zone": null
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": null
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus/null",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {},
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {}
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus/empty",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {}
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": []
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus/empty-list",
+    "output": {
+      "instancesBulkInsertOperationMetadata": {},
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "instancesBulkInsertOperationMetadata": {
+        "perLocationStatus": {
+          "example-zone": null
+        }
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "instancesBulkInsertOperationMetadata.perLocationStatus/null-value",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": null
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations/null",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {},
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {}
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations/empty",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {}
+      },
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": []
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations/empty-list",
+    "output": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {},
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": null
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "setCommonInstanceMetadataOperationMetadata.perLocationOperations/null-value",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": 12.5
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.limit/numeric",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": 12.5
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": "12.5"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.limit/quoted",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": 12.5
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": 12
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.limit/integer",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": 12.0
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.limit/null",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "limit": "not-a-number"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.limit/invalid",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": 12.5
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.futureLimit/numeric",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": 12.5
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": "12.5"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.futureLimit/quoted",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": 12.5
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": 12
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.futureLimit/integer",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": 12.0
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.futureLimit/null",
+    "output": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {}
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "error": {
+        "errors": [
+          {
+            "errorDetails": [
+              {
+                "quotaInfo": {
+                  "futureLimit": "not-a-number"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "name": "operation-example",
+      "status": "DONE"
+    },
+    "name": "error.errors[].errorDetails[].quotaInfo.futureLimit/invalid",
+    "output": null
+  },
+  {
+    "accepted": false,
+    "input": {
+      "name": "operation-example",
+      "setCommonInstanceMetadataOperationMetadata": {
+        "perLocationOperations": {
+          "example-zone": {
+            "error": {
+              "details": [
+                {
+                  "@type": "example.invalid/type",
+                  "example": [
+                    null,
+                    false,
+                    {
+                      "count": 9007199254740993
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "status": "DONE"
+    },
+    "name": "arbitrary-details",
+    "output": null
+  }
+]

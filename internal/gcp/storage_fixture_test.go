@@ -10,44 +10,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
-// storagePermissionCatalog mirrors the M1-04 step registry; a permission
-// prover would emit exactly this list.
-var storagePermissionCatalog = []struct {
-	step        string
-	permissions []string
-}{
-	{"k1-audit-bootstrap", []string{"storage.buckets.create", "storage.buckets.get", "storage.objects.create", "storage.objects.get"}},
-	{"k1-retention-lock", []string{"storage.buckets.get", "storage.buckets.update"}},
-	{"k2-control-bucket", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update"}},
-	{"k3-bucket-iam", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
-	{"k4-seed-control", []string{"storage.objects.create", "storage.objects.get"}},
-	{"k5-lock-round-trip", []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"}},
-	{"t1-network", []string{"compute.networks.create", "compute.networks.get"}},
-	{"t2-subnet", []string{"compute.subnetworks.create", "compute.subnetworks.get"}},
-	{"t3-nat", []string{"compute.routers.create", "compute.routers.get", "compute.routers.update"}},
-	{"t4-firewall", []string{"compute.firewalls.create", "compute.firewalls.get"}},
-	{"t5-identities", []string{"iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}},
-	{"t6-control-prefix", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
-	{"t7-nightly-wipe", []string{"cloudscheduler.jobs.create", "cloudscheduler.jobs.get", "iam.serviceAccounts.actAs", "run.jobs.create", "run.jobs.get", "run.jobs.run"}},
-	{"t8-isolation-gate", []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}},
+func storageFixturePlan(t *testing.T, prefixes ...string) bootstrap.CompiledPlan {
+	t.Helper()
+	return storagePermissionFixturePlan(t, false, prefixes...)
 }
 
-func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
+func storagePermissionFixturePlan(t *testing.T, staged bool, prefixes ...string) bootstrap.CompiledPlan {
 	t.Helper()
 	createdAt := storageTestNow.Add(-10 * time.Minute)
-	configuration := validHarnessConfiguration(t)
+	configuration := validHarnessConfiguration(t, prefixes...)
 	services := make([]observation.APIService, 0)
 	for _, service := range bootstrap.RequiredAPIs() {
 		services = append(services, observation.APIService{Name: service, State: observation.APIEnabled})
 	}
 	preflight, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: storageTestAccount, Project: storageTestProject, Region: storageTestRegion, Zone: "us-central1-a",
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute), Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/regions/us-central1"}},
 		Zones:   []observation.Zone{{Name: "us-central1-a", Region: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/zones/us-central1-a"}},
@@ -63,23 +44,43 @@ func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		CreatedAt: createdAt, ExpiresAt: createdAt.Add(time.Hour), LocalPolicyHash: hexRepeat("a"), ApprovedPolicyHash: hexRepeat("a"),
 		Pricing: bootstrap.PricingEvidence{MachineType: "e2-medium", Region: storageTestRegion, Zone: "us-central1-a", GuestCPUs: 2, MemoryMiB: 4096,
 			DiskGiB: 100, Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000, Currency: "USD",
-			PriceTableDate: "2026-09-09", Schema: bootstrap.PricingSchemaV1, ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute)},
+			Components:     fixturePricingComponents(),
+			PriceTableDate: "2026-09-09", PriceTableRevision: hexRepeat("b"), PriceTableRegions: []string{storageTestRegion},
+			Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-09", Selection: "fictional test pricing"}},
+			Schema:  bootstrap.PricingSchemaV3, ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute)},
 	}
 	request.Pricing.Revision = revisionOf(t, request.Pricing)
-	grants := make([]bootstrap.PermissionGrant, 0)
-	for _, step := range storagePermissionCatalog {
-		for _, permission := range step.permissions {
-			grants = append(grants, bootstrap.PermissionGrant{StepID: step.step, Identity: domain.IdentityHuman, Permission: permission, Granted: true})
+	grants, err := bootstrap.ExpectedPermissionGrants(configuration, storageTestAccount)
+	if err != nil {
+		t.Fatalf("ExpectedPermissionGrants() unexpected error: %v", err)
+	}
+	request.Permissions = bootstrap.PermissionEvidence{Account: storageTestAccount, Project: storageTestProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
+		ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute), Grants: grants}
+	if staged {
+		request.Permissions.Schema = bootstrap.PermissionEvidenceSchemaV3
+		request.Permissions.Grants, request.Permissions.Deferred, err = bootstrap.InitialPermissionCatalogue(configuration, storageTestAccount)
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
-	request.Permissions = bootstrap.PermissionEvidence{Account: storageTestAccount, Project: storageTestProject, Schema: bootstrap.PermissionEvidenceSchemaV1,
-		ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute), Grants: grants}
 	request.Permissions.Revision = revisionOf(t, request.Permissions)
 	plan, err := bootstrap.Compile(request)
 	if err != nil {
 		t.Fatalf("bootstrap.Compile() error = %v", err)
 	}
 	return plan
+}
+
+func fixturePricingComponents() bootstrap.PricingComponents {
+	estimate := func(amount int64, basis string) bootstrap.PricingComponentEstimate {
+		return bootstrap.PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
+	}
+	return bootstrap.PricingComponents{
+		Compute: estimate(1_000_000, "maximum compute"), Disks: estimate(1_000_000, "maximum disks"),
+		CloudNAT: estimate(500_000, "bounded NAT"), Scheduler: estimate(500_000, "bounded scheduler"),
+		Run: estimate(500_000, "bounded Run"), Storage: estimate(500_000, "bounded storage"),
+		Logging: estimate(500_000, "bounded logging"), TransientVerification: estimate(500_000, "bounded transient verification"),
+	}
 }
 
 func revisionOf(t *testing.T, value any) string {

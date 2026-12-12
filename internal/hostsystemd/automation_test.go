@@ -212,7 +212,7 @@ func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 	}
 	guard := string(units.files[0].data)
 	start := "ExecStart=/opt/ctrldb-example/.release-" + strings.Repeat("b", 64) + "/ctrldb-agent boot-start --stack /opt/ctrldb-example --session-key-sha256 " + strings.Repeat("c", 64) + "\n"
-	if !strings.Contains(guard, start) || strings.Count(guard, "ExecStart=") != 1 || strings.Contains(guard, "/usr/bin/systemctl") || strings.Contains(guard, "inspect-boot") || !strings.Contains(guard, "Type=oneshot\n") || !strings.Contains(guard, "RequiresMountsFor=/opt/ctrldb-example /srv/example-data\n") || !strings.Contains(guard, "WantedBy=multi-user.target\n") || !strings.Contains(guard, "ProtectSystem=strict\nReadWritePaths=/opt/ctrldb-example\n") {
+	if !strings.Contains(guard, start) || strings.Count(guard, "ExecStart=") != 1 || strings.Contains(guard, "/usr/bin/systemctl") || strings.Contains(guard, "inspect-boot") || !strings.Contains(guard, "Type=oneshot\n") || !strings.Contains(guard, "RequiresMountsFor=/opt/ctrldb-example /srv/example-data\n") || !strings.Contains(guard, "WantedBy=multi-user.target\n") || !strings.Contains(guard, "ProtectSystem=strict\nReadWritePaths=/opt/ctrldb-example /srv/example-data\n") {
 		t.Fatal("boot guard does not retain one native startup", guard)
 	}
 
@@ -227,7 +227,7 @@ func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 					t.Fatal("grace service command or deadline changed")
 				}
 			}
-			if !strings.Contains(text, "ExecStart=/opt/ctrldb-example/.release-"+strings.Repeat("b", 64)+"/ctrldb-agent ") || !strings.Contains(text, "--session-key-sha256 "+strings.Repeat("c", 64)+"\n") || !strings.Contains(text, "Type=oneshot\n") || strings.Contains(text, "[Install]") || !strings.Contains(text, "ReadWritePaths=/opt/ctrldb-example/"+writable+"\n") {
+			if !strings.Contains(text, "ExecStart=/opt/ctrldb-example/.release-"+strings.Repeat("b", 64)+"/ctrldb-agent ") || !strings.Contains(text, "--session-key-sha256 "+strings.Repeat("c", 64)+"\n") || !strings.Contains(text, "Type=oneshot\n") || strings.Contains(text, "[Install]") || !strings.Contains(text, "ReadWritePaths=/opt/ctrldb-example/"+writable+" /srv/example-data\n") {
 				t.Fatal("service not bound to release, pin and timer-only start", f.name)
 			}
 		case ".timer":

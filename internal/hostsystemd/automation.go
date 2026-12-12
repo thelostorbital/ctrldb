@@ -84,6 +84,14 @@ func (b BackupSchedule) Valid() bool {
 // gate and local custody through native D-Bus engine startup. The
 // backup runs daily at the signed schedule; Persistent catches up a run
 // missed while the VM was off.
+//
+// ProtectSystem=strict mounts every path read-only inside each unit unless it
+// is listed in ReadWritePaths. Every unit inspects the data volume, which
+// requires a writable mount; the data mount is therefore listed, so the
+// sandboxed view keeps the real mount's state. Live attempt 137 (12 Dec 2026)
+// showed health publication and grace retirement refusing on every run because
+// the data mount appeared read-only to them.
+
 func RenderAutomation(stack, dataMount, bundle, pin string, backup BackupSchedule) (AutomationUnits, error) {
 	layout, err := hostlayout.New(stack, dataMount)
 	if err != nil || !backup.Valid() || filepath.Dir(stack) != "/opt" || filepath.Clean(stack) != stack || !hostlayout.ValidStackName(filepath.Base(stack)) || !runnerHash.MatchString(bundle) || !runnerHash.MatchString(pin) || layout.DataMount() != dataMount {
@@ -108,8 +116,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=%s/%s
-`, description, stem, stem, agent, command, stack, pin, limit, stack, writable)
+ReadWritePaths=%s/%s %s
+`, description, stem, stem, agent, command, stack, pin, limit, stack, writable, dataMount)
 	}
 	timer := func(description, schedule string) []byte {
 		return fmt.Appendf(nil, `[Unit]
@@ -139,11 +147,11 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=%s
+ReadWritePaths=%s %s
 
 [Install]
 WantedBy=multi-user.target
-`, stem, stack, dataMount, agent, stack, pin, stack)
+`, stem, stack, dataMount, agent, stack, pin, stack, dataMount)
 	files := []automationFile{
 		{stem + "-boot.service", guard},
 		{stem + "-health.service", service("CtrlDB health publication", "publish-health", "120", "automation")},

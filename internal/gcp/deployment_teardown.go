@@ -250,7 +250,17 @@ func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c t
 	return t, nil
 }
 
+// teardownBucketContents is a bucket whose objects are deleted while the
+// bucket is kept: apply requires a project guard that denies bucket deletion
+// to every principal, so a temporary bucket (the restore copy) can be emptied
+// but never removed. Its outcome is "emptied-retained".
+const teardownBucketContents = "bucket-contents"
+
 func teardownResource(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource, resources []provision.TeardownResource) (string, error) {
+	retain := r.Kind == teardownBucketContents
+	if retain {
+		r.Kind = "bucket"
+	}
 	read, err := teardownReadTarget(base, r)
 	if err != nil {
 		return "", teardownStep("read target")
@@ -325,6 +335,15 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 		}
 		if !current.present {
 			return "", teardownStep("bucket recheck > absent")
+		}
+		if retain {
+			if ops.record(r.Step+"-emptied", struct {
+				Schema   string
+				Resource provision.TeardownResource
+			}{"DeploymentTeardownBucketEmptiedV1", r}) != nil {
+				return "", teardownStep("emptied record")
+			}
+			return "emptied-retained", nil
 		}
 	}
 	target, err := teardownDeleteTarget(read, r, current)
@@ -497,6 +516,9 @@ func validTeardownOutcomeState(outcome TeardownOutcome) bool {
 	}
 	if outcome.Kind == "compute-instance-protection" {
 		return outcome.State == "protection-disabled" || outcome.State == "already-disabled"
+	}
+	if outcome.Kind == teardownBucketContents {
+		return outcome.State == "emptied-retained"
 	}
 	return outcome.State == "deleted"
 }

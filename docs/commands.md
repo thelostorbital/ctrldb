@@ -748,13 +748,16 @@ takes the environment lock as a new operation, then:
 8. Verifies the original target VM and attached disk identities, disables the
     target VM's deletion protection once, and verifies that change. It then
     deletes every created resource by its recorded identity, in dependency
-    order, and observes each one absent twice.
+    order, and observes each one absent twice. The copy bucket is the
+    exception: apply requires a project guard that denies bucket deletion to
+    every principal, so its objects are deleted and the empty bucket is kept
+    and recorded as emptied and retained.
 
 Each creation is recorded before its single dispatch and is never retried.
 Each created resource must then be observed twice under its recorded numeric
 or unique ID. If a later step fails, the target is still deleted from the
 records. The lock is released only when no dispatch was ambiguous and every
-created resource is verified absent. Otherwise it stays held with every
+created resource is verified absent (the copy bucket: verified empty and kept). Otherwise it stays held with every
 record for the incident procedure.
 
 A verified rehearsal is the recovery evidence that VM maintenance and data-disk

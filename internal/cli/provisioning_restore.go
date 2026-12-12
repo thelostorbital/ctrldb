@@ -61,7 +61,7 @@ func (run *invocation) provisioningRestoreReview(args []string) int {
 	}
 	run.outputf("Restore rehearsal review for environment %s in project %s (apply %s).", review.Environment, review.Project, review.ApplyOperationID)
 	run.outputf("  base backup:   %s (last write %d)", summary.Backup.Name, summary.Backup.LastWriteSeconds)
-	run.outputf("  copy:          %d objects, %d bytes into %s (deleted afterwards)", summary.CopyObjects, summary.CopyBytes, summary.Bucket)
+	run.outputf("  copy:          %d objects, %d bytes into %s (emptied afterwards; the bucket is kept because the project guard denies bucket deletion)", summary.CopyObjects, summary.CopyBytes, summary.Bucket)
 	run.outputf("  target VM:     %s in the restore subnet, no external address (deleted afterwards)", summary.Instance)
 	run.outputf("  cleanup:       disable deletion protection on the temporary VM, then delete it and its recorded resources")
 	run.outputf("  restores:      the base backup, then a point in time one minute before the newest copied oplog")
@@ -143,7 +143,7 @@ func (run *invocation) provisioningRestore(args []string) int {
 		run.errorf("operator session identity unavailable: %v", err)
 		return ExitPreconditionFailed
 	}
-	run.outputf("Rehearsing restore of environment %s (operation %s) on an isolated target; every resource it creates is deleted afterwards.", review.Environment, review.OperationID)
+	run.outputf("Rehearsing restore of environment %s (operation %s) on an isolated target; every resource it creates is deleted afterwards except the copy bucket, which is emptied and kept.", review.Environment, review.OperationID)
 	result, err := client.RehearseRestore(ctx, gcp.RestoreRehearsalOptions{
 		Approval: approval, Directory: directory, Holder: holder, Version: Version,
 		Executable: executable, Archive: archive, Key: key, Runtime: payload,

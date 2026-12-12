@@ -410,7 +410,7 @@ func growthRestoreCleanupShape(review provision.RestoreReview) ([]TeardownOutcom
 		{Step: "cleanup-restore-firewall", Kind: "compute-firewall-admin", Name: firewall.Name},
 		{Step: "cleanup-restore-read-binding", Kind: "project-binding", Name: name},
 		{Step: "cleanup-restore-read-role", Kind: "iam-role", Name: name},
-		{Step: "cleanup-restore-bucket", Kind: "bucket", Name: target.Bucket},
+		{Step: "cleanup-restore-bucket", Kind: teardownBucketContents, Name: target.Bucket},
 		{Step: "cleanup-restore-identity", Kind: "service-account", Name: target.ServiceAccount},
 	}, nil
 }

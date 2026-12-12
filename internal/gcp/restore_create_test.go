@@ -373,6 +373,22 @@ func TestRestoreCreatedTargetCanBeCleanedWithVerifiedProtectionTransition(t *tes
 	if len(got) != len(state.Inventory)+1 || got[0].State != "protection-disabled" || got[1].Kind != "compute-instance" || got[1].State != "deleted" {
 		t.Fatal(got)
 	}
+	// The project deletion guard denies bucket deletion: the copy bucket is
+	// emptied and kept, never removed.
+	retained := 0
+	for _, o := range got {
+		if o.Step == "restore-bucket" {
+			retained++
+			if o.Kind != teardownBucketContents || o.State != "emptied-retained" || !validTeardownOutcomeState(o) {
+				t.Fatal("copy bucket not emptied and retained", o)
+			}
+		} else if o.State == "emptied-retained" {
+			t.Fatal("other resource retained", o)
+		}
+	}
+	if retained != 1 || strings.Contains(strings.Join(m.log, ","), "remove:restore-bucket,") || !strings.Contains(strings.Join(m.log, ","), "remove:restore-bucket-object-") {
+		t.Fatal("bucket deleted or objects kept", m.log)
+	}
 	for _, r := range review.Resources {
 		if strings.HasPrefix(r.Kind, "compute-") && r.Created == "" {
 			t.Fatal("cleanup lost original creation time", r)

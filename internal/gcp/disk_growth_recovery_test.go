@@ -290,6 +290,9 @@ func growthRecoveryFixture(t *testing.T) (*diskGrowthSource, string, time.Time) 
 		if cleanup[i].Kind == "compute-instance-protection" {
 			cleanup[i].State = "protection-disabled"
 		}
+		if cleanup[i].Kind == teardownBucketContents {
+			cleanup[i].State = "emptied-retained"
+		}
 	}
 	result := RestoreRehearsalResult{Restores: receipts, Cleanup: cleanup}
 	end := review.CreatedAt.Add(time.Minute)

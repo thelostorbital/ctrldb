@@ -705,7 +705,7 @@ func (s *restoreTargetState) grantBucket(ops restoreOperations, in restoreCreate
 
 // restoreCleanupOrder is the dependency order in which the created target is
 // deleted: the VM before its disks and address, the binding before its role,
-// the copy bucket's objects with the bucket, and the identity last.
+// the copy bucket's objects (the bucket itself is retained), and the identity last.
 func restoreCleanupOrder(inventory []provision.TeardownResource) []provision.TeardownResource {
 	rank := map[string]int{"restore-instance-protection": -1, "restore-instance": 0, "restore-data-disk": 1, "restore-boot-disk": 2, "restore-address": 3, "restore-firewall": 4, "restore-read-binding": 5, "restore-read-role": 6, "restore-bucket": 7, "restore-identity": 8}
 	out := slices.Clone(inventory)
@@ -713,6 +713,13 @@ func restoreCleanupOrder(inventory []provision.TeardownResource) []provision.Tea
 		if r.Kind == "compute-instance" && r.Step == "restore-instance" {
 			r.Kind, r.Step = "compute-instance-protection", "restore-instance-protection"
 			out = append(out, r)
+		}
+	}
+	// The project deletion guard denies every bucket deletion; the copy bucket
+	// is emptied and retained instead (live attempt 138 review, 12 Dec 2026).
+	for i := range out {
+		if out[i].Step == "restore-bucket" && out[i].Kind == "bucket" {
+			out[i].Kind = teardownBucketContents
 		}
 	}
 	slices.SortStableFunc(out, func(a, b provision.TeardownResource) int { return rank[a.Step] - rank[b.Step] })

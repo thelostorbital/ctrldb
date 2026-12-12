@@ -70,7 +70,7 @@ func monitorHostBackup(ctx context.Context, reader backupObserver, desired host.
 			if err != nil || publish(nil, &completed, nil, nil) != nil {
 				return errControllerChannel
 			}
-			pitrCtx, stop := context.WithDeadline(ctx, completed.ObservedAt.Add(15*time.Minute))
+			pitrCtx, stop := context.WithDeadline(ctx, completed.ObservedAt.Add(pitrChunkWait(desired)))
 			defer stop()
 			for {
 				bridge, err := reader.ObservePITRBridge(pitrCtx, desired, receipt.Intent.Backup)

@@ -23,11 +23,16 @@ type PBMStorageConfiguration struct {
 	data             []byte
 	manifestRevision string
 	digest           string
+	pitrSpan         time.Duration
 }
 
 func (c PBMStorageConfiguration) JSON() []byte             { return bytes.Clone(c.data) }
 func (c PBMStorageConfiguration) SHA256() string           { return c.digest }
 func (c PBMStorageConfiguration) ManifestRevision() string { return c.manifestRevision }
+
+// PITRSpan is the manifest's oplogSpanMin. PBM 2.15 starts its slicer timer when
+// a backup completes and uploads the first oplog chunk one full span later.
+func (c PBMStorageConfiguration) PITRSpan() time.Duration { return c.pitrSpan }
 
 // RenderProvisionedPBMStorage preserves the manifest's destination and PITR
 // choice. PBM 2.15 uses GCE metadata credentials when workloadIdentity is true.
@@ -94,7 +99,7 @@ func RenderProvisionedPBMStorage(configuration config.ProvisioningConfiguration)
 		return PBMStorageConfiguration{}, errors.New("PBM storage configuration encoding failed")
 	}
 	sum := sha256.Sum256(data)
-	return PBMStorageConfiguration{data, configuration.Revision(), hex.EncodeToString(sum[:])}, nil
+	return PBMStorageConfiguration{data, configuration.Revision(), hex.EncodeToString(sum[:]), time.Duration(p.PITR.Span) * time.Minute}, nil
 }
 
 func canonicalPBMPrefix(value string) bool {

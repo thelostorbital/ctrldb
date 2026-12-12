@@ -40,6 +40,13 @@ type BackupObservationState struct {
 	pitrWindow         hostmongo.PITRWindow
 }
 
+// pitrChunkWait bounds the wait for the first oplog chunk after backup completion:
+// one full configured span, plus the PBM agent's nomination and upload time (the
+// same five minutes the monitoring PITR lag check allows).
+func pitrChunkWait(desired host.PBMStorageConfiguration) time.Duration {
+	return desired.PITRSpan() + 5*time.Minute
+}
+
 func (s BackupObservationState) WindowObserved() bool { return s.window }
 func (s BackupObservationState) BridgeObserved() bool { return s.bridge }
 func (s BackupObservationState) Complete() bool       { return s.complete }
@@ -78,14 +85,14 @@ func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo
 	next.sequence = r.Sequence
 	var observed time.Time
 	if r.Window != nil {
-		if !now.Before(s.completion.ObservedAt.Add(15*time.Minute)) || !r.Window.MatchesBackup(s.completion, replica, now) || r.Window.Chunks == 0 || backupTimestampBefore(r.Window.End, s.bridgeEnd) || r.Window.Bytes < s.bridgeSize {
+		if !now.Before(s.completion.ObservedAt.Add(pitrChunkWait(desired))) || !r.Window.MatchesBackup(s.completion, replica, now) || r.Window.Chunks == 0 || backupTimestampBefore(r.Window.End, s.bridgeEnd) || r.Window.Bytes < s.bridgeSize {
 			return fail()
 		}
 		observed = r.Window.ObservedAt
 		next.window = true
 		next.pitrWindow = *r.Window
 	} else if r.PITR != nil {
-		if !now.Before(s.completion.ObservedAt.Add(15*time.Minute)) || !r.PITR.MatchesBackup(s.completion, replica, now) {
+		if !now.Before(s.completion.ObservedAt.Add(pitrChunkWait(desired))) || !r.PITR.MatchesBackup(s.completion, replica, now) {
 			return fail()
 		}
 		observed = r.PITR.ObservedAt

@@ -431,8 +431,11 @@ live attempt 130, the completion read refused a successful backup because
 this field was not accepted.
 
 After recording backup completion, the controller channel also polls the native
-PITR observer every five seconds for up to 15 minutes, capped by the original
-ownership deadline. Pending and covering-chunk reports share the ordered backup
+PITR observer every five seconds for up to the manifest's `oplogSpanMin` plus
+five minutes, capped by the original ownership deadline. PBM 2.15 starts its
+slicer timer when the backup completes and uploads the first chunk one full span
+later, so a fixed 15-minute wait could never see the first chunk of a 15-minute
+span; live attempt 131 failed that way. Pending and covering-chunk reports share the ordered backup
 journal and are persisted before transmission and acceptance. Both controller
 layers require the same completed backup, configured replica, exact sequence,
 and fresh timestamps. A missing chunk never becomes success when the wait ends.

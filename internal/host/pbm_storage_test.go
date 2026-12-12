@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 )
@@ -36,7 +37,7 @@ func TestPBMStoragePreservesManifestAndUsesKeylessCredentials(t *testing.T) {
 		t.Fatal("destination or keyless identity changed")
 	}
 	pitr := out["pitr"].(map[string]any)
-	if pitr["enabled"] != false || pitr["oplogSpanMin"] != float64(7) {
+	if pitr["enabled"] != false || pitr["oplogSpanMin"] != float64(7) || rendered.PITRSpan() != 7*time.Minute {
 		t.Fatal("manifest PITR choice changed")
 	}
 	backup := out["backup"].(map[string]any)

@@ -271,7 +271,7 @@ func (f *backupMonitorFixture) ObservePITRBridge(_ context.Context, _ host.PBMSt
 }
 func TestBackupPITRReportsRequireOriginalCompletion(t *testing.T) {
 	desired, claim, r, now := backupReportFixture(t)
-	deadline := now.Add(20 * time.Minute)
+	deadline := now.Add(time.Hour)
 	done := backupProgressReport(claim, r, 1, "done", now)
 	raw, _ := json.Marshal(done)
 	state, err := (BackupObservationState{}).Next(raw, claim, r, desired, "rs0", deadline, now)
@@ -279,7 +279,7 @@ func TestBackupPITRReportsRequireOriginalCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	complete := backupCompleteReport(claim, r, 2, now.Add(time.Second))
-	for _, fault := range []string{"valid", "before completion", "foreign backup", "replica", "path", "gap", "missing with data", "duplicate fields", "expired wait", "replay after bridge"} {
+	for _, fault := range []string{"valid", "before completion", "foreign backup", "replica", "path", "gap", "missing with data", "duplicate fields", "full span", "expired wait", "replay after bridge"} {
 		t.Run(fault, func(t *testing.T) {
 			at := now.Add(2 * time.Second)
 			next := state
@@ -294,8 +294,11 @@ func TestBackupPITRReportsRequireOriginalCompletion(t *testing.T) {
 			if fault == "before completion" {
 				seq = 2
 			}
-			if fault == "expired wait" {
-				at = complete.Completion.ObservedAt.Add(15 * time.Minute)
+			switch fault {
+			case "full span": // PBM uploads the first chunk one span after the backup.
+				at = complete.Completion.ObservedAt.Add(desired.PITRSpan() + time.Minute)
+			case "expired wait":
+				at = complete.Completion.ObservedAt.Add(pitrChunkWait(desired))
 			}
 			report := backupBridgeReport(claim, *complete.Completion, seq, true, at, "rs0")
 			switch fault {
@@ -315,7 +318,7 @@ func TestBackupPITRReportsRequireOriginalCompletion(t *testing.T) {
 				raw = append([]byte(`{"sequence":3,`), raw[1:]...)
 			}
 			final, err := next.Next(raw, claim, r, desired, "rs0", deadline, at)
-			valid := fault == "valid" || fault == "replay after bridge"
+			valid := fault == "valid" || fault == "full span" || fault == "replay after bridge"
 			if (err == nil) != valid {
 				t.Fatal("bridge decision", err)
 			}
@@ -350,11 +353,11 @@ func (f *backupMonitorFixture) ObservePITRWindow(_ context.Context, _ host.PBMSt
 }
 func TestBackupWindowReportsRequireRecordedBridge(t *testing.T) {
 	desired, claim, receipt, now := backupReportFixture(t)
-	deadline := now.Add(20 * time.Minute)
+	deadline := now.Add(time.Hour)
 	done := backupProgressReport(claim, receipt, 1, "done", now)
 	complete := backupCompleteReport(claim, receipt, 2, now.Add(time.Second))
 	bridge := backupBridgeReport(claim, *complete.Completion, 3, true, now.Add(2*time.Second), "rs0")
-	for _, fault := range []string{"valid", "before bridge", "replica", "backup", "end regression", "size regression", "empty", "overflow", "digest", "future clock", "old clock", "stale", "mixed", "expired"} {
+	for _, fault := range []string{"valid", "before bridge", "replica", "backup", "end regression", "size regression", "empty", "overflow", "digest", "future clock", "old clock", "stale", "mixed", "full span", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			state := BackupObservationState{}
 			reports := []BackupObservation{done, complete, bridge}
@@ -394,15 +397,20 @@ func TestBackupWindowReportsRequireRecordedBridge(t *testing.T) {
 				at = at.Add(31 * time.Second)
 			case "mixed":
 				r.PITR = bridge.PITR
+			case "full span":
+				at = complete.Completion.ObservedAt.Add(desired.PITRSpan() + time.Minute)
+				r = backupWindowReport(claim, *complete.Completion, state.Sequence()+1, at, "rs0")
 			case "expired":
-				at = complete.Completion.ObservedAt.Add(15 * time.Minute)
+				at = complete.Completion.ObservedAt.Add(pitrChunkWait(desired))
+				r = backupWindowReport(claim, *complete.Completion, state.Sequence()+1, at, "rs0")
 			}
 			raw, _ := json.Marshal(r)
 			final, err := state.Next(raw, claim, receipt, desired, "rs0", deadline, at)
-			if (err == nil) != (fault == "valid") {
+			valid := fault == "valid" || fault == "full span"
+			if (err == nil) != valid {
 				t.Fatal("window decision", err)
 			}
-			if fault == "valid" {
+			if valid {
 				if !final.WindowObserved() {
 					t.Fatal("window not recorded")
 				}

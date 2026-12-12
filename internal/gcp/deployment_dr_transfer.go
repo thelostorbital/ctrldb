@@ -343,9 +343,17 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 	ops := drTransferOperations{
 		now:   func() time.Time { return c.clock().UTC() },
 		stage: func(stage string) { p.stage = stage },
-		// Waiting sends nothing; ownership is rechecked before continuing.
+		// Waiting sends nothing. p.until bounds only the delegation's admission,
+		// which is shorter than the wait (live attempt 135 stopped here when
+		// p.current applied it); the lock keeps renewing, so require fresh
+		// ownership evidence, and the job's own admission re-observes ownership
+		// before its single dispatch.
 		wait: func(d time.Duration) error {
-			if waitMonitoring(ctx, d) != nil || !p.current(ctx) {
+			if waitMonitoring(ctx, d) != nil || p.failed {
+				return errDeploymentDRTransfer
+			}
+			evidence, ok := p.owner.binding.Newest()
+			if !ok || !evidence.FreshAt(c.clock().UTC()) || ctx.Err() != nil {
 				return errDeploymentDRTransfer
 			}
 			return nil

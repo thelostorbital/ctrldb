@@ -69,7 +69,8 @@ under the same environment lock:
     identity, conditioned on the observed etag, and reads the grant back.
     Storage Transfer checks the delegated identity when the job is created, so
     apply then waits seven minutes (the documented maximum IAM propagation
-    time), sending nothing and rechecking ownership. Live attempt 134 created
+    time), sending nothing and requiring fresh lock evidence; the job's own
+    admission then re-observes ownership. Live attempt 134 created
     the job six seconds after the readback and was refused with HTTP 403.
 3. It creates one job, `transferJobs/ctrldb-<env>-dr-<operation digest>`. The
     job runs as the transfer identity, copies `<prefix>/` from home to DR with

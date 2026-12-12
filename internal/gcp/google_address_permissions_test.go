@@ -134,7 +134,7 @@ func TestGoogleAddressPermissionsConnected(t *testing.T) {
 				if json.Unmarshal([]byte(expected), &want) != nil {
 					t.Fatal("fixture")
 				}
-				if fault != "none" && fault != "not enforced" {
+				if fault != "none" && fault != "quota" && fault != "not enforced" {
 					rows := []*diskLabelIAMWire{&want.Create, &want.Parent}
 					if strings.HasPrefix(fault, "parent ") {
 						rows = []*diskLabelIAMWire{&want.Parent}

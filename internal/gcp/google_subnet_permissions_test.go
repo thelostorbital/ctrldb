@@ -123,7 +123,7 @@ func TestGoogleSubnetPermissionsConnected(t *testing.T) {
 				if json.Unmarshal([]byte(expected), &want) != nil {
 					t.Fatal("fixture")
 				}
-				if fault != "none" {
+				if fault != "none" && fault != "quota" {
 					rows := []*diskLabelIAMWire{&want.Create, &want.Parent}
 					if strings.HasPrefix(fault, "parent ") {
 						rows = []*diskLabelIAMWire{&want.Parent}

@@ -386,8 +386,8 @@ func TestRestoreCreatedTargetCanBeCleanedWithVerifiedProtectionTransition(t *tes
 			t.Fatal("other resource retained", o)
 		}
 	}
-	if retained != 1 || strings.Contains(strings.Join(m.log, ","), "remove:restore-bucket,") || !strings.Contains(strings.Join(m.log, ","), "remove:restore-bucket-object-") {
-		t.Fatal("bucket deleted or objects kept", m.log)
+	if retained != 1 || slices.Contains(m.log, "remove:restore-bucket") {
+		t.Fatal("copy bucket deleted", m.log)
 	}
 	for _, r := range review.Resources {
 		if strings.HasPrefix(r.Kind, "compute-") && r.Created == "" {

@@ -20,7 +20,7 @@ import (
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 	// A field outside the requested mask cannot come from the API (the service
 	// applies the mask), so the legacy "unknown" output mode has no equivalent.
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes decoded", "bytes uncompressed", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window decoded", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute
@@ -59,13 +59,20 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			start := time.Unix(int64(anchor.Seconds), 0).UTC()
 			bridge.File = fmt.Sprintf("pbmPitr/%s/%s/%s-1.%s-1.oplog.s2", m.Spec.MongoDB.ReplicaSet, start.Format("20060102"), start.Format("20060102150405"), now.Format("20060102150405"))
 			name := m.Spec.PBM.Prefix + "/" + bridge.File
-			object := map[string]any{"bucket": bucket.Identity.Name, "name": name, "generation": "1234567890123456", "metageneration": "1", "size": "128", "crc32c": pitrTestCRC([]byte(strings.Repeat("x", 128))), "timeCreated": now.Format(time.RFC3339Nano), "updated": now.Format(time.RFC3339Nano)}
+			// PBM records the decoded length (bridge.Size); the object is its s2 stream.
+			stored := pbmTestChunk([]byte(strings.Repeat("x", 128)))
+			storedSize := int64(len(stored))
+			object := map[string]any{"bucket": bucket.Identity.Name, "name": name, "generation": "1234567890123456", "metageneration": "1", "size": fmt.Sprint(storedSize), "crc32c": pitrTestCRC(stored), "timeCreated": now.Format(time.RFC3339Nano), "updated": now.Format(time.RFC3339Nano)}
+			if fault == "bytes uncompressed" {
+				raw := []byte(strings.Repeat("x", 128))
+				object["size"], object["crc32c"] = "128", pitrTestCRC(raw)
+			}
 			first := string(backupBucketJSON(t, object))
 			switch fault {
 			case "generation":
 				object["generation"] = "1234567890123457"
 			case "size":
-				object["size"] = "127"
+				object["size"] = fmt.Sprint(pbmChunkStoredLimit(bridge.Size) + 1)
 			case "checksum":
 				object["crc32c"] = "AQAAAA=="
 			case "encoding":
@@ -108,20 +115,27 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			}
 			var got BackupPITRObjectObservation
 			if strings.HasPrefix(fault, "bytes ") {
-				payload := strings.Repeat("x", 128)
-				if fault == "bytes corrupt" || fault == "bytes window corrupt" {
-					payload = strings.Repeat("y", 128)
-				}
-				if fault == "bytes short" || fault == "bytes window short" {
-					payload = payload[:127]
-				}
-				if fault == "bytes window oversized" {
+				payload := string(stored)
+				switch fault {
+				case "bytes corrupt", "bytes window corrupt":
+					payload = string(pbmTestChunk([]byte(strings.Repeat("y", 128))))
+				case "bytes short", "bytes window short":
+					payload = payload[:len(payload)-1]
+				case "bytes window oversized":
 					payload += "x"
+				case "bytes uncompressed":
+					payload = strings.Repeat("x", 128)
+				case "bytes decoded", "bytes window decoded":
+					// The stored object is intact but decodes to more than PBM recorded.
+					bridge.Size = 127
 				}
 				scriptResponse(t, sdk, "storage_cat_gs:__"+strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")+"#1234567890123456", payload, 0)
-				cap := int64(128)
+				cap := storedSize
+				if fault == "bytes uncompressed" {
+					cap = 128
+				}
 				if fault == "bytes budget" || fault == "bytes adapter budget" || fault == "bytes window budget" {
-					cap = 127
+					cap = storedSize - 1
 				}
 				if strings.HasPrefix(fault, "bytes window") {
 					testPITRWindowEndVerification(t, c, sdk, r, bucket, completed, bridge, m.Spec.MongoDB.ReplicaSet, name, cap, fault, now)
@@ -168,15 +182,18 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 					if (e == nil) != success {
 						t.Fatal("adapter decision", e)
 					}
-					if e == nil && (!proof.Matches(in, c.clock().UTC()) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != 128) {
+					if e == nil && (!proof.Matches(in, c.clock().UTC()) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != storedSize || proof.DecodedSize != 128) {
 						t.Fatal("adapter lost original object binding")
 					}
 					commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
 					if e != nil && proof != (hostoperation.PITRByteVerification{}) {
 						t.Fatal("failure returned verification evidence")
 					}
-					if (fault == "bytes adapter foreign" || fault == "bytes adapter budget" || fault == "bytes adapter stale") && len(commands) != 0 {
+					if (fault == "bytes adapter foreign" || fault == "bytes adapter stale") && len(commands) != 0 {
 						t.Fatal("invalid input invoked SDK")
+					}
+					if fault == "bytes adapter budget" && strings.Contains(string(commands), "storage cat") {
+						t.Fatal("over-budget object downloaded")
 					}
 					if fault == "bytes adapter expired" || fault == "bytes adapter rollback" {
 						if strings.Count(string(commands), "storage cat") != 1 || strings.Count(string(commands), "storage objects describe") != 2 {
@@ -209,7 +226,10 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			}
 			commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
 			log := string(commands)
-			if fault == "foreign bridge" || fault == "canceled" || fault == "bytes budget" || fault == "stale" {
+			if fault == "bytes budget" && strings.Contains(log, "storage cat") {
+				t.Fatal("over-budget object downloaded")
+			}
+			if fault == "foreign bridge" || fault == "canceled" || fault == "stale" {
 				if len(commands) != 0 {
 					t.Fatal("invalid request invoked provider")
 				}
@@ -229,7 +249,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 					t.Fatal("missing object bracket")
 				}
 			}
-			if fault == "valid" && (got.Object != name || got.Size != 128 || got.CRC32C != pitrTestCRC([]byte(strings.Repeat("x", 128))) || got.BridgeSHA256 == "" || got.BucketSettingsSHA256 == "") {
+			if fault == "valid" && (got.Object != name || got.Size != storedSize || got.CRC32C != pitrTestCRC(stored) || got.BridgeSHA256 == "" || got.BucketSettingsSHA256 == "") {
 				t.Fatal("missing binding")
 			}
 		})

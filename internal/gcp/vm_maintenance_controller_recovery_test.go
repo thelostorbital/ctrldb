@@ -26,7 +26,7 @@ func maintenanceRecoveryPITRFixture(s *maintenanceControllerSession) hostoperati
 	hash := strings.Repeat("b", 64)
 	return hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: input.SHA256(), Bucket: target.Bucket,
 		BucketDescriptorSHA256: hash, BucketSettingsSHA256: hash, Object: target.Prefix + input.Bridge.File, Generation: "123", Metageneration: "1",
-		Size: input.Bridge.Size, CRC32C: "AAAAAA==", SHA256: hash, ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(90 * time.Second)}
+		Size: input.Bridge.Size, DecodedSize: input.Bridge.Size, CRC32C: "AAAAAA==", SHA256: hash, ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(90 * time.Second)}
 }
 
 func TestMaintenanceRecoveryCommandsBindEvidenceBeforeServiceStop(t *testing.T) {

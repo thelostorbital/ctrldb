@@ -86,7 +86,7 @@ func (s *maintenanceResumeController) verifyRecovery(c *ReadClient, owner *contr
 		return fail()
 	}
 	p, input := s.parent, s.health.RecoveryInput
-	if input.Bridge.Size <= 0 || input.Bridge.Size >= maxBytes || p.pitrBytes == nil || p.routeBytes == nil {
+	if input.Bridge.Size <= 0 || maxBytes <= 1 || p.pitrBytes == nil || p.routeBytes == nil {
 		defer s.mu.Unlock()
 		return fail()
 	}
@@ -132,7 +132,7 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 		return s.current()
 	}
 	if c == nil || c.clock == nil || c.boundary == nil || !current() ||
-		maxBytes <= 0 || maxBytes > 1<<40 || input.Bridge.Size <= 0 || input.Bridge.Size >= maxBytes {
+		maxBytes <= 1 || maxBytes > 1<<40 || input.Bridge.Size <= 0 {
 		return fail()
 	}
 	s.mu.Lock()
@@ -141,7 +141,7 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()
 	p, h := s.parent, s.parent.history
-	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
+	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, maxBytes-1)
 	if err != nil {
 		return fail()
 	}
@@ -149,7 +149,7 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 	if err != nil || !current() {
 		return fail()
 	}
-	route, err := c.verifyOriginalVMMaintenanceRouteBytes(ctx, h, input, pitr, maxBytes-input.Bridge.Size)
+	route, err := c.verifyOriginalVMMaintenanceRouteBytes(ctx, h, input, pitr, maxBytes-pitr.Size)
 	if err != nil || !current() {
 		return fail()
 	}

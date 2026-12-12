@@ -62,7 +62,7 @@ func (v *pitrByteVerifier) VerifyPITRBytes(ctx context.Context, input hostoperat
 		return fail()
 	}
 	m := observed.Metadata
-	proof := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: input.SHA256(), Bucket: m.Bucket.Identity.Name, BucketDescriptorSHA256: backupHash(descriptor), BucketSettingsSHA256: m.BucketSettingsSHA256, Object: m.Object, Generation: m.Generation, Metageneration: m.Metageneration, Size: m.Size, CRC32C: m.CRC32C, SHA256: observed.SHA256, ObservedAt: m.ObservedAt, VerifiedAt: observed.VerifiedAt, ValidUntil: started.Add(ttl)}
+	proof := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: input.SHA256(), Bucket: m.Bucket.Identity.Name, BucketDescriptorSHA256: backupHash(descriptor), BucketSettingsSHA256: m.BucketSettingsSHA256, Object: m.Object, Generation: m.Generation, Metageneration: m.Metageneration, Size: m.Size, DecodedSize: observed.Decoded, CRC32C: m.CRC32C, SHA256: observed.SHA256, ObservedAt: m.ObservedAt, VerifiedAt: observed.VerifiedAt, ValidUntil: started.Add(ttl)}
 	if ctx.Err() != nil || !proof.Matches(input, v.client.clock().UTC()) {
 		return fail()
 	}

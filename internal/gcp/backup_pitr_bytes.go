@@ -22,12 +22,15 @@ type backupObjectReadTarget struct {
 	account, project, bucket, object, generation string
 	size                                         int64
 	crc32c                                       string
+	// decoded is a PBM chunk's recorded (pre-compression) length; zero for
+	// objects that are not PBM oplog chunks.
+	decoded int64
 }
 
 func (t backupObjectReadTarget) valid() bool {
 	n, e := strconv.ParseInt(t.generation, 10, 64)
 	crc, ce := base64.StdEncoding.DecodeString(t.crc32c)
-	return accountPattern.MatchString(t.account) && runProjectPattern.MatchString(t.project) && storageBucketNamePattern.MatchString(t.bucket) && len(t.object) <= 1024 && path.Clean(t.object) == t.object && !strings.HasPrefix(t.object, "/") && t.object != "." && t.object != ".." && !strings.HasPrefix(t.object, "../") && validBackupObjectCharacters(t.object) && e == nil && n > 0 && strconv.FormatInt(n, 10) == t.generation && t.size > 0 && ce == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == t.crc32c
+	return accountPattern.MatchString(t.account) && runProjectPattern.MatchString(t.project) && storageBucketNamePattern.MatchString(t.bucket) && len(t.object) <= 1024 && path.Clean(t.object) == t.object && !strings.HasPrefix(t.object, "/") && t.object != "." && t.object != ".." && !strings.HasPrefix(t.object, "../") && validBackupObjectCharacters(t.object) && e == nil && n > 0 && strconv.FormatInt(n, 10) == t.generation && t.size > 0 && t.decoded >= 0 && ce == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == t.crc32c
 }
 func validBackupObjectCharacters(s string) bool {
 	for _, c := range s {
@@ -43,6 +46,7 @@ func validBackupObjectCharacters(s string) bool {
 type backupObjectDigest struct {
 	Bytes          int64
 	CRC32C, SHA256 string
+	Decoded        int64
 }
 type backupObjectHasher struct {
 	remaining, count int64
@@ -72,7 +76,7 @@ func (w *backupObjectHasher) result(expected string) (backupObjectDigest, error)
 	if w.failed || w.remaining != 0 || crc != expected {
 		return backupObjectDigest{}, errBackupDeny
 	}
-	return backupObjectDigest{w.count, crc, hex.EncodeToString(w.sha.Sum(nil))}, nil
+	return backupObjectDigest{Bytes: w.count, CRC32C: crc, SHA256: hex.EncodeToString(w.sha.Sum(nil))}, nil
 }
 
 // BackupPITRBytesObservation verifies the bytes of one exact current object
@@ -80,15 +84,18 @@ func (w *backupObjectHasher) result(expected string) (backupObjectDigest, error)
 type BackupPITRBytesObservation struct {
 	Metadata   BackupPITRObjectObservation
 	SHA256     string
+	Decoded    int64
 	VerifiedAt time.Time
 }
 
-// VerifyBackupPITRBytes requires an explicit maximum download size. No bytes are
-// written to disk, logs or the returned record. The caller must account for read
-// costs; maxBytes is a data cap, not a monetary estimate or mutation authority.
+// VerifyBackupPITRBytes requires an explicit maximum download size for the stored
+// object. The download is s2-decoded and its length must equal the bridge's PBM
+// size. No bytes are written to disk, logs or the returned record. The caller
+// must account for read costs; maxBytes is a data cap, not a monetary estimate
+// or mutation authority.
 func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge, maxBytes int64) (BackupPITRBytesObservation, error) {
 	fail := func() (BackupPITRBytesObservation, error) { return BackupPITRBytesObservation{}, errBackupDeny }
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || bridge.Size <= 0 || bridge.Size > maxBytes {
+	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || bridge.Size <= 0 {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -102,10 +109,10 @@ func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, 
 		return ok
 	}
 	before, e := c.ObserveBackupPITRObject(ctx, account, r, bucket, completed, bridge)
-	if e != nil || !fresh() {
+	if e != nil || !fresh() || before.Size > maxBytes {
 		return fail()
 	}
-	t := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C}
+	t := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C, bridge.Size}
 	digest, e := c.hashBackupObject(ctx, t, c.commandTimeout)
 	if e != nil || !fresh() {
 		return fail()
@@ -115,8 +122,8 @@ func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, 
 		return fail()
 	}
 	after.ObservedAt = before.ObservedAt
-	if before != after || !fresh() || digest.Bytes != before.Size || digest.CRC32C != before.CRC32C {
+	if before != after || !fresh() || digest.Bytes != before.Size || digest.CRC32C != before.CRC32C || digest.Decoded != bridge.Size {
 		return fail()
 	}
-	return BackupPITRBytesObservation{before, digest.SHA256, previous}, nil
+	return BackupPITRBytesObservation{before, digest.SHA256, digest.Decoded, previous}, nil
 }

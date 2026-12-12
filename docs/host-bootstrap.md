@@ -465,17 +465,26 @@ The provider-side PITR object reader checks the recorded covering chunk against
 the manifest's home bucket and prefix. It compares two exact GCS metadata reads
 between checks of the original bucket's settings and project identity. Object
 generation, metageneration, size, CRC32C and creation/update times must agree;
-encoded, deleted, missing or changed objects are refused. This reads no payload:
+encoded, deleted, missing or changed objects are refused. PBM 2.15 records a
+chunk's size before s2 compression (live attempt 132 recorded 257523 bytes for a
+21783-byte object), so the stored size is only bounded: it may exceed the
+recorded size by at most s2's framing overhead (one 8-byte header per 4 KiB
+block, plus 64 KiB). This reads no payload:
 the reported checksum is provider metadata, not verified downloaded bytes. It
 also does not verify the base-backup archive, all PITR chunks or the DR copy.
 Connecting these object checks to final protection acceptance remains required.
 
 The PITR byte verifier adds an explicit maximum download size to that
 observation. It streams one generation-specific Cloud Storage download through
-the official Go client into CRC32C and SHA256 hashers, discards payload bytes,
-and checks the object and bucket metadata again afterward. Truncation, overflow,
-checksum mismatch, request failure, cancellation or changed metadata returns no
-verification evidence. The byte cap does not estimate transfer charges. This
+the official Go client into CRC32C and SHA256 hashers and an s2 stream decoder,
+discards payload bytes, and checks the object and bucket metadata again
+afterward. The decoded length must equal PBM's recorded chunk size; this is what
+binds the stored object to the host's report. Truncation, overflow, checksum
+mismatch, an invalid s2 stream, a decoded length mismatch, request failure,
+cancellation or changed metadata returns no verification evidence. The receipt
+records both the stored size and the decoded size. VM maintenance matches the
+listed chunk to the receipt's stored size and checks PITR coverage by chunk
+timestamps; it never compares summed stored sizes with PBM's decoded totals. The byte cap does not estimate transfer charges. This
 verifies one object's stored bytes; full backup/DR coverage and isolated restore
 acceptance remain required.
 

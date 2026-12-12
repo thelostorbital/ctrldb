@@ -77,8 +77,8 @@ func verifyCurrentMaintenanceRouteBytes(ctx context.Context, route CurrentVMMain
 		if err != nil || size <= 0 || size > (maxBytes-total)/2 {
 			return fail()
 		}
-		left := backupObjectReadTarget{account, project, home.Bucket, home.Name, home.Generation, size, home.CRC32C}
-		right := backupObjectReadTarget{account, project, dr.Bucket, dr.Name, dr.Generation, size, dr.CRC32C}
+		left := backupObjectReadTarget{account, project, home.Bucket, home.Name, home.Generation, size, home.CRC32C, 0}
+		right := backupObjectReadTarget{account, project, dr.Bucket, dr.Name, dr.Generation, size, dr.CRC32C, 0}
 		if !left.valid() || !right.valid() || !current() {
 			return fail()
 		}
@@ -91,8 +91,8 @@ func verifyCurrentMaintenanceRouteBytes(ctx context.Context, route CurrentVMMain
 	}
 	for i, pair := range route.pairs {
 		size := selected[i].Bytes
-		home := backupObjectReadTarget{account, project, pair.Home.Bucket, pair.Home.Name, pair.Home.Generation, size, pair.Home.CRC32C}
-		dr := backupObjectReadTarget{account, project, pair.DR.Bucket, pair.DR.Name, pair.DR.Generation, size, pair.DR.CRC32C}
+		home := backupObjectReadTarget{account, project, pair.Home.Bucket, pair.Home.Name, pair.Home.Generation, size, pair.Home.CRC32C, 0}
+		dr := backupObjectReadTarget{account, project, pair.DR.Bucket, pair.DR.Name, pair.DR.Generation, size, pair.DR.CRC32C, 0}
 		left, err := hash(ctx, home)
 		if err != nil || !current() || left.Bytes != size || left.CRC32C != home.crc32c || !storageSHA256Pattern.MatchString(left.SHA256) {
 			return fail()

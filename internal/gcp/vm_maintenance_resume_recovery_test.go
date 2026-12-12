@@ -24,7 +24,7 @@ func TestMaintenanceResumeRecoveryPinsOriginalGenerations(t *testing.T) {
 	binding := maintenanceResumeRecoveryBinding{hash, hash, hash, hash, "example-backup-bucket", "backup/", now.Add(time.Hour)}
 	pitr := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: input.SHA256(),
 		Bucket: binding.bucket, Object: binding.prefix + input.Bridge.File, BucketDescriptorSHA256: hash, BucketSettingsSHA256: hash,
-		Generation: "123", Metageneration: "1", Size: input.Bridge.Size, CRC32C: "AAAAAA==", SHA256: hash,
+		Generation: "123", Metageneration: "1", Size: input.Bridge.Size, DecodedSize: input.Bridge.Size, CRC32C: "AAAAAA==", SHA256: hash,
 		ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
 	pitrRaw, _ := json.Marshal(pitr)
 	route := vmmaintenance.RouteBytes{Schema: "OriginalVMMaintenanceRouteBytesV1", HistorySHA256: hash,

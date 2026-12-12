@@ -37,7 +37,7 @@ func (v *slowPITRVerifier) VerifyPITRBytes(ctx context.Context, in PITRVerificat
 		return PITRByteVerification{}, errors.New("verification failed")
 	}
 	now := time.Now().UTC()
-	proof := PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: "example-backups", BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: "prefix/" + in.Bridge.File, Generation: "123", Metageneration: "1", Size: in.Bridge.Size, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
+	proof := PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: "example-backups", BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: "prefix/" + in.Bridge.File, Generation: "123", Metageneration: "1", Size: in.Bridge.Size, DecodedSize: in.Bridge.Size, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
 	if v.fault == "wrong-input" {
 		proof.InputSHA256 = strings.Repeat("0", 64)
 	}
@@ -173,7 +173,7 @@ func TestPITRByteReceiptRefusesUnboundOrStaleEvidence(t *testing.T) {
 	in.Bridge.Size = 128
 	in.Window.Chunks = 1
 	in.Window.ObservedAt = now.Add(-time.Second)
-	original := PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: "example-backups", BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: "prefix/chunk.s2", Generation: "123", Metageneration: "1", Size: 128, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
+	original := PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: "example-backups", BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: "prefix/chunk.s2", Generation: "123", Metageneration: "1", Size: 128, DecodedSize: 128, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
 	if !original.Matches(in, now) {
 		t.Fatal("valid receipt shape rejected")
 	}
@@ -182,7 +182,8 @@ func TestPITRByteReceiptRefusesUnboundOrStaleEvidence(t *testing.T) {
 		"input":            func(p *PITRByteVerification) { p.InputSHA256 = strings.Repeat("0", 64) },
 		"generation":       func(p *PITRByteVerification) { p.Generation = "0123" },
 		"metageneration":   func(p *PITRByteVerification) { p.Metageneration = "0" },
-		"size":             func(p *PITRByteVerification) { p.Size++ },
+		"size":             func(p *PITRByteVerification) { p.Size = 0 },
+		"decoded-size":     func(p *PITRByteVerification) { p.DecodedSize++ },
 		"checksum":         func(p *PITRByteVerification) { p.CRC32C = "AA==" },
 		"digest":           func(p *PITRByteVerification) { p.SHA256 = "invalid" },
 		"bucket-binding":   func(p *PITRByteVerification) { p.BucketDescriptorSHA256 = "" },
@@ -240,7 +241,7 @@ func TestPITRByteReceiptRejectsUnserializableSource(t *testing.T) {
 	if in.SHA256() != "" {
 		t.Fatal("invalid source serialized")
 	}
-	proof := PITRByteVerification{Schema: "PITRByteVerificationV1", Bucket: "example-backups", BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: "prefix/chunk.s2", Generation: "123", Metageneration: "1", Size: 1, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
+	proof := PITRByteVerification{Schema: "PITRByteVerificationV1", Bucket: "example-backups", BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: "prefix/chunk.s2", Generation: "123", Metageneration: "1", Size: 1, DecodedSize: 1, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
 	if proof.Matches(in, now) {
 		t.Fatal("empty source hash accepted")
 	}

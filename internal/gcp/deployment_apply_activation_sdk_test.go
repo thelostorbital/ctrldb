@@ -212,8 +212,8 @@ func publishApplyPITRObject(sdk string, input hostoperation.ValidatedRunnerInput
 	if bucket == "" {
 		return errors.New("PITR home bucket")
 	}
-	payload := []byte(strings.Repeat("x", 128))
-	metadata, err := json.Marshal(map[string]any{"bucket": bucket, "name": name, "generation": "1234567890123456", "metageneration": "1", "size": "128", "crc32c": pitrTestCRC(payload), "timeCreated": bridge.ObservedAt, "updated": bridge.ObservedAt})
+	payload := pbmTestChunk([]byte(strings.Repeat("x", int(bridge.Size))))
+	metadata, err := json.Marshal(map[string]any{"bucket": bucket, "name": name, "generation": "1234567890123456", "metageneration": "1", "size": fmt.Sprint(len(payload)), "crc32c": pitrTestCRC(payload), "timeCreated": bridge.ObservedAt, "updated": bridge.ObservedAt})
 	if err != nil {
 		return err
 	}
@@ -242,8 +242,8 @@ func verifyApplyActivationRecords(t *testing.T, f deploymentApplySDKFixture) {
 		Receipt             hostoperation.PITRByteVerification
 	}
 	bytesRaw := read("backup.pitr.bytes", &bytesRecord)
-	payload := []byte(strings.Repeat("x", 128))
-	if bytesRecord.Schema != "DeploymentHostPITRBytesV1" || !bytesRecord.Receipt.Matches(bytesRecord.Input, bytesRecord.Receipt.VerifiedAt) || bytesRecord.Receipt.Generation != "1234567890123456" || bytesRecord.Receipt.SHA256 != backupHash(payload) || bytesRecord.Receipt.CRC32C != pitrTestCRC(payload) || bytesRecord.Receipt.Size != int64(len(payload)) {
+	payload := pbmTestChunk([]byte(strings.Repeat("x", 128)))
+	if bytesRecord.Schema != "DeploymentHostPITRBytesV1" || !bytesRecord.Receipt.Matches(bytesRecord.Input, bytesRecord.Receipt.VerifiedAt) || bytesRecord.Receipt.Generation != "1234567890123456" || bytesRecord.Receipt.SHA256 != backupHash(payload) || bytesRecord.Receipt.CRC32C != pitrTestCRC(payload) || bytesRecord.Receipt.Size != int64(len(payload)) || bytesRecord.Receipt.DecodedSize != 128 {
 		t.Fatal("missing pinned object verification")
 	}
 	var intent struct {

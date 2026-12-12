@@ -14,14 +14,15 @@ import (
 )
 
 // VerifyBackupPITRWindowEndBytes streams the exact selected window-end chunk
-// generation under an explicit byte cap. Both metadata brackets bypass read
-// reuse. It does not authenticate the host claim, prove decompression/restore,
+// generation under an explicit byte cap and requires its s2-decoded length to
+// equal the chunk's PBM size. Both metadata brackets bypass read reuse. It does
+// not authenticate the host claim, prove oplog contents or restore,
 // alter PITR, write payloads to disk, or grant credential mutation authority.
 func (c *ReadClient) VerifyBackupPITRWindowEndBytes(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, original hostmongo.BackupSnapshot, input hostmongo.PITRWindowEnd, maxBytes int64) (hostoperation.PITRWindowEndByteVerification, error) {
 	fail := func() (hostoperation.PITRWindowEndByteVerification, error) {
 		return hostoperation.PITRWindowEndByteVerification{}, errBackupDeny
 	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || maxBytes > 1<<40 || input.Chunk.Size <= 0 || input.Chunk.Size > maxBytes || !accountPattern.MatchString(account) || r.Class != BackupHome {
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || maxBytes > 1<<40 || input.Chunk.Size <= 0 || !accountPattern.MatchString(account) || r.Class != BackupHome {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -52,21 +53,24 @@ func (c *ReadClient) VerifyBackupPITRWindowEndBytes(ctx context.Context, account
 		previous = now
 		return ok
 	}
-	before, err := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, input.Chunk.Size, started)
+	// The chunk's PBM size is its decoded length; the stored object is bounded
+	// by maxBytes and the s2 framing limit, and its decoded length must match.
+	limit := min(maxBytes, pbmChunkStoredLimit(input.Chunk.Size))
+	before, err := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, limit, started)
 	if err != nil || !current() {
 		return fail()
 	}
-	target := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C}
+	target := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C, input.Chunk.Size}
 	digest, err := c.hashBackupObject(ctx, target, c.commandTimeout)
 	if err != nil || !current() {
 		return fail()
 	}
-	after, err := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, input.Chunk.Size, started)
+	after, err := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, limit, started)
 	if err != nil || !current() {
 		return fail()
 	}
 	after.ObservedAt = before.ObservedAt
-	if before != after || digest.Bytes != before.Size || digest.CRC32C != before.CRC32C || !storageSHA256Pattern.MatchString(digest.SHA256) {
+	if before != after || digest.Bytes != before.Size || digest.CRC32C != before.CRC32C || digest.Decoded != input.Chunk.Size || !storageSHA256Pattern.MatchString(digest.SHA256) {
 		return fail()
 	}
 	bucketRaw, err := json.Marshal(bucket)
@@ -75,7 +79,7 @@ func (c *ReadClient) VerifyBackupPITRWindowEndBytes(ctx context.Context, account
 	}
 	proof := hostoperation.PITRWindowEndByteVerification{Schema: "PITRWindowEndByteVerificationV1", InputSHA256: input.SHA256(), Bucket: before.Bucket.Identity.Name,
 		BucketDescriptorSHA256: backupHash(bucketRaw), BucketSettingsSHA256: before.BucketSettingsSHA256, Object: before.Object, Generation: before.Generation, Metageneration: before.Metageneration,
-		Size: before.Size, CRC32C: before.CRC32C, SHA256: digest.SHA256, ObservedAt: started, VerifiedAt: previous, ValidUntil: until}
+		Size: before.Size, DecodedSize: digest.Decoded, CRC32C: before.CRC32C, SHA256: digest.SHA256, ObservedAt: started, VerifiedAt: previous, ValidUntil: until}
 	if !proof.Matches(input, original, previous) {
 		return fail()
 	}

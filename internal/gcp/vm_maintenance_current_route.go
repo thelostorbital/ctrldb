@@ -149,11 +149,14 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 	})
 	cursor := retentionPBMTime{backup.LastWrite.Seconds, backup.LastWrite.Increment}
 	end := retentionPBMTime{window.End.Seconds, window.End.Increment}
-	var bytes, bridgeMatches int64
+	// window.Bytes and bridge.Size are PBM's decoded chunk lengths; the listed
+	// objects are s2 streams. The bridge chunk is matched to the byte receipt's
+	// stored size, and coverage is checked by timestamps, never by summed sizes.
+	var bridgeMatches int64
 	for _, candidate := range chunks {
 		object, chunk := candidate.object, candidate.chunk
 		size, sizeErr := strconv.ParseInt(object.Size, 10, 64)
-		if sizeErr != nil || size <= 0 || bytes > window.Bytes-size {
+		if sizeErr != nil || size <= 0 {
 			return fail(13)
 		}
 		start := retentionPBMTime{uint32(chunk.Start.Unix()), chunk.StartIncrement}
@@ -164,16 +167,15 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		if cursor.before(chunkEnd) {
 			cursor = chunkEnd
 		}
-		if object.Name == prefix+"/"+bridge.File && size == bridge.Size && object.Generation == receipt.Generation &&
+		if object.Name == prefix+"/"+bridge.File && size == receipt.Size && object.Generation == receipt.Generation &&
 			object.CRC32C == receipt.CRC32C &&
 			chunk.Start.Unix() == int64(bridge.Start.Seconds) && chunk.StartIncrement == bridge.Start.Increment &&
 			chunk.End.Unix() == int64(bridge.End.Seconds) && chunk.EndIncrement == bridge.End.Increment {
 			bridgeMatches++
 		}
-		bytes += size
 		route.Files = append(route.Files, object)
 	}
-	if cursor != end || bytes != window.Bytes || bridgeMatches != 1 {
+	if cursor != end || bridgeMatches != 1 {
 		return fail(15)
 	}
 	slices.SortFunc(route.Files, func(a, b RestoreObject) int { return strings.Compare(a.Name, b.Name) })

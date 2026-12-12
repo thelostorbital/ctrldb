@@ -25,7 +25,7 @@ func bytesJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *
 		t.Fatal("bridge fixture invalid")
 	}
 	observed := bridge.RecordedAt.Add(time.Second)
-	receipt := PITRByteVerification{"PITRByteVerificationV1", bridge.InputSHA256, s.backupBucket, strings.Repeat("a", 64), strings.Repeat("b", 64), s.backupPrefix + "/" + bridge.Input.Bridge.File, "123", "1", bridge.Input.Bridge.Size, "AAAAAA==", strings.Repeat("c", 64), observed, observed, observed.Add(time.Minute)}
+	receipt := PITRByteVerification{"PITRByteVerificationV1", bridge.InputSHA256, s.backupBucket, strings.Repeat("a", 64), strings.Repeat("b", 64), s.backupPrefix + "/" + bridge.Input.Bridge.File, "123", "1", bridge.Input.Bridge.Size, bridge.Input.Bridge.Size, "AAAAAA==", strings.Repeat("c", 64), observed, observed, observed.Add(time.Minute)}
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestMaintenancePITRBytesPinControllerReceiptAndOriginalTarget(t *testing.T)
 			case "wrong-generation":
 				record.Receipt.Generation = "0"
 			case "wrong-size":
-				record.Receipt.Size++
+				record.Receipt.DecodedSize++
 			case "stale":
 				record.Receipt.ValidUntil = record.RecordedAt
 			case "before-bridge":

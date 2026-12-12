@@ -27,7 +27,7 @@ func (r PITRWindowEndByteVerification) Matches(input hostmongo.PITRWindowEnd, or
 	}
 	crc, err := base64.StdEncoding.DecodeString(r.CRC32C)
 	return r.Schema == "PITRWindowEndByteVerificationV1" && r.InputSHA256 == input.SHA256() &&
-		input.MatchesBackup(original, input.Window.ReplicaSet, r.ObservedAt) && r.Size == input.Chunk.Size &&
+		input.MatchesBackup(original, input.Window.ReplicaSet, r.ObservedAt) && r.Size > 0 && r.DecodedSize == input.Chunk.Size &&
 		r.Bucket != "" && strings.HasSuffix(r.Object, "/"+input.Chunk.File) && hashPattern.MatchString(r.BucketDescriptorSHA256) && hashPattern.MatchString(r.BucketSettingsSHA256) && hashPattern.MatchString(r.SHA256) &&
 		err == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == r.CRC32C && !now.IsZero() && now.Location() == time.UTC &&
 		r.ObservedAt.Location() == time.UTC && r.VerifiedAt.Location() == time.UTC && r.ValidUntil.Location() == time.UTC &&

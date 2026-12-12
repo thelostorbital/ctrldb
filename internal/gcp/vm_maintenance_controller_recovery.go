@@ -163,14 +163,16 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owne
 		return until, nil
 	}
 	s.mu.Lock()
-	if !s.current() || s.bridged == nil || s.pitrBytes != nil || s.bridged.Bridge.Size <= 0 || s.bridged.Bridge.Size >= maxBytes {
+	if !s.current() || s.bridged == nil || s.pitrBytes != nil || s.bridged.Bridge.Size <= 0 || maxBytes <= 1 {
 		s.failed = true
 		s.mu.Unlock()
 		return s.refuseReceiptCommand()
 	}
 	h, input := s.history, *s.bridged
 	s.mu.Unlock()
-	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
+	// The stored chunk leaves at least one byte of the read budget for the route;
+	// the route then receives what the verified stored object did not use.
+	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, maxBytes-1)
 	if err != nil {
 		return s.refuseAt("PITR byte verifier")
 	}
@@ -188,7 +190,7 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owne
 	var route vmmaintenance.RouteBytes
 	var routeErr error
 	if err := s.whileRenewing(owner, func() error {
-		route, routeErr = c.verifyOriginalVMMaintenanceRouteBytes(s.ctx, h, input, pitr, maxBytes-input.Bridge.Size)
+		route, routeErr = c.verifyOriginalVMMaintenanceRouteBytes(s.ctx, h, input, pitr, maxBytes-pitr.Size)
 		return routeErr
 	}); err != nil {
 		return s.refuseAt("route bytes", routeErr)

@@ -37,8 +37,10 @@ func (s BackupObservationState) PITRVerificationInput() (PITRVerificationInput, 
 	return PITRVerificationInput{s.completion, s.pitr, s.pitrWindow}, true
 }
 
-// PITRByteVerification records one independently downloaded generation. It does
-// not certify the base archive, the entire window, DR, restoration or protection.
+// PITRByteVerification records one independently downloaded generation. Size is
+// the stored (s2-compressed) object; DecodedSize is its decoded length, which
+// equals PBM's recorded chunk size. It does not certify the base archive, the
+// entire window, DR, restoration or protection.
 type PITRByteVerification struct {
 	Schema                 string    `json:"schema"`
 	InputSHA256            string    `json:"inputSHA256"`
@@ -49,6 +51,7 @@ type PITRByteVerification struct {
 	Generation             string    `json:"generation"`
 	Metageneration         string    `json:"metageneration"`
 	Size                   int64     `json:"size"`
+	DecodedSize            int64     `json:"decodedSize"`
 	CRC32C                 string    `json:"crc32c"`
 	SHA256                 string    `json:"sha256"`
 	ObservedAt             time.Time `json:"observedAt"`
@@ -64,7 +67,7 @@ func (r PITRByteVerification) Matches(in PITRVerificationInput, now time.Time) b
 		}
 	}
 	crc, err := base64.StdEncoding.DecodeString(r.CRC32C)
-	return r.Schema == "PITRByteVerificationV1" && hashPattern.MatchString(r.InputSHA256) && r.InputSHA256 == in.SHA256() && in.Bridge.Found && in.Window.Chunks > 0 && r.Size > 0 && r.Size == in.Bridge.Size && r.Bucket != "" && r.Object != "" && hashPattern.MatchString(r.BucketDescriptorSHA256) && hashPattern.MatchString(r.BucketSettingsSHA256) && hashPattern.MatchString(r.SHA256) && err == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == r.CRC32C && !now.IsZero() && now.Location() == time.UTC && r.ObservedAt.Location() == time.UTC && r.VerifiedAt.Location() == time.UTC && r.ValidUntil.Location() == time.UTC && !r.ObservedAt.Before(in.Window.ObservedAt) && !r.VerifiedAt.Before(r.ObservedAt) && !r.VerifiedAt.After(now) && now.Before(r.ValidUntil) && !r.ValidUntil.After(r.ObservedAt.Add(MaxPITRByteProofLifetime))
+	return r.Schema == "PITRByteVerificationV1" && hashPattern.MatchString(r.InputSHA256) && r.InputSHA256 == in.SHA256() && in.Bridge.Found && in.Window.Chunks > 0 && r.Size > 0 && r.DecodedSize == in.Bridge.Size && r.Bucket != "" && r.Object != "" && hashPattern.MatchString(r.BucketDescriptorSHA256) && hashPattern.MatchString(r.BucketSettingsSHA256) && hashPattern.MatchString(r.SHA256) && err == nil && len(crc) == 4 && base64.StdEncoding.EncodeToString(crc) == r.CRC32C && !now.IsZero() && now.Location() == time.UTC && r.ObservedAt.Location() == time.UTC && r.VerifiedAt.Location() == time.UTC && r.ValidUntil.Location() == time.UTC && !r.ObservedAt.Before(in.Window.ObservedAt) && !r.VerifiedAt.Before(r.ObservedAt) && !r.VerifiedAt.After(now) && now.Before(r.ValidUntil) && !r.ValidUntil.After(r.ObservedAt.Add(MaxPITRByteProofLifetime))
 }
 
 // PITRByteVerifier must perform a bounded read, honor cancellation, and return

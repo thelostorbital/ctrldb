@@ -538,7 +538,7 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 				if json.Unmarshal(a.input.Configuration().Manifest().JSON(), &m) != nil {
 					t.Fatal("manifest")
 				}
-				proof := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: m.Spec.PBM.Bucket, BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: m.Spec.PBM.Prefix + "/" + in.Bridge.File, Generation: "123", Metageneration: "1", Size: in.Bridge.Size, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
+				proof := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: m.Spec.PBM.Bucket, BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: m.Spec.PBM.Prefix + "/" + in.Bridge.File, Generation: "123", Metageneration: "1", Size: in.Bridge.Size, DecodedSize: in.Bridge.Size, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				switch fault {

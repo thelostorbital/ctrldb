@@ -41,7 +41,9 @@ type backupPITRObjectWire struct {
 	HardDeleted    string `json:"hardDeleteTime,omitempty"`
 }
 
-func parseBackupPITRObject(raw []byte, bucket control.BucketDescriptor, name string, size int64, now time.Time) (BackupPITRObjectObservation, error) {
+// limit bounds the stored object; PBM's recorded size is the decoded length
+// (see pbmChunkStoredLimit), so it is never compared with the stored size.
+func parseBackupPITRObject(raw []byte, bucket control.BucketDescriptor, name string, limit int64, now time.Time) (BackupPITRObjectObservation, error) {
 	fail := func() (BackupPITRObjectObservation, error) { return BackupPITRObjectObservation{}, errBackupDeny }
 	var w backupPITRObjectWire
 	if len(raw) > 16<<10 || decodeNetworkProviderJSON(raw, &w) != nil || !backupAuditExactJSON(raw, "bucket name generation metageneration size crc32c timeCreated updated contentEncoding softDeleteTime hardDeleteTime") || w.Bucket != bucket.Identity.Name || w.Name != name || w.Encoding != "" || w.SoftDeleted != "" || w.HardDeleted != "" {
@@ -57,7 +59,7 @@ func parseBackupPITRObject(raw []byte, bucket control.BucketDescriptor, name str
 	crc, e := base64.StdEncoding.DecodeString(w.CRC32C)
 	created, ce := time.Parse(time.RFC3339Nano, w.Created)
 	updated, ue := time.Parse(time.RFC3339Nano, w.Updated)
-	if n != size || e != nil || len(crc) != 4 || base64.StdEncoding.EncodeToString(crc) != w.CRC32C || ce != nil || ue != nil || created.Before(bucket.TimeCreated) || updated.Before(created) || updated.After(now) {
+	if n > limit || e != nil || len(crc) != 4 || base64.StdEncoding.EncodeToString(crc) != w.CRC32C || ce != nil || ue != nil || created.Before(bucket.TimeCreated) || updated.Before(created) || updated.After(now) {
 		return fail()
 	}
 	return BackupPITRObjectObservation{Bucket: bucket, Object: name, Generation: w.Generation, Metageneration: w.Metageneration, CRC32C: w.CRC32C, Size: n, CreatedAt: created.UTC(), UpdatedAt: updated.UTC()}, nil
@@ -110,7 +112,7 @@ func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string
 	if len(name) > 1024 || !storageObjectNamePattern.MatchString(bridge.File) {
 		return fail()
 	}
-	result, e := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, bridge.Size, bindingAt)
+	result, e := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, pbmChunkStoredLimit(bridge.Size), bindingAt)
 	if e != nil {
 		return fail()
 	}
@@ -125,9 +127,10 @@ func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string
 // The caller binds the exact finalized chunk to authenticated host metadata.
 // This shared reader performs only current account/bucket/object checks; it
 // neither infers the selected chunk nor renews its original binding window.
-func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, name string, size int64, bindingAt time.Time) (BackupPITRObjectObservation, error) {
+// limit bounds the stored object size.
+func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, name string, limit int64, bindingAt time.Time) (BackupPITRObjectObservation, error) {
 	fail := func() (BackupPITRObjectObservation, error) { return BackupPITRObjectObservation{}, errBackupDeny }
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) || r.Class != BackupHome || size <= 0 || len(name) > 1024 || !validBackupObjectCharacters(name) {
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) || r.Class != BackupHome || limit <= 0 || len(name) > 1024 || !validBackupObjectCharacters(name) {
 		return fail()
 	}
 	target, e := backupTarget(r)
@@ -171,7 +174,7 @@ func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, accoun
 		if e != nil || !fresh() {
 			return fail()
 		}
-		got, e := parseBackupPITRObject(raw, bucket, name, size, previous)
+		got, e := parseBackupPITRObject(raw, bucket, name, limit, previous)
 		if e != nil || i > 0 && got != result {
 			return fail()
 		}

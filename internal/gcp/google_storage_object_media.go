@@ -52,7 +52,9 @@ func (c *ReadClient) readObjectGeneration(ctx context.Context, source string, co
 }
 
 // hashBackupObject streams one exact generation into the size- and
-// CRC32C-checked hasher without retaining the content.
+// CRC32C-checked hasher without retaining the content. For a PBM chunk
+// (target.decoded > 0) it also s2-decodes the stream and requires exactly
+// target.decoded bytes.
 func (c *ReadClient) hashBackupObject(ctx context.Context, target backupObjectReadTarget, timeout time.Duration) (backupObjectDigest, error) {
 	generation, err := strconv.ParseInt(target.generation, 10, 64)
 	media := googleObjectMediaTarget{googleIdentityTarget{Account: target.account, Project: target.project}, target.bucket, target.object, generation}
@@ -62,10 +64,27 @@ func (c *ReadClient) hashBackupObject(ctx context.Context, target backupObjectRe
 	runContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	hasher := newBackupObjectHasher(target.size, cancel)
-	if c.googleIdentity.objectMedia(runContext, media, hasher, timeout) != nil || ctx.Err() != nil || runContext.Err() != nil {
+	var sink io.Writer = hasher
+	var decoder *pbmChunkDecoder
+	if target.decoded > 0 {
+		decoder = newPBMChunkDecoder(target.decoded)
+		sink = io.MultiWriter(hasher, decoder)
+	}
+	err = c.googleIdentity.objectMedia(runContext, media, sink, timeout)
+	var decoded int64
+	var decodeErr error
+	if decoder != nil {
+		decoded, decodeErr = decoder.finish()
+	}
+	if err != nil || ctx.Err() != nil || runContext.Err() != nil || decodeErr != nil || decoded != target.decoded {
 		return backupObjectDigest{}, errBackupDeny
 	}
-	return hasher.result(target.crc32c)
+	digest, err := hasher.result(target.crc32c)
+	if err != nil {
+		return backupObjectDigest{}, errBackupDeny
+	}
+	digest.Decoded = decoded
+	return digest, nil
 }
 
 type boundedWriter struct {

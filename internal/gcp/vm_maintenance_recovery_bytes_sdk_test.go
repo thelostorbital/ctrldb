@@ -98,6 +98,9 @@ func installMaintenanceRecoveryBytesSDK(t *testing.T, c *ReadClient, h *original
 				t.Fatal("fixture object size")
 			}
 			body := bytes.Repeat([]byte("x"), int(size))
+			if strings.Contains(object.Name, "/pbmPitr/") {
+				body = bytes.Clone(growthFixtureChunk)
+			}
 			if object.Name == target.Prefix+input.Completed.Name+".pbm.json" {
 				body = bytes.Clone(metadata)
 				request := restoreStorageTarget{Account: review.Account, Project: review.Project, Kind: "object", Bucket: list.Bucket,
@@ -144,19 +147,19 @@ func TestMaintenanceRecoveryBridgeAndHomeDRBytesThroughSDK(t *testing.T) {
 					return base.RoundTrip(req)
 				})
 			}
-			verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
+			verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, int64(len(growthFixtureChunk)))
 			if err != nil {
 				t.Fatal("bridge verifier", err)
 			}
 			pitr, err := verifier.VerifyPITRBytes(context.Background(), input)
-			if err != nil || pitr.SHA256 != backupHash(bytes.Repeat([]byte("x"), int(input.Bridge.Size))) {
+			if err != nil || pitr.SHA256 != backupHash(growthFixtureChunk) || pitr.Size != int64(len(growthFixtureChunk)) || pitr.DecodedSize != input.Bridge.Size {
 				t.Fatal("bridge provider bytes", err)
 			}
 			if fault == "corrupt DR" {
 				for _, object := range f.dr.Objects {
 					if object.Name == f.dr.Prefix+input.Bridge.File {
 						pinned := objectURL(object.Bucket, object.Name) + "#" + object.Generation
-						scriptResponse(t, f.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), strings.Repeat("y", int(input.Bridge.Size)), 0)
+						scriptResponse(t, f.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), strings.Repeat("y", len(growthFixtureChunk)), 0)
 					}
 				}
 			}

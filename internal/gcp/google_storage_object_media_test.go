@@ -87,13 +87,17 @@ func TestGoogleObjectGenerationRead(t *testing.T) {
 }
 
 func TestGoogleBackupObjectHash(t *testing.T) {
-	content := strings.Repeat("backup-bytes-", 4096)
-	sum := make([]byte, 4)
-	binary.BigEndian.PutUint32(sum, crc32.Checksum([]byte(content), crc32.MakeTable(crc32.Castagnoli)))
-	crc := base64.StdEncoding.EncodeToString(sum)
-	sha := sha256.Sum256([]byte(content))
-	for _, mode := range []string{"ok", "short", "long", "crc", "absent"} {
+	decoded := strings.Repeat("backup-bytes-", 4096)
+	for _, mode := range []string{"ok", "short", "long", "crc", "absent", "pbm chunk", "pbm chunk length", "pbm chunk raw"} {
 		t.Run(mode, func(t *testing.T) {
+			content := decoded
+			if mode == "pbm chunk" || mode == "pbm chunk length" {
+				content = string(pbmTestChunk([]byte(decoded)))
+			}
+			sum := make([]byte, 4)
+			binary.BigEndian.PutUint32(sum, crc32.Checksum([]byte(content), crc32.MakeTable(crc32.Castagnoli)))
+			crc := base64.StdEncoding.EncodeToString(sum)
+			sha := sha256.Sum256([]byte(content))
 			body := content
 			switch mode {
 			case "short":
@@ -119,13 +123,18 @@ func TestGoogleBackupObjectHash(t *testing.T) {
 			})
 			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
-			target := backupObjectReadTarget{"operator@example.com", "example-project", "ctrldb-fixture-backup", "pitr/2026/chunk-0001", "1700000000000002", int64(len(content)), crc}
-			if mode == "crc" {
+			target := backupObjectReadTarget{"operator@example.com", "example-project", "ctrldb-fixture-backup", "pitr/2026/chunk-0001", "1700000000000002", int64(len(content)), crc, 0}
+			switch mode {
+			case "crc":
 				target.crc32c = base64.StdEncoding.EncodeToString([]byte{0, 0, 0, 1})
+			case "pbm chunk", "pbm chunk raw":
+				target.decoded = int64(len(decoded))
+			case "pbm chunk length":
+				target.decoded = int64(len(decoded)) - 1
 			}
 			digest, err := c.hashBackupObject(context.Background(), target, 10*time.Second)
-			if mode == "ok" {
-				if err != nil || digest.Bytes != int64(len(content)) || digest.CRC32C != crc || digest.SHA256 != hex.EncodeToString(sha[:]) || calls != 1 {
+			if mode == "ok" || mode == "pbm chunk" {
+				if err != nil || digest.Bytes != int64(len(content)) || digest.Decoded != target.decoded || digest.CRC32C != crc || digest.SHA256 != hex.EncodeToString(sha[:]) || calls != 1 {
 					t.Fatal("digest changed", err, digest, calls)
 				}
 			} else if err == nil || digest != (backupObjectDigest{}) || calls != 1 {

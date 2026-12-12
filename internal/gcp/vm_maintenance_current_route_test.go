@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,11 +41,11 @@ func currentMaintenanceRouteFrom(t *testing.T, r *diskGrowthRecovery, snapshot g
 	}
 	end := hostmongo.Timestamp{Seconds: uint32(chunk.End.Unix()), Increment: chunk.EndIncrement}
 	start := hostmongo.Timestamp{Seconds: uint32(chunk.Start.Unix()), Increment: chunk.StartIncrement}
-	window := hostmongo.PITRWindow{Backup: backup, ReplicaSet: r.replica, Chunks: 1, Bytes: 500, End: end,
+	window := hostmongo.PITRWindow{Backup: backup, ReplicaSet: r.replica, Chunks: 1, Bytes: growthFixtureChunkDecoded, End: end,
 		IndexSHA256: strings.Repeat("d", 64), ClusterTime: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}, ObservedAt: now.Add(-2 * time.Second)}
 	window.Backup.ObservedAt = window.ObservedAt
 	bridge := hostmongo.PITRBridge{Backup: backup, Found: true, MetadataID: strings.Repeat("e", 24), MetadataSHA256: strings.Repeat("f", 64),
-		File: strings.TrimPrefix(chunkObject.Name, snapshot.Prefix), Start: start, End: end, Size: 500, ObservedAt: now.Add(-time.Second)}
+		File: strings.TrimPrefix(chunkObject.Name, snapshot.Prefix), Start: start, End: end, Size: growthFixtureChunkDecoded, ObservedAt: now.Add(-time.Second)}
 	bridge.Backup.ObservedAt = bridge.ObservedAt
 	oplog := snapshot.Objects[1]
 	oplog.Name = snapshot.Prefix + m.Replsets[0].OplogName + "/one.s2"
@@ -56,9 +57,14 @@ func currentMaintenanceRouteFrom(t *testing.T, r *diskGrowthRecovery, snapshot g
 		t.Fatal("current inventory fixture", err)
 	}
 	input := hostoperation.PITRVerificationInput{Completed: backup, Bridge: bridge, Window: window}
+	// PBM records decoded chunk lengths (bridge, window); the listed object is its s2 stream.
+	stored, err := strconv.ParseInt(chunkObject.Size, 10, 64)
+	if err != nil || stored <= 0 || stored >= bridge.Size {
+		t.Fatal("chunk object fixture", chunkObject.Size)
+	}
 	receipt := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: input.SHA256(), Bucket: snapshot.Bucket,
 		BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: snapshot.Prefix + bridge.File,
-		Generation: chunkObject.Generation, Metageneration: "1", Size: bridge.Size, CRC32C: chunkObject.CRC32C,
+		Generation: chunkObject.Generation, Metageneration: "1", Size: stored, DecodedSize: bridge.Size, CRC32C: chunkObject.CRC32C,
 		SHA256: strings.Repeat("c", 64), ObservedAt: now.Add(-500 * time.Millisecond), VerifiedAt: now.Add(-250 * time.Millisecond), ValidUntil: now.Add(time.Minute)}
 	if !receipt.Matches(input, now) {
 		t.Fatal("byte receipt fixture")
@@ -173,7 +179,8 @@ func TestCurrentMaintenanceRouteRefusesPITRGapAndOverrun(t *testing.T) {
 	snapshot.Objects = append(snapshot.Objects, second)
 	slices.SortFunc(snapshot.Objects, func(a, b RestoreObject) int { return strings.Compare(a.Name, b.Name) })
 	input.Window.End = hostmongo.Timestamp{Seconds: uint32(secondEnd.Unix())}
-	input.Window.Chunks, input.Window.Bytes = 2, 700
+	// Window bytes are PBM's decoded lengths; listed sizes are s2 streams.
+	input.Window.Chunks, input.Window.Bytes = 2, growthFixtureChunkDecoded+2400
 	input.Window.ClusterTime = hostmongo.Timestamp{Seconds: uint32(at.Unix())}
 	input.Window.ObservedAt = at.Add(-2 * time.Second)
 	input.Window.Backup.ObservedAt = input.Window.ObservedAt
@@ -196,7 +203,7 @@ func TestCurrentMaintenanceRouteRefusesPITRGapAndOverrun(t *testing.T) {
 			t.Fatal("stale window evidence admitted at", evidenceAt)
 		}
 	}
-	for _, fault := range []string{"gap", "overrun", "wrong count", "wrong bytes"} {
+	for _, fault := range []string{"gap", "overrun", "wrong count"} {
 		t.Run(fault, func(t *testing.T) {
 			copy := snapshot
 			copy.Objects = append([]RestoreObject(nil), snapshot.Objects...)
@@ -209,9 +216,6 @@ func TestCurrentMaintenanceRouteRefusesPITRGapAndOverrun(t *testing.T) {
 				copy.Objects[len(copy.Objects)-1].Name = name(firstEnd, secondEnd.Add(time.Second))
 			case "wrong count":
 				candidate.Window.Chunks = 1
-				proof.InputSHA256 = candidate.SHA256()
-			case "wrong bytes":
-				candidate.Window.Bytes = 701
 				proof.InputSHA256 = candidate.SHA256()
 			}
 			if route, err := selectCurrentMaintenanceRoute(copy, target, metadata, candidate, proof, config, replica, member, at, at); err == nil || len(route.Home.Files) != 0 {

@@ -59,7 +59,7 @@ func testPITRWindowEndVerification(t *testing.T, c *ReadClient, sdk string, r Ba
 		t.Fatal("failure returned evidence")
 	}
 	if success {
-		if !proof.Matches(input, original, c.clock().UTC()) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != 128 {
+		if !proof.Matches(input, original, c.clock().UTC()) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != cap || proof.DecodedSize != tail.Size {
 			t.Fatal("lost selected chunk binding")
 		}
 		if strings.Count(log, "storage cat ") != 1 || strings.Count(log, "storage objects describe ") != 4 || !strings.Contains(log, "#1234567890123456") {
@@ -79,10 +79,13 @@ func testPITRWindowEndVerification(t *testing.T, c *ReadClient, sdk string, r Ba
 			t.Fatal("expired receipt accepted")
 		}
 	}
-	if fault == "bytes window stale" || fault == "bytes window foreign" || fault == "bytes window budget" {
+	if fault == "bytes window stale" || fault == "bytes window foreign" {
 		if log != "" {
 			t.Fatal("invalid input invoked provider")
 		}
+	}
+	if fault == "bytes window budget" && strings.Contains(log, "storage cat ") {
+		t.Fatal("over-budget object downloaded")
 	}
 	if fault == "bytes window expired" || fault == "bytes window rollback" {
 		if strings.Count(log, "storage objects describe ") != 2 {

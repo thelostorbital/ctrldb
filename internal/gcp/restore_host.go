@@ -113,7 +113,12 @@ func (e *restoreHostEnvironment) stageRevalidate(ctx context.Context, s *deploym
 		return time.Time{}, errRestoreHost
 	}
 	evidence, err := e.binding.Observe(ctx)
-	if err != nil || !evidence.FreshAt(now) {
+	// Observe may renew the lease, producing evidence observed after the
+	// clock read above; judge freshness at a time read after it returns (live
+	// attempt 139: the first revalidation after a three-minute restore install
+	// renewed and was refused when judged at the earlier time).
+	now = c.clock().UTC()
+	if err != nil || !evidence.FreshAt(now) || !now.Before(s.deadline) || !e.approval.ValidAt(now) {
 		return time.Time{}, errRestoreHost
 	}
 	limit := uint32(8)

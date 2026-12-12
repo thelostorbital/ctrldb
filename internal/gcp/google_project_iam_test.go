@@ -105,7 +105,15 @@ func TestGoogleProjectIAMRejectsIncompleteAndContradictoryDecisions(t *testing.T
 			}
 		})
 	}
-	for _, status := range []int{302, 403, 404, 429, 503} {
+	// A quota refusal is resent after backoff (troubleshootPaced).
+	t.Run("quota then granted", func(t *testing.T) {
+		r, calls := googleProjectIAMFixture(t, []string{`{"error":{"code":429,"message":"quota"}}`, googleProjectIAMResponse("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")}, []int{429, 200})
+		raw, err := r.projectIAM(context.Background(), projectIAMFixture(), "123456789")
+		if err != nil || len(raw) == 0 || *calls != 2 {
+			t.Fatal("quota refusal not resent", err, *calls)
+		}
+	})
+	for _, status := range []int{302, 403, 404, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			r, calls := googleProjectIAMFixture(t, []string{`{"error":{"message":"sensitive provider text"}}`}, []int{status})
 			raw, err := r.projectIAM(context.Background(), projectIAMFixture(), "123456789")

@@ -67,6 +67,39 @@ type googleContextIAMRetry struct {
 	timeouts int
 }
 
+// troubleshootPaced dispatches one Troubleshooter read under the shared pacer
+// and repeats it only as googleContextIAMRetry allows (a quota 429 with bounded
+// backoff, or a client timeout), waiting outside the per-attempt HTTP timeout.
+// Live attempt 136 (12 Dec 2026) stopped at control storage when one
+// project-permission read without this handling was refused with 429 after
+// 14 of the controller's own requests in 61 s.
+func troubleshootPaced(ctx context.Context, project string, call *troubleshooter.IamTroubleshootCall) (*troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyResponse, error) {
+	var retry googleContextIAMRetry
+	for {
+		if err := sharedTroubleshooterPacer.wait(ctx, project); err != nil {
+			return nil, err
+		}
+		result, err := call.Do()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil {
+			return result, nil
+		}
+		delay, ok := retry.delay(err)
+		if !ok {
+			return nil, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // troubleshooterAttemptTimeout bounds one Troubleshooter HTTP attempt.
 const troubleshooterAttemptTimeout = 15 * time.Second
 

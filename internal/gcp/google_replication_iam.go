@@ -71,14 +71,11 @@ func (r *googleIdentityReader) replicationIAM(ctx context.Context, target sdkRep
 	// Do dispatches once. Fresh repeated observations belong to the caller.
 	// Use the existing worker/process quota window. Queue time consumes the
 	// caller deadline, but must not consume the separate HTTP request timeout.
-	if err := sharedTroubleshooterPacer.wait(ctx, target.Project); err != nil {
-		return nil, projectIAMError(ReadFailureProcess)
-	}
-	result, err := api.Iam.Troubleshoot(&troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest{
+	result, err := troubleshootPaced(ctx, target.Project, api.Iam.Troubleshoot(&troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest{
 		AccessTuple: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple{
 			Principal: target.Principal, FullResourceName: target.Resource, Permission: target.Permission,
 		},
-	}).Fields(googleProjectIAMProjection).Context(ctx).Do()
+	}).Fields(googleProjectIAMProjection).Context(ctx))
 	if err != nil || result == nil || ctx.Err() != nil || len(transport.canonical) == 0 {
 		return nil, projectIAMError(ReadFailureProcess)
 	}

@@ -30,8 +30,8 @@ tuple. Missing,
 inconsistent or unknown grants stop proof generation; failed queries never count
 as negative permission proof. Each permission request has a 120-second limit;
 the original ten-minute evidence deadline still bounds the whole CLI check.
-These bootstrap queries do not retry a refusal, quota rejection or malformed
-answer. Like every provider read, a Troubleshooter request (a POST that only
+These bootstrap queries do not retry a refusal or malformed answer; a quota
+rejection is retried as described below. Like every provider read, a Troubleshooter request (a POST that only
 reads) that Google answers with 500, 502, 503 or 504 is resent with the
 identical body at most twice, after 1 and 2 seconds, while its deadline leaves
 room; each resend takes a permit from the shared Troubleshooter limiter below.
@@ -85,8 +85,12 @@ not omit checks or extend their validity. Other controller processes and externa
 applications can still consume the project's quota, so provider rejection remains
 possible. A missing permit channel stops the read before the HTTP request.
 
-The contextual single-permission, matrix and exact-policy backup deny readers
-retry only an HTTP 429 quota rejection, using the identical read request. They
+Every Troubleshooter reader (project, replication, contextual single-permission,
+address, router, subnet, disk-label and network-creation readers, the matrix and
+the exact-policy backup deny reader) retries only an HTTP 429 quota rejection,
+using the identical read request. Live attempt 136 stopped when a project
+reader without this retry was refused after 14 of the controller's own requests
+in 61 seconds. They
 share at most five retry waits per invocation (1, 2, 4, 8 and 16 seconds); a
 matrix does not reset this budget for each permission. A provider `Retry-After`
 may lengthen a wait only within the shared 31-second waiting budget; an

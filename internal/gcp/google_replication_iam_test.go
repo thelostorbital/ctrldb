@@ -97,6 +97,7 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 			}
 			base := r.base
 			calls := 0
+			quotaRefused := false
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "policytroubleshooter.googleapis.com" {
 					response, err := base.RoundTrip(req)
@@ -106,6 +107,11 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 						}
 					}
 					return response, err
+				}
+				if fault == "quota" && !quotaRefused {
+					// Another client in the project used the shared per-minute quota.
+					quotaRefused = true
+					return &http.Response{StatusCode: 429, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"code":429,"message":"quota"}}`)), Request: req}, nil
 				}
 				calls++
 				if calls > 1 {
@@ -120,8 +126,6 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 				}
 				status := 200
 				switch fault {
-				case "quota":
-					status = 429
 				case "unavailable":
 					status = 503
 				case "forbidden":
@@ -142,7 +146,7 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 				cancel()
 			}
 			got, err := reader.readReplicationDecision(ctx, backupReplicationProbe{target.Principal, target.Permission, target.Resource, expected})
-			pass := fault == "none" || fault == "no grant" || fault == "deny" || fault == "token email" || fault == "token numeric" || fault == "act as" || fault == "credentials changed"
+			pass := fault == "none" || fault == "quota" || fault == "no grant" || fault == "deny" || fault == "token email" || fault == "token numeric" || fault == "act as" || fault == "credentials changed"
 			if pass {
 				want, parseErr := parseReplicationIAM([]byte(replicationIAMFixture(t, target, backupAccessWire(overall, allow, deny), "PAB_ACCESS_STATE_NOT_ENFORCED")), target, expected)
 				if err != nil || parseErr != nil || got != want || calls != 1 {
@@ -153,6 +157,9 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 			}
 			if (fault == "identity" || fault == "number" || fault == "invalid target" || fault == "canceled") && calls != 0 {
 				t.Fatal("invalid input reached provider")
+			}
+			if fault == "quota" && !quotaRefused {
+				t.Fatal("quota refusal not exercised")
 			}
 			if strings.Contains(strings.Join(commandLog(t, sdk), "\n"), "sdk-identity") {
 				t.Fatal("legacy fallback")

@@ -34,12 +34,18 @@ func TestGoogleSubnetPermissionsConnected(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			calls := 0
+			quotaRefused := false
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "policytroubleshooter.googleapis.com" {
 					if fault == "final identity" && calls == 4 && req.URL.Host == "cloudresourcemanager.googleapis.com" {
 						return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"))), Request: req}, nil
 					}
 					return base.RoundTrip(req)
+				}
+				if fault == "quota" && !quotaRefused {
+					// Another client in the project used the shared per-minute quota.
+					quotaRefused = true
+					return &http.Response{StatusCode: 429, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"code":429,"message":"quota"}}`)), Request: req}, nil
 				}
 				calls++
 				if calls > 4 {
@@ -83,8 +89,6 @@ func TestGoogleSubnetPermissionsConnected(t *testing.T) {
 					raw = strings.ReplaceAll(raw, `"principalAccessBoundaryAccessState":"PAB_ACCESS_STATE_ALLOWED"`, ``)
 				case "duplicate":
 					raw = strings.Replace(raw, `"overallAccessState":`, `"overallAccessState":"CAN_ACCESS","overallAccessState":`, 1)
-				case "quota":
-					status = 429
 				case "unavailable":
 					status = 503
 				case "expired":
@@ -111,7 +115,7 @@ func TestGoogleSubnetPermissionsConnected(t *testing.T) {
 				common.region = "us-east1"
 			}
 			got, err := c.readSubnetPermissions(ctx, common, input, fixedClock().Add(time.Minute))
-			if fault == "none" || fault == "denied" || fault == "unknown" || fault == "parent denied" || fault == "parent unknown" {
+			if fault == "none" || fault == "quota" || fault == "denied" || fault == "unknown" || fault == "parent denied" || fault == "parent unknown" {
 				if err != nil || calls != 4 || counts[1] != 3 || counts[2] != 3 {
 					t.Fatal("lost matrix or credential bracket", err, calls, *counts)
 				}
@@ -144,7 +148,10 @@ func TestGoogleSubnetPermissionsConnected(t *testing.T) {
 			if (fault == "identity" || fault == "invalid" || fault == "wrong region") && calls != 0 {
 				t.Fatal("invalid target reached IAM")
 			}
-			if (fault == "quota" || fault == "unavailable") && calls != 1 {
+			if fault == "quota" && !quotaRefused {
+				t.Fatal("quota refusal not exercised")
+			}
+			if (fault == "unavailable") && calls != 1 {
 				t.Fatal("retried failed observation")
 			}
 		})

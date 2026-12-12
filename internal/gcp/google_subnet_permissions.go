@@ -84,10 +84,7 @@ func (r *googleIdentityReader) subnetPermissionWithCredentials(ctx context.Conte
 		Principal: p.Principal, FullResourceName: p.FullResourceName, Permission: p.Permission,
 		ConditionContext: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaConditionContext{Resource: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaConditionContextResource{Name: p.ResourceName, Service: p.ResourceService, Type: p.ResourceType}},
 	}}
-	if sharedTroubleshooterPacer.wait(ctx, target.Project) != nil {
-		return nil, errBackupDeny
-	}
-	result, err := api.Iam.Troubleshoot(request).Fields(googleContextIAMProjection).Context(ctx).Do()
+	result, err := troubleshootPaced(ctx, target.Project, api.Iam.Troubleshoot(request).Fields(googleContextIAMProjection).Context(ctx))
 	if err != nil || ctx.Err() != nil || result == nil || len(transport.canonical) == 0 {
 		return nil, errBackupDeny
 	}

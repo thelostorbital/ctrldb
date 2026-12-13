@@ -48,6 +48,55 @@ func TestBackupStorageBindingRequiresOriginalInsert(t *testing.T) {
 		})
 	}
 }
+func TestRestoreStorageBindingAllowsOnlyAdvancedEpoch(t *testing.T) {
+	input, _, _, _ := protectionInputFixture(t)
+	desired, err := host.RenderProvisionedPBMStorage(input.configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claim := strings.Repeat("a", 64)
+	permit := PBMStorageProtectionPermit{Request: PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: strings.Repeat("b", 64), ManifestSHA256: desired.ManifestRevision(), ConfigurationSHA256: desired.SHA256()}, ProtectionSHA256: strings.Repeat("c", 64)}
+	original := testStorageReceipt(permit, now)
+	for _, fault := range []string{"none", "resync epoch", "later second", "bytes without epoch", "earlier epoch", "replaced configuration", "different manifest", "claim", "old observation"} {
+		t.Run(fault, func(t *testing.T) {
+			receipt, observed := original, original.Observed
+			switch fault {
+			case "resync epoch":
+				observed.Epoch.Increment++
+				observed.DocumentSHA256 = strings.Repeat("d", 64)
+			case "later second":
+				observed.Epoch = hostmongo.Timestamp{Seconds: observed.Epoch.Seconds + 60}
+				observed.DocumentSHA256 = strings.Repeat("d", 64)
+			case "bytes without epoch":
+				observed.DocumentSHA256 = strings.Repeat("d", 64)
+			case "earlier epoch":
+				observed.Epoch.Seconds--
+				observed.DocumentSHA256 = strings.Repeat("d", 64)
+			case "replaced configuration":
+				observed.Epoch.Increment++
+				observed.ConfigID = strings.Repeat("2", 24)
+			case "different manifest":
+				observed.Epoch.Increment++
+				observed.ManifestSHA256 = strings.Repeat("d", 64)
+			case "claim":
+				observed.Epoch.Increment++
+				receipt.ClaimSHA256 = strings.Repeat("d", 64)
+			case "old observation":
+				observed.Epoch.Increment++
+				observed.ObservedAt = now.Add(-time.Second)
+			}
+			allowed := fault == "none" || fault == "resync epoch" || fault == "later second"
+			if restoreStorageMatches(receipt, observed, claim, desired) != allowed {
+				t.Fatal("incorrect restore storage binding", fault)
+			}
+			if fault != "none" && backupStorageMatches(receipt, observed, claim, desired) {
+				t.Fatal("ordinary binding accepted a changed configuration", fault)
+			}
+		})
+	}
+}
+
 func TestBackupObservationRefusesUninitializedHost(t *testing.T) {
 	for _, state := range []*InitializedHost{nil, {}, {closed: true}} {
 		observed, err := state.ObserveBackup(context.Background(), host.PBMStorageConfiguration{}, hostmongo.BackupIdentity{})

@@ -269,8 +269,12 @@ func (a *hostRestoreAuthority) checkHost(ctx context.Context, s *InitializedHost
 		return errInitialization
 	}
 	var receipt PBMStorageReceipt
+	matches := backupStorageMatches
+	if _, resynced := a.intents["resync"]; resynced || a.baseDone {
+		matches = restoreStorageMatches
+	}
 	observed, err := s.pbm.ObserveStorage(ctx, desired)
-	if err != nil || json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !backupStorageMatches(receipt, observed, c.Digest(), desired) {
+	if err != nil || json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !matches(receipt, observed, c.Digest(), desired) {
 		return errInitialization
 	}
 	c.mu.Lock()
@@ -284,6 +288,27 @@ func (a *hostRestoreAuthority) checkHost(ctx context.Context, s *InitializedHost
 		}
 	}
 	return nil
+}
+
+// restoreStorageMatches is backupStorageMatches for a restore target once its
+// resync has been dispatched. PBM resets the configuration epoch after a
+// successful main-storage resync and again after a logical restore (v2.17.1
+// cmd/pbm-agent/resync.go and restore.go), which also changes the document
+// bytes. Live attempt 144 stopped when the check after the resync insert saw
+// the new epoch. The observer has already compared the storage, pitr and
+// backup fields with the approved configuration, so only the epoch, and with
+// it the document hash, may change, and the epoch only forward. The same
+// document, configuration and manifest are still required.
+func restoreStorageMatches(receipt PBMStorageReceipt, observed hostmongo.PBMStorageSnapshot, claim string, desired host.PBMStorageConfiguration) bool {
+	was, now := receipt.Intent.Epoch, observed.Epoch
+	if now == was {
+		return backupStorageMatches(receipt, observed, claim, desired)
+	}
+	if now.Seconds < was.Seconds || now.Seconds == was.Seconds && now.Increment < was.Increment {
+		return false
+	}
+	observed.Epoch, observed.DocumentSHA256 = was, receipt.Intent.DocumentSHA256
+	return backupStorageMatches(receipt, observed, claim, desired)
 }
 
 func (a *hostRestoreAuthority) writeHost(_ context.Context, c *Claim, name string, value any) error {

@@ -741,7 +741,12 @@ takes the environment lock as a new operation, then:
     `restore-rehearsal` mode, with point-in-time slicing disabled.
 6. Configures PBM on the copy bucket, resynchronizes and restores the base
     backup. It verifies the newest canary at most ten minutes before the
-    backup's last write.
+    backup's last write. PBM advances its configuration epoch after the
+    resync and after a logical restore, so from the resync onward the target's
+    checks accept a later epoch (and the document hash that changes with it).
+    The configuration document, its approved storage, point-in-time and backup
+    settings, and the manifest must still match exactly. Live attempt 144
+    stopped here before this rule.
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.

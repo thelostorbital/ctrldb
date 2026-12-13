@@ -90,7 +90,12 @@ the apply.
 - **After installation:** `<stack>/.release-<digest>/ctrldb-agent` subcommands
   `control-read`, `guest-identity`, `verify-installation`, `verify-enrollment`.
   Pinned by the release manifest digest in the path; the manifest lists the
-  agent's SHA-256 and installation readback checks it.
+  agent's SHA-256 and installation readback checks it. `verify-enrollment`
+  only reads; when its first run fails, the controller reconnects once over a
+  new tunnel and records each failed attempt (connection, or verification with
+  how the tunnel ended) in the enrollment readback record. Only a complete,
+  exactly matching verification is accepted. Live attempt 145 lost a restore
+  target to one unexplained readback failure.
 
 `ctrldb-bootstrap install` now also receives `--project`, `--zone`,
 `--instance-id` and, when the request has a control-object target,

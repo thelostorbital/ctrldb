@@ -123,6 +123,15 @@ func traceProviderProcesses(t *testing.T, path string) {
 	}
 	t.Cleanup(func() { processTrace = saved; _ = file.Close() })
 }
+
+// TestApprovedHostEnrollmentReadbackRetryThroughSDK drops the first
+// verify-enrollment connection (live attempt 145). The readback reconnects
+// once, records why the first attempt failed and accepts only the complete
+// second verification.
+func TestApprovedHostEnrollmentReadbackRetryThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-readback-retry"})
+}
 func TestApprovedHostEnrollmentUncertainThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-uncertain"})
@@ -166,6 +175,7 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 	}
 	guest := hosttransport.GuestIdentity{Schema: "HostGuestIdentityV1", Project: inputs.Project, Zone: "projects/12345/zones/" + inputs.Zone, InstanceID: result.provider.instanceObservation.identity.ID, Instance: inputs.Instance, PrivateAddress: cfg.PrivateAddress(), Hostname: inputs.Instance + "." + inputs.Zone + ".c." + inputs.Project + ".internal"}
 	uncertain := strings.HasSuffix(state.Fault, "-uncertain")
+	dropReadback := strings.HasSuffix(state.Fault, "-readback-retry")
 	done := make(chan error, 1)
 	observed := make(chan hostoperation.RunnerInput, 1)
 	go func() {
@@ -176,6 +186,13 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 			if err != nil {
 				done <- err
 				return
+			}
+			if pass == 2 && dropReadback {
+				// The first readback tunnel drops before SSH.
+				dropReadback = false
+				_ = conn.Close()
+				pass--
+				continue
 			}
 			err = serveHostEnrollment(conn, server, pass, uncertain, guest, &payload, &receipt, observed)
 			if err != nil || (uncertain && pass == 1) {
@@ -238,6 +255,13 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 			if len(s.access.journal.records[kind].data) == 0 {
 				t.Fatal("missing enrollment record", kind)
 			}
+		}
+		var readback struct {
+			Succeeded bool
+			Failures  []string
+		}
+		if json.Unmarshal(s.access.journal.records["readback"].data, &readback) != nil || !readback.Succeeded || len(readback.Failures) != map[bool]int{true: 1, false: 0}[strings.HasSuffix(state.Fault, "-readback-retry")] {
+			t.Fatal("readback record does not show the attempts", string(s.access.journal.records["readback"].data))
 		}
 	}
 	before, err := os.ReadFile(path)

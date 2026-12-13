@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"time"
 
@@ -220,21 +221,49 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 	if err != nil || s.outcome.Receipt == nil {
 		return errDeploymentHostEnrollment
 	}
-	stream, err = a.connect(ctx)
-	if err != nil {
-		return err
+	// The readback runs the host's read-only verify-enrollment. One failed
+	// attempt is retried once over a new tunnel: live attempt 145 lost its
+	// restore target after a single readback failed three seconds after
+	// connecting, with nothing recording why. A retry cannot change the host,
+	// and only a complete, exactly matching verification is accepted.
+	var attempts []string
+	err = errDeploymentHostEnrollment
+	for try := 0; try < 2 && ctx.Err() == nil; try++ {
+		stream, err = a.connect(ctx)
+		if err != nil {
+			attempts = append(attempts, "connect failed")
+			continue
+		}
+		s.verification, err = hosttransport.VerifyControllerEnrollment(ctx, stream, s.request, s.payload, *s.outcome.Receipt)
+		if err == nil {
+			break
+		}
+		s.verification = hosttransport.EnrollmentVerification{}
+		attempts = append(attempts, "verification failed; tunnel "+enrollmentTunnelSummary(stream))
 	}
-	s.verification, err = hosttransport.VerifyControllerEnrollment(ctx, stream, s.request, s.payload, *s.outcome.Receipt)
 	if writeErr := a.journal.write("readback", struct {
 		Verification hosttransport.EnrollmentVerification
 		Succeeded    bool
-	}{s.verification, err == nil}); writeErr != nil {
+		Failures     []string `json:",omitempty"`
+	}{s.verification, err == nil, attempts}); writeErr != nil {
 		return writeErr
 	}
 	if err != nil {
 		return err
 	}
 	return a.revalidate(ctx)
+}
+
+// enrollmentTunnelSummary says how a closed IAP tunnel ended ("exited" when
+// it dropped on its own, "stopped" when CtrlDB closed it); other transports
+// have no summary.
+func enrollmentTunnelSummary(stream net.Conn) string {
+	if t, ok := stream.(*iapStream); ok {
+		if summary := t.exitSummary(); summary != "" {
+			return summary
+		}
+	}
+	return "unknown"
 }
 
 func (s *deploymentHostEnrollment) makeInput(manifest []byte, revision string) error {

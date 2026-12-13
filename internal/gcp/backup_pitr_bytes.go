@@ -94,11 +94,11 @@ type BackupPITRBytesObservation struct {
 // must account for read costs; maxBytes is a data cap, not a monetary estimate
 // or mutation authority.
 //
-// bindingAt is when the bridge report is judged fresh: the time of the host's
-// later window observation that bounds it, which the caller has checked is
-// current. The bridge is an earlier frame, so its age at the start of this read
-// includes the host's interval between the two reports and the controller's
-// delivery delay (live attempt 142: 32 s, refused before any read).
+// bindingAt is when the bridge report is judged fresh: the later of the bridge
+// and its window report, which the caller has checked is current. During
+// deployment the bridge is the earlier frame, so its age at the start of this
+// read includes the host's interval between the two reports and the
+// controller's delivery delay (live attempt 142: 32 s, refused before any read).
 func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge, bindingAt time.Time, maxBytes int64) (BackupPITRBytesObservation, error) {
 	fail := func() (BackupPITRBytesObservation, error) { return BackupPITRBytesObservation{}, errBackupDeny }
 	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || bridge.Size <= 0 || bindingAt.IsZero() || bindingAt.Location() != time.UTC {

@@ -51,9 +51,17 @@ func (v *pitrByteVerifier) VerifyPITRBytes(ctx context.Context, input hostoperat
 	if ttl > hostoperation.MaxPITRByteProofLifetime {
 		ttl = hostoperation.MaxPITRByteProofLifetime
 	}
+	// The bridge is judged at the later of the two host reports. Deployment
+	// reports the bridge first and the window after it; maintenance and resume
+	// read the window first. The window was checked against the current clock
+	// above, so a bridge observed after it is at least as fresh.
+	bindingAt := w.ObservedAt
+	if b.ObservedAt.After(bindingAt) {
+		bindingAt = b.ObservedAt
+	}
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
-	observed, err := v.client.VerifyBackupPITRBytes(ctx, v.account, v.request, v.bucket, input.Completed, input.Bridge, w.ObservedAt, v.maxBytes)
+	observed, err := v.client.VerifyBackupPITRBytes(ctx, v.account, v.request, v.bucket, input.Completed, input.Bridge, bindingAt, v.maxBytes)
 	if err != nil {
 		return fail()
 	}

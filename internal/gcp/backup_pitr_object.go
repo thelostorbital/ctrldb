@@ -73,7 +73,7 @@ func (c *ReadClient) ObserveBackupPITRObject(ctx context.Context, account string
 	return c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, time.Time{})
 }
 
-// Only the byte verifier supplies bindingAt: the host's later window observation,
+// Only the byte verifier supplies bindingAt: the later of the bridge and window reports,
 // for both of its bracketing reads. This keeps the original immutable host report
 // binding throughout that bounded read. Provider/account/bucket observations always use the CURRENT clock, and
 // neither the original operation deadline nor any ownership grant is renewed.

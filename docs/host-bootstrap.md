@@ -500,11 +500,12 @@ factory and complete base/PITR/DR/restore acceptance are still required before
 CLI deployment can be enabled.
 
 Host-report freshness is checked when byte verification begins: the window
-report must be at most 30 seconds old then, and the earlier bridge report at
-most 30 seconds older than the window. The bridge's age is judged at the
-window's observation because it is a separate, earlier frame; the host's
-interval between the two reports plus controller delivery delay can exceed 30
-seconds (live attempt 142: 32 seconds). That exact report binding remains fixed during the bounded read; provider metadata and
+report must be at most 30 seconds old then, and the bridge report at most 30
+seconds old at the later of the two reports. During deployment the bridge is a
+separate, earlier frame; the host's interval between the two reports plus
+controller delivery delay can exceed 30 seconds (live attempt 142: 32 seconds).
+Maintenance and resume read the window first, so there the bridge is the later
+report. That exact report binding remains fixed during the bounded read; provider metadata and
 account checks use the current time before and afterward. A slower read cannot
 extend its original deadline, and stale input, clock regression, changed metadata
 or an exhausted budget still returns no receipt. Ownership refreshes remain a

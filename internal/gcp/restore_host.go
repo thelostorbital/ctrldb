@@ -553,7 +553,7 @@ func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind strin
 			return nil, errRestoreHost
 		}
 		observed := s.env.read.clock().UTC()
-		permit := hostoperation.RestoreRehearsalPermit{Schema: "HostRestoreRehearsalPermitV1", Kind: kind, Request: storage, BackupName: s.env.review.Backup.Name, SourceMember: s.env.review.Source.Member, ObservedAt: observed, ValidUntil: bound(observed, 30*time.Second)}
+		permit := hostoperation.RestoreRehearsalPermit{Schema: "HostRestoreRehearsalPermitV1", Kind: kind, Request: storage, BackupName: s.env.review.Backup.Name, SourceMember: s.env.review.Source.Member, ObservedAt: observed, ValidUntil: bound(observed, hostoperation.RestorePermitLifetime(kind))}
 		if kind == "restore-pitr" {
 			oplog, err := restorePITRTarget(*s.base)
 			if err != nil {

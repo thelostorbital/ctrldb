@@ -18,8 +18,11 @@ import (
 const canaryWindow = 10 * time.Minute
 
 // Restore progress is read every restorePollInterval; the resync catalogue
-// must appear within resyncLimit. Tests shorten both.
+// must appear within resyncLimit and early enough to leave restoreDispatchMargin
+// of the base permit for the restore dispatch. Tests shorten the first two.
 var restorePollInterval, resyncLimit = 5 * time.Second, 10 * time.Minute
+
+const restoreDispatchMargin = 20 * time.Second
 
 // RestoreRehearsalReceipt is the public result of one restore on an isolated
 // target. It contains identities, timestamps and counts only. Verified is set
@@ -130,20 +133,40 @@ func rehearseRestore(ctx context.Context, a *hostRestoreAuthority, reader restor
 		if err != nil {
 			return fail(receipt)
 		}
-		snapshot, err := pollRestore(ctx, resyncLimit, func() (hostmongo.BackupSnapshot, bool, error) {
+		// The copied oplog window, read from the resynced catalogue, is the
+		// evidence the controller chooses the point-in-time restore from. PBM
+		// inserts the copied chunks while the resync runs, so a window read can
+		// fail or grow until it finishes; accept only a window that names the
+		// same backup and is unchanged across two reads one poll apart. Live
+		// attempt 147 read the window once, 15 seconds after the resync, and
+		// compared it with the backup read just before it including the read
+		// time, which a real catalogue never repeats.
+		var window, previous hostmongo.PITRWindow
+		seen := false
+		limit := min(resyncLimit, time.Until(p.ValidUntil)-restoreDispatchMargin)
+		if limit <= 0 {
+			return fail(receipt)
+		}
+		_, err = pollRestore(ctx, limit, func() (hostmongo.BackupSnapshot, bool, error) {
 			b, err := reader.CopiedBackup(ctx, backup, p.SourceMember)
-			return b, err == nil, nil
+			if err != nil {
+				return b, false, nil
+			}
+			w, err := reader.CopiedWindow(ctx, backup, p.SourceMember)
+			if err != nil || !sameCopiedBackup(w.Backup, b) {
+				seen = false
+				return b, false, nil
+			}
+			stable := seen && sameCopiedWindow(previous, w)
+			previous, window, seen = w, w, true
+			return b, stable, nil
 		})
 		if err != nil {
 			return fail(receipt)
 		}
-		// The copied oplog window, read from the resynced catalogue, is the
-		// evidence the controller chooses the point-in-time restore from.
-		window, err := reader.CopiedWindow(ctx, backup, p.SourceMember)
-		if err != nil || window.Backup != snapshot {
-			return fail(receipt)
-		}
-		receipt.Backup, receipt.Window = snapshot, &window
+		// The window binds the backup as it read it; the controller requires
+		// the receipt's backup to be exactly that record.
+		receipt.Backup, receipt.Window = window.Backup, &window
 	} else {
 		if !a.baseDone {
 			return fail(receipt)
@@ -226,6 +249,26 @@ func pollRestore[T any](ctx context.Context, limit time.Duration, read func() (T
 		case <-timer.C:
 		}
 	}
+}
+
+// sameCopiedBackup reports that a later read of a copied backup found the
+// same record; only the read time may differ, and only forward.
+func sameCopiedBackup(later, earlier hostmongo.BackupSnapshot) bool {
+	if later.ObservedAt.Before(earlier.ObservedAt) {
+		return false
+	}
+	later.ObservedAt = earlier.ObservedAt
+	return later == earlier
+}
+
+// sameCopiedWindow reports that two reads of a copied oplog window found the
+// same backup and chunk index; only the read and cluster times may differ.
+func sameCopiedWindow(a, b hostmongo.PITRWindow) bool {
+	if !sameCopiedBackup(b.Backup, a.Backup) || b.ObservedAt.Before(a.ObservedAt) {
+		return false
+	}
+	b.Backup, b.ClusterTime, b.ObservedAt = a.Backup, a.ClusterTime, a.ObservedAt
+	return a == b
 }
 
 // hostRestoreAuthority admits each command once per stage and preserves every

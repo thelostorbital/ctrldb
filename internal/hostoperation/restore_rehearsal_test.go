@@ -25,6 +25,7 @@ type fakeRestoreReader struct {
 	backup     hostmongo.BackupSnapshot
 	dispatched []hostmongo.RestoreRequest
 	reads      int
+	windows    int
 }
 
 func (r *fakeRestoreReader) Dispatch(ctx context.Context, q hostmongo.RestoreRequest, a hostmongo.RestoreDispatchAuthority) (hostmongo.RestoreDispatchReceipt, error) {
@@ -56,12 +57,30 @@ func (r *fakeRestoreReader) CopiedBackup(context.Context, hostmongo.BackupIdenti
 	}
 	return r.backup, nil
 }
+
+// CopiedWindow, like the live catalogue, re-reads the backup inside each
+// window read, so the window's backup carries a later read time (live attempt
+// 147). "window growing" models chunks still arriving during the resync.
 func (r *fakeRestoreReader) CopiedWindow(context.Context, hostmongo.BackupIdentity, string) (hostmongo.PITRWindow, error) {
+	r.windows++
 	end := r.now.Add(-time.Minute)
 	if r.fault == "short window" {
 		end = r.now.Add(-10 * time.Minute)
 	}
-	return hostmongo.PITRWindow{Backup: r.backup, End: hostmongo.Timestamp{Seconds: uint32(end.Unix()), Increment: 1}}, nil
+	chunks := 4
+	switch {
+	case r.fault == "window growing" && r.windows < 4:
+		chunks, end = r.windows, r.now.Add(time.Duration(r.windows-5)*time.Minute)
+	case r.fault == "window never settles":
+		chunks = r.windows
+	case r.fault == "window names another backup":
+		other := r.backup
+		other.Name += "x"
+		return hostmongo.PITRWindow{Backup: other, Chunks: chunks}, nil
+	}
+	read := r.backup
+	read.ObservedAt = r.backup.ObservedAt.Add(time.Duration(r.windows) * time.Second)
+	return hostmongo.PITRWindow{Backup: read, Chunks: chunks, End: hostmongo.Timestamp{Seconds: uint32(end.Unix()), Increment: 1}, ObservedAt: read.ObservedAt}, nil
 }
 func (r *fakeRestoreReader) Progress(_ context.Context, i hostmongo.RestoreCommandIntent) (hostmongo.RestoreProgress, error) {
 	r.reads++
@@ -143,6 +162,16 @@ func TestRestoreRehearsalVerifiesBaseAndPointInTime(t *testing.T) {
 	if base.ValidateRestoreReceipt(raw, true) != nil {
 		t.Fatal("controller rejected a verified base receipt")
 	}
+	// Chunks still arriving after the backup appears: the base restore waits
+	// for an unchanged window and reports the backup as that window read it.
+	growing := &fakeRestoreReader{now: now, backup: backup, fault: "window growing"}
+	settled, err := rehearseRestore(context.Background(), restoreAuthorityFixture(base, false, ""), growing, func() time.Time { return now })
+	if err != nil || !settled.Verified || settled.Window == nil || settled.Window.Chunks != 4 || growing.windows < 5 || settled.Backup != settled.Window.Backup || settled.Backup.ObservedAt.Equal(backup.ObservedAt) {
+		t.Fatal("base restore did not wait for a settled window", err, settled)
+	}
+	if raw, _ := json.Marshal(settled); base.ValidateRestoreReceipt(raw, true) != nil {
+		t.Fatal("controller rejected a settled base receipt")
+	}
 	for _, record := range []string{"restore.base.permit.json", "restore.base.resync.intent.json", "restore.base.resync.result.json", "restore.base.restore.intent.json", "restore.base.restore.result.json", "restore.base.result.json"} {
 		if _, ok := a.records[record]; !ok {
 			t.Fatal("missing record", record, slices.Sorted(maps.Keys(a.records)))
@@ -167,7 +196,7 @@ func TestRestoreRehearsalRefusesUnverifiedOutcomes(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	name := "ctrldb-" + bson.NewObjectID().Hex()
 	backup := hostmongo.BackupSnapshot{Name: name, LastWrite: hostmongo.Timestamp{Seconds: uint32(now.Add(-time.Hour).Unix()), Increment: 1}}
-	for _, fault := range []string{"resync lost", "catalogue never synced", "restore lost", "restore error", "canary after point", "canary too old", "no canary", "custody lost", "pitr without base", "short window", "pitr after"} {
+	for _, fault := range []string{"resync lost", "catalogue never synced", "restore lost", "restore error", "canary after point", "canary too old", "no canary", "custody lost", "pitr without base", "short window", "pitr after", "window never settles", "window names another backup"} {
 		t.Run(fault, func(t *testing.T) {
 			kind, oplog, baseDone := "restore-base", uint32(0), false
 			if strings.HasPrefix(fault, "pitr") || fault == "short window" {
@@ -187,7 +216,7 @@ func TestRestoreRehearsalRefusesUnverifiedOutcomes(t *testing.T) {
 				t.Fatal("partial failure receipt rejected")
 			}
 			for _, q := range reader.dispatched {
-				if q.Kind == "restore" && (fault == "resync lost" || fault == "catalogue never synced" || fault == "pitr without base" || fault == "short window") {
+				if q.Kind == "restore" && (fault == "resync lost" || fault == "catalogue never synced" || fault == "pitr without base" || fault == "short window" || strings.HasPrefix(fault, "window")) {
 					t.Fatal("restore dispatched without its prerequisite")
 				}
 			}
@@ -216,8 +245,11 @@ func TestRestorePermitRequiresExactSignedScope(t *testing.T) {
 		"foreign backup":    func(p *RestoreRehearsalPermit) { p.BackupName = "2026-10-01T00:00:00Z" },
 		"bad member":        func(p *RestoreRehearsalPermit) { p.SourceMember = "source.example.internal" },
 		"long window":       func(p *RestoreRehearsalPermit) { p.ValidUntil = now.Add(time.Minute) },
-		"schema":            func(p *RestoreRehearsalPermit) { p.Schema = "HostPBMBackupProtectionV1" },
-		"backup kind":       func(p *RestoreRehearsalPermit) { p.Kind = "backup" },
+		"long base window": func(p *RestoreRehearsalPermit) {
+			p.Kind, p.OplogSeconds, p.ValidUntil = "restore-base", 0, now.Add(5*time.Minute+time.Second)
+		},
+		"schema":      func(p *RestoreRehearsalPermit) { p.Schema = "HostPBMBackupProtectionV1" },
+		"backup kind": func(p *RestoreRehearsalPermit) { p.Kind = "backup" },
 	} {
 		p := valid
 		edit(&p)

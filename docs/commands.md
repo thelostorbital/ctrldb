@@ -746,7 +746,14 @@ takes the environment lock as a new operation, then:
     checks accept a later epoch (and the document hash that changes with it).
     The configuration document, its approved storage, point-in-time and backup
     settings, and the manifest must still match exactly. Live attempt 144
-    stopped here before this rule.
+    stopped here before this rule. After the resync the host waits until the
+    copied backup is in the catalogue and two reads of the copied oplog window,
+    one poll apart, agree (PBM adds the copied chunks while it resyncs). The
+    signed base-restore permit lasts up to five minutes, like a storage step,
+    and the wait ends 20 seconds before it so the restore can still be
+    dispatched under it; the point-in-time permit stays at 30 seconds. Live
+    attempt 147 stopped here when the window was read once, 15 seconds after
+    the resync, under a 30-second permit.
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.

@@ -119,7 +119,7 @@ func TestRestoreHostSessionIssuesRestorePermitsOnlyInOrder(t *testing.T) {
 	if json.Unmarshal(base, &permit) != nil || permit.Kind != "restore-base" || permit.OplogSeconds != 0 ||
 		permit.BackupName != f.s.env.review.Backup.Name || permit.SourceMember != f.s.env.review.Source.Member ||
 		permit.Request.ClaimSHA256 != restoreGateClaim || permit.Request.ContainerID != restoreGateContainer || permit.Request.InstanceID != f.request.InstanceID ||
-		!permit.Request.ExpiresAt.Equal(f.request.ExpiresAt) || permit.ValidUntil.After(permit.ObservedAt.Add(30*time.Second)) {
+		!permit.Request.ExpiresAt.Equal(f.request.ExpiresAt) || permit.ValidUntil.After(permit.ObservedAt.Add(hostoperation.RestorePermitLifetime("restore-base"))) || hostoperation.RestorePermitLifetime("restore-base") != 5*time.Minute {
 		t.Fatal("base permit does not bind the reviewed backup, source and target", string(base))
 	}
 	// The host accepts exactly what the gate issued once the controller signs it.

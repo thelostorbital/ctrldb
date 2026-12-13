@@ -55,10 +55,23 @@ func (s *SignedRestoreRehearsal) Permit() RestoreRehearsalPermit {
 	return s.permit
 }
 
+// RestorePermitLifetime bounds a restore permit. A base restore first resyncs
+// the target's catalogue from the copied storage and waits for the copied
+// backup and oplog window before it dispatches the restore under the same
+// permit; live attempt 147 showed that cannot fit in 30 seconds. It gets the
+// five minutes a storage step has. A point-in-time restore dispatches at once.
+// Controller ownership is still renewed and checked throughout either.
+func RestorePermitLifetime(kind string) time.Duration {
+	if kind == "restore-base" {
+		return 5 * time.Minute
+	}
+	return 30 * time.Second
+}
+
 func validRestorePermit(p RestoreRehearsalPermit, now time.Time) bool {
 	storage := PBMStorageProtectionPermit{"HostPBMStorageProtectionV1", p.Request, strings.Repeat("0", 64), p.ObservedAt, p.ValidUntil}
 	kind := (p.Kind == "restore-base" && p.OplogSeconds == 0) || (p.Kind == "restore-pitr" && p.OplogSeconds > 0 && int64(p.OplogSeconds) < p.ObservedAt.Unix())
-	return p.Schema == "HostRestoreRehearsalPermitV1" && kind && validStoragePermit(storage, now) && !p.ValidUntil.After(p.ObservedAt.Add(30*time.Second)) &&
+	return p.Schema == "HostRestoreRehearsalPermitV1" && kind && validStoragePermit(storage, now) && !p.ValidUntil.After(p.ObservedAt.Add(RestorePermitLifetime(p.Kind))) &&
 		restoreBackupName.MatchString(p.BackupName) && restoreSourceMember.MatchString(p.SourceMember)
 }
 

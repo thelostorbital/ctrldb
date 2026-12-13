@@ -93,12 +93,21 @@ type BackupPITRBytesObservation struct {
 // size. No bytes are written to disk, logs or the returned record. The caller
 // must account for read costs; maxBytes is a data cap, not a monetary estimate
 // or mutation authority.
-func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge, maxBytes int64) (BackupPITRBytesObservation, error) {
+//
+// bindingAt is when the bridge report is judged fresh: the time of the host's
+// later window observation that bounds it, which the caller has checked is
+// current. The bridge is an earlier frame, so its age at the start of this read
+// includes the host's interval between the two reports and the controller's
+// delivery delay (live attempt 142: 32 s, refused before any read).
+func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge, bindingAt time.Time, maxBytes int64) (BackupPITRBytesObservation, error) {
 	fail := func() (BackupPITRBytesObservation, error) { return BackupPITRBytesObservation{}, errBackupDeny }
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || bridge.Size <= 0 {
+	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || maxBytes <= 0 || bridge.Size <= 0 || bindingAt.IsZero() || bindingAt.Location() != time.UTC {
 		return fail()
 	}
 	started := c.clock().UTC()
+	if bindingAt.After(started) {
+		return fail()
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
 	previous := started
@@ -108,7 +117,7 @@ func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, 
 		previous = now
 		return ok
 	}
-	before, e := c.ObserveBackupPITRObject(ctx, account, r, bucket, completed, bridge)
+	before, e := c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, bindingAt)
 	if e != nil || !fresh() || before.Size > maxBytes {
 		return fail()
 	}
@@ -117,7 +126,7 @@ func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, 
 	if e != nil || !fresh() {
 		return fail()
 	}
-	after, e := c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, before.ObservedAt)
+	after, e := c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, bindingAt)
 	if e != nil {
 		return fail()
 	}

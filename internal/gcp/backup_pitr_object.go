@@ -73,9 +73,9 @@ func (c *ReadClient) ObserveBackupPITRObject(ctx context.Context, account string
 	return c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, time.Time{})
 }
 
-// Only the byte verifier reuses bindingAt from its first successful observation.
-// This keeps the original immutable host report binding throughout that bounded
-// read. Provider/account/bucket observations always use the CURRENT clock, and
+// Only the byte verifier supplies bindingAt: the host's later window observation,
+// for both of its bracketing reads. This keeps the original immutable host report
+// binding throughout that bounded read. Provider/account/bucket observations always use the CURRENT clock, and
 // neither the original operation deadline nor any ownership grant is renewed.
 func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge, bindingAt time.Time) (BackupPITRObjectObservation, error) {
 	fail := func() (BackupPITRObjectObservation, error) { return BackupPITRObjectObservation{}, errBackupDeny }

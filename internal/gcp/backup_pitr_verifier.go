@@ -53,7 +53,7 @@ func (v *pitrByteVerifier) VerifyPITRBytes(ctx context.Context, input hostoperat
 	}
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
-	observed, err := v.client.VerifyBackupPITRBytes(ctx, v.account, v.request, v.bucket, input.Completed, input.Bridge, v.maxBytes)
+	observed, err := v.client.VerifyBackupPITRBytes(ctx, v.account, v.request, v.bucket, input.Completed, input.Bridge, w.ObservedAt, v.maxBytes)
 	if err != nil {
 		return fail()
 	}

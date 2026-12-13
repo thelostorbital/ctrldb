@@ -20,7 +20,7 @@ import (
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 	// A field outside the requested mask cannot come from the API (the service
 	// applies the mask), so the legacy "unknown" output mode has no equivalent.
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes decoded", "bytes uncompressed", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window decoded", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes decoded", "bytes uncompressed", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "bytes adapter late window", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window decoded", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute
@@ -148,6 +148,14 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 					if fault == "bytes adapter foreign" {
 						in.Window.ReplicaSet = "foreign"
 					}
+					if fault == "bytes adapter late window" {
+						// The bridge was 25 s old when the window was observed and the
+						// window is 20 s old at the start: 45 s in all is accepted, because
+						// the bridge's age is judged at the window (live attempt 142).
+						in.Completed.ObservedAt = now.Add(-time.Minute)
+						in.Bridge.ObservedAt, in.Bridge.Backup.ObservedAt = now.Add(-25*time.Second), now.Add(-25*time.Second)
+						c.clock = func() time.Time { return now.Add(20 * time.Second) }
+					}
 					if fault == "bytes adapter long" || fault == "bytes adapter expired" || fault == "bytes adapter rollback" || fault == "bytes adapter stale" || fault == "bytes adapter long replaced" || fault == "bytes adapter late expiry" {
 						c.clock = func() time.Time {
 							if fault == "bytes adapter stale" {
@@ -178,7 +186,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 						t.Fatal(e)
 					}
 					proof, e := verifier.VerifyPITRBytes(ctx, in)
-					success := fault == "bytes adapter" || fault == "bytes adapter long"
+					success := fault == "bytes adapter" || fault == "bytes adapter long" || fault == "bytes adapter late window"
 					if (e == nil) != success {
 						t.Fatal("adapter decision", e)
 					}
@@ -212,7 +220,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 					}
 					return
 				}
-				proof, e := c.VerifyBackupPITRBytes(ctx, "operator@example.invalid", r, bucket, completed, bridge, cap)
+				proof, e := c.VerifyBackupPITRBytes(ctx, "operator@example.invalid", r, bucket, completed, bridge, c.clock().UTC(), cap)
 				got, err = proof.Metadata, e
 				if e == nil && len(proof.SHA256) != 64 {
 					t.Fatal("missing verified SHA256")

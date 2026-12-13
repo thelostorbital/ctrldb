@@ -91,7 +91,9 @@ the apply.
   `control-read`, `guest-identity`, `verify-installation`, `verify-enrollment`.
   Pinned by the release manifest digest in the path; the manifest lists the
   agent's SHA-256 and installation readback checks it. `verify-enrollment`
-  only reads; when its first run fails, the controller reconnects once over a
+  only reads, over its own freshly signed read-only OS Login certificate (the
+  enrollment certificate, at most five minutes long, can expire during
+  dispatch at live latency, as in live attempt 146); when its first run fails, the controller reconnects once over a
   new tunnel and records each failed attempt (connection, or verification with
   how the tunnel ended) in the enrollment readback record. Only a complete,
   exactly matching verification is accepted. Live attempt 145 lost a restore

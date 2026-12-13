@@ -165,7 +165,7 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 		return errDeploymentHostEnrollment
 	}
 	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-enrollment-" + a.env.stageOperation().OperationID, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 		if _, err := os.Lstat(a.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostEnrollment
 		}
@@ -221,6 +221,21 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 	if err != nil || s.outcome.Receipt == nil {
 		return errDeploymentHostEnrollment
 	}
+	// The enrollment certificate was signed before the guest read, dispatch
+	// and their revalidations. At live latency the readback began seconds
+	// before it expired (live attempt 146: signed 15:32:11, readback 15:36:50;
+	// both readback attempts were refused). Take a separate read-only
+	// certificate, as installation and runtime readbacks do, keeping the
+	// enrolled session's expiry and key binding.
+	if err = a.revalidate(ctx); err != nil {
+		return err
+	}
+	if err = a.authorizeFor(ctx, "readback-"); err != nil {
+		return err
+	}
+	read := s.request
+	read.SSH = a.request.SSH
+	read.SSH.ExpiresAt, read.SSH.SessionKeySHA256 = s.request.SSH.ExpiresAt, s.request.SSH.SessionKeySHA256
 	// The readback runs the host's read-only verify-enrollment. One failed
 	// attempt is retried once over a new tunnel: live attempt 145 lost its
 	// restore target after a single readback failed three seconds after
@@ -234,7 +249,7 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 			attempts = append(attempts, "connect failed")
 			continue
 		}
-		s.verification, err = hosttransport.VerifyControllerEnrollment(ctx, stream, s.request, s.payload, *s.outcome.Receipt)
+		s.verification, err = hosttransport.VerifyControllerEnrollment(ctx, stream, read, s.payload, *s.outcome.Receipt)
 		if err == nil {
 			break
 		}

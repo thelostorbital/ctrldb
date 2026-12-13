@@ -52,7 +52,10 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 					t.Fatal("duplicate runtime certificate")
 				}
 				event = "enrollment-certificate"
-				if slices.Contains(s.Events, event) {
+				// Enrollment also takes a read-only certificate for its readback.
+				if slices.Contains(s.Events, event) && !slices.Contains(s.Events, "enrollment-readback-certificate") {
+					event = "enrollment-readback-certificate"
+				} else if slices.Contains(s.Events, event) {
 					event = "session-certificate"
 					if slices.Contains(s.Events, event) {
 						t.Fatal("duplicate session certificate")

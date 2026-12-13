@@ -251,7 +251,7 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 		if len(raw) == 0 || !bytes.Equal(raw, result.HostEnrollment) || result.provider.phase != "host-enrolled" || s.controllerKey == nil || s.verification.Schema != "HostEnrollmentVerificationV1" {
 			t.Fatal("missing verified enrollment")
 		}
-		for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback", "verified"} {
+		for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 			if len(s.access.journal.records[kind].data) == 0 {
 				t.Fatal("missing enrollment record", kind)
 			}
@@ -265,7 +265,7 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 		}
 	}
 	before, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(before, state) != nil || !slices.Contains(state.Events, "enrollment-certificate") {
+	if err != nil || json.Unmarshal(before, state) != nil || !slices.Contains(state.Events, "enrollment-certificate") || (!uncertain && !slices.Contains(state.Events, "enrollment-readback-certificate")) {
 		t.Fatal("fresh certificate not observed")
 	}
 	if _, err := enrollFixtureHost(t, result); err == nil {

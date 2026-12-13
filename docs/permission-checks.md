@@ -28,7 +28,12 @@ and use its combined allow, deny and principal access boundary evaluation. The r
 principal, permission, resource and condition context must match the requested
 tuple. Missing,
 inconsistent or unknown grants stop proof generation; failed queries never count
-as negative permission proof. Each permission request has a 120-second limit;
+as negative permission proof. Grant the operator's roles directly to the
+operator account and without IAM conditions: Policy Troubleshooter may report a
+grant through a Google group as unknown when it cannot resolve the group's
+membership, and these requests carry no request time, so a time-conditioned
+grant is reported as unknown too (live attempt 143 stopped at the DR copy's
+`storage.objects.list` check for this reason). Each permission request has a 120-second limit;
 the original ten-minute evidence deadline still bounds the whole CLI check.
 These bootstrap queries do not retry a refusal or malformed answer; a quota
 rejection is retried as described below. Like every provider read, a Troubleshooter request (a POST that only

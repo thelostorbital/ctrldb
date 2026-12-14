@@ -34,8 +34,12 @@ func NewPBMAgentConfig(replicaSet string, password Secret) (Secret, error) {
 		"authSource": {"admin"}, "authMechanism": {"SCRAM-SHA-256"},
 		"replicaSet": {replicaSet}, "directConnection": {"true"},
 		"tls": {"true"}, "tlsCAFile": {"/etc/mongodb/tls/ca.pem"},
-		"connectTimeoutMS": {"5000"}, "serverSelectionTimeoutMS": {"5000"},
+		"serverSelectionTimeoutMS": {"5000"},
 	}
+	// connectTimeoutMS stays out: PBM's logical restore hands this URI to
+	// mongorestore, which refuses a URI connect timeout that differs from its
+	// own dial-timeout option (attempt 150: "Cannot specify different
+	// connectTimeout in connection URI and command-line option").
 	uri := url.URL{Scheme: "mongodb", Host: "127.0.0.1:27017", Path: "/admin", User: url.UserPassword("pbmUser", string(value)), RawQuery: query.Encode()}
 	config := struct {
 		URI    string `json:"mongodb-uri"`

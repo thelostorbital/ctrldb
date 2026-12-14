@@ -54,7 +54,7 @@ func TestPBMAgentConfigKeepsCredentialPrivateAndConnectionLocal(t *testing.T) {
 		t.Fatal("wrong credential or endpoint")
 	}
 	q := u.Query()
-	if len(q) != 8 || q.Get("authSource") != "admin" || q.Get("authMechanism") != "SCRAM-SHA-256" || q.Get("replicaSet") != "rs_example" || q.Get("directConnection") != "true" || q.Get("tls") != "true" || q.Get("tlsCAFile") != "/etc/mongodb/tls/ca.pem" || q.Get("connectTimeoutMS") != "5000" || q.Get("serverSelectionTimeoutMS") != "5000" {
+	if len(q) != 7 || q.Get("authSource") != "admin" || q.Get("authMechanism") != "SCRAM-SHA-256" || q.Get("replicaSet") != "rs_example" || q.Get("directConnection") != "true" || q.Get("tls") != "true" || q.Get("tlsCAFile") != "/etc/mongodb/tls/ca.pem" || q.Has("connectTimeoutMS") || q.Get("serverSelectionTimeoutMS") != "5000" {
 		t.Fatal("unsafe connection policy")
 	}
 	if config.Backup.Parallel != 1 || config.Log.Path != "/dev/stderr" || config.Log.Level != "I" || !config.Log.JSON {

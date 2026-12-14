@@ -756,7 +756,11 @@ takes the environment lock as a new operation, then:
     the resync, under a 30-second permit. If PBM marks the restore failed, the receipt keeps
     PBM's error reduced to plain words (anything with digits, dots, slashes,
     quotes or "@" is dropped); live attempt 148's base restore failed five
-    seconds after it started and the receipt could not say why.
+    seconds after it started and the receipt could not say why. Live
+    attempt 150 recorded the reason: mongorestore refused PBM's connection
+    URI because it set a connect timeout that differed from mongorestore's
+    own dial-timeout option. The PBM agent URI therefore sets only the
+    server-selection timeout, not a connect timeout.
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.

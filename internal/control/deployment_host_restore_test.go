@@ -189,3 +189,46 @@ func TestRestoreProtectionRefusesDeploymentCommandsAndUnverifiedRestores(t *test
 		})
 	}
 }
+
+// Live attempt 151: the target reported a failed base restore and closed its
+// stream; the refresh's observation, cancelled by that EOF, marked the
+// admission lost before the queued report was drained. A failed report is
+// still recorded as evidence; a success report is not, and neither advances.
+func TestRestoreFailureReportIsRecordedAfterAdmissionLoss(t *testing.T) {
+	for _, succeeded := range []bool{false, true} {
+		a, _, lastWrite := restoreProtectionFixture(t)
+		ctx := context.Background()
+		for i := 0; a.kinds()[a.protectionCompleted] != "restore-base" && i < 16; i++ {
+			if key, err := restoreStep(t, a, lastWrite, ""); err != nil {
+				t.Fatal(key, err)
+			}
+		}
+		document, signature, err := a.IssueProtection(ctx, "restore-base")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.BeforeProtection(ctx, "restore-base", document, signature); err != nil {
+			t.Fatal(err)
+		}
+		receipt := hostoperation.RestoreRehearsalReceipt{Schema: "HostRestoreRehearsalV1", ClaimSHA256: a.claim, Kind: "restore-base"}
+		receipt.Progress = hostmongo.RestoreProgress{Status: "error", Failed: true, Reason: "mongorestore refused its options", Terminal: true, Found: true}
+		frame := milestoneFrame(t, "protection-result", struct {
+			Schema    string `json:"schema"`
+			Kind      string `json:"kind"`
+			Receipt   any    `json:"receipt"`
+			Succeeded bool   `json:"succeeded"`
+			Terminal  bool   `json:"terminal"`
+		}{"HostControllerProtectionResultV1", "restore-base", receipt, false, false})
+		if succeeded {
+			frame = restoreResultFrame(t, a, lastWrite, "")
+		}
+		a.lost = true
+		if err := a.ObserveHostFrame(ctx, frame); err == nil {
+			t.Fatal("report advanced a lost admission")
+		}
+		_, recorded := a.records["host-admission-"+a.operation+".protection.restore-base.result.json"]
+		if recorded == succeeded || a.restoreBase != nil || len(a.restoreReceipts) != 0 || a.protectionCompleted == 3 {
+			t.Fatal("lost admission recorded the wrong report or advanced", succeeded, recorded)
+		}
+	}
+}

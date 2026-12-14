@@ -90,6 +90,11 @@ func (c *ControllerChannel) ServeRestoreRehearsal(state *InitializedHost, config
 			Succeeded bool   `json:"succeeded"`
 			Terminal  bool   `json:"terminal"`
 		}{"HostControllerProtectionResultV1", frame.Kind, receipt, err == nil, false}
+		if err != nil {
+			// The runner logs this fixed reason; attempt 151's target ended
+			// with no reason the controller or its log could show.
+			c.ended(frame.Kind + "-step-failed")
+		}
 		if c.send("protection-result", report) != nil || err != nil {
 			return errControllerChannel
 		}

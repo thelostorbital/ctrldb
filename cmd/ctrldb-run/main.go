@@ -123,7 +123,7 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 		// An isolated restore target: copied storage, base and PITR restores
 		// only. The controller verifies the receipts and deletes the target.
 		if channel.ServeRestoreRehearsal(initialized, input.Configuration()) != nil {
-			return fail("restore rehearsal ended without a verified final restore; preserve claim and receipts")
+			return fail("restore rehearsal ended without a verified final restore (" + channel.EndReason() + "); preserve claim and receipts")
 		}
 		_, _ = fmt.Fprintln(diagnostics, "restore rehearsal reported")
 		return 0

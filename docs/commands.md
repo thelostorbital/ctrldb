@@ -760,7 +760,13 @@ takes the environment lock as a new operation, then:
     attempt 150 recorded the reason: mongorestore refused PBM's connection
     URI because it set a connect timeout that differed from mongorestore's
     own dial-timeout option. The PBM agent URI therefore sets only the
-    server-selection timeout, not a connect timeout.
+    server-selection timeout, not a connect timeout. Live attempt 151's
+    target ended its session during the base restore while a refresh was
+    reading ownership; that cancelled read marked ownership lost, so the
+    target's failure report was dropped and its cleanup could delete
+    nothing. A cancelled read now ends only that call, a failed report is
+    recorded even after the session is lost, and the target's log names
+    the fixed reason its session ended.
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.

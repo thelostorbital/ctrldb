@@ -185,6 +185,17 @@ func TestDeploymentBindingKeepsOriginalActorAndRefusesGaps(t *testing.T) {
 			if err == nil || evidence.SHA256() != "" {
 				t.Fatal("invalid continuity accepted")
 			}
+			if fault == "canceled" {
+				// The caller's cancellation ends only its own call; the
+				// binding renews and verifies again (live attempt 151).
+				clock.Advance(OwnershipEvidenceReuse)
+				before := store.swaps
+				next, err := binding.Observe(context.Background())
+				if err != nil || next.Record().AcquisitionID != original || !next.FreshAt(clock.Now()) || store.swaps <= before {
+					t.Fatal("cancelled call ended the binding", err)
+				}
+				return
+			}
 			before := store.swaps
 			clock.Advance(time.Second)
 			if _, err := binding.Observe(context.Background()); err == nil || store.swaps != before {

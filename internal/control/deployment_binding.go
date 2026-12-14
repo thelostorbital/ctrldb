@@ -144,7 +144,18 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 		b.publishWindow(OwnershipEvidence{}, time.Time{})
 		return OwnershipEvidence{}, invalidBootstrapRecord("production ownership continuity lost")
 	}
-	if b.lost || ctx == nil || ctx.Err() != nil || b.manager == nil || b.clock == nil {
+	// The caller's own cancellation says nothing about the lock, so it ends
+	// only that call. Live attempt 151: the restore target closed its session
+	// stream while a refresh was reading ownership; the cancelled read marked
+	// the binding lost and the target's cleanup could then delete nothing.
+	// Every later call still renews and verifies at the provider.
+	cancelled := func() (OwnershipEvidence, error) {
+		return OwnershipEvidence{}, invalidBootstrapRecord("ownership observation cancelled")
+	}
+	if ctx != nil && ctx.Err() != nil && !b.lost {
+		return cancelled()
+	}
+	if b.lost || ctx == nil || b.manager == nil || b.clock == nil {
 		return fail()
 	}
 	b.newest()
@@ -157,7 +168,10 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	}
 	evidence, err := b.manager.ObserveOwnership(ctx)
 	now := b.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(started) || !evidence.FreshAt(now) || !matchesDeploymentScope(evidence.handle.Record, b.scope) || !sameDeploymentAcquisition(b.original.Record, evidence.handle.Record) {
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+	if err != nil || now.Before(started) || !evidence.FreshAt(now) || !matchesDeploymentScope(evidence.handle.Record, b.scope) || !sameDeploymentAcquisition(b.original.Record, evidence.handle.Record) {
 		return fail()
 	}
 	// The actor may have published this or a newer renewal while answering.

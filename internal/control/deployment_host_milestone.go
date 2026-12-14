@@ -35,6 +35,17 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 		}
 		return a.fail()
 	}
+	// A host that reports a failed protection step closes its stream next;
+	// an observation cancelled by that EOF has already marked this admission
+	// lost. The report is still evidence: it is validated against the
+	// dispatched permit, recorded, and never advances anything (live attempt
+	// 151 lost a base-restore failure report this way).
+	if frame.Kind == "protection-result" && a.lost && failedProtectionReport(frame.Document) {
+		if a.recorded && a.claim != "" && ctx != nil && ctx.Err() == nil && len(frame.Signature) == 0 && len(frame.Document) <= 16<<10 && a.checkRecords() == nil {
+			_ = a.recordProtectionResult(ctx, frame)
+		}
+		return a.fail()
+	}
 	if a.lost || !a.recorded || a.claim == "" || ctx == nil || ctx.Err() != nil || len(frame.Signature) != 0 || len(frame.Document) == 0 || len(frame.Document) > 16<<10 || !a.milestoneCurrent() || a.checkRecords() != nil {
 		return a.fail()
 	}
@@ -151,3 +162,12 @@ func (a *deploymentHostAdmission) validInitializationReport(document []byte) boo
 }
 
 var _ hostoperation.OwnershipExchangeAuthority = (*deploymentHostAdmission)(nil)
+
+// failedProtectionReport reports whether a protection result explicitly says
+// the step failed. Validation against the dispatched permit happens later.
+func failedProtectionReport(document []byte) bool {
+	var report struct {
+		Succeeded *bool `json:"succeeded"`
+	}
+	return len(document) > 0 && json.Unmarshal(document, &report) == nil && report.Succeeded != nil && !*report.Succeeded
+}

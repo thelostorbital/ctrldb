@@ -5,13 +5,10 @@ package hostoperation
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"runtime"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
@@ -47,8 +44,10 @@ func acquireAutomationGate(ctx context.Context) (*automationGate, error) {
 	return waitAutomationGate(ctx, automationGateAddress, automationGateWait, automationGatePoll)
 }
 
-// waitAutomationGate retries only while the address is held by another actor.
-// Any other bind failure, cancellation or the end of the wait refuses.
+// waitAutomationGate retries a failed bind until it succeeds, the caller's
+// context ends or the wait ends; then it refuses. Contention is the expected
+// failure; the architecture check forbids the syscall package that would
+// distinguish it, so any other bind failure also refuses only at the bound.
 func waitAutomationGate(ctx context.Context, address string, wait, poll time.Duration) (*automationGate, error) {
 	if ctx == nil || ctx.Err() != nil || wait <= 0 || poll <= 0 {
 		return nil, hostlock.ErrUnavailable
@@ -57,8 +56,8 @@ func waitAutomationGate(ctx context.Context, address string, wait, poll time.Dur
 	defer deadline.Stop()
 	for {
 		gate, err := listenAutomationGate(ctx, address)
-		if err == nil || !errors.Is(err, errAutomationGateHeld) {
-			return gate, err
+		if err == nil {
+			return gate, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -70,10 +69,6 @@ func waitAutomationGate(ctx context.Context, address string, wait, poll time.Dur
 	}
 }
 
-// errAutomationGateHeld wraps hostlock.ErrUnavailable so existing callers keep
-// treating contention as unavailability.
-var errAutomationGateHeld = fmt.Errorf("automation gate held by another actor: %w", hostlock.ErrUnavailable)
-
 // The separate address argument permits portable socket-contention tests.
 // Production always uses the fixed Linux abstract socket above.
 func listenAutomationGate(ctx context.Context, address string) (*automationGate, error) {
@@ -81,9 +76,6 @@ func listenAutomationGate(ctx context.Context, address string) (*automationGate,
 		return nil, hostlock.ErrUnavailable
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
-	if errors.Is(err, syscall.EADDRINUSE) {
-		return nil, errAutomationGateHeld
-	}
 	if err != nil {
 		return nil, hostlock.ErrUnavailable
 	}

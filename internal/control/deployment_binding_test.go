@@ -276,11 +276,11 @@ func TestDeploymentBindingFollowsAutomaticHeartbeats(t *testing.T) {
 			case "lapsed":
 				clock.Advance(OwnershipEvidenceValidity + time.Second)
 			case "lost":
-				ctx, cancel := context.WithCancel(context.Background())
-				cancel()
-				if _, err := binding.Observe(ctx); err == nil {
-					t.Fatal("canceled observation accepted")
-				}
+				// A caller's cancellation no longer ends the binding (live
+				// attempt 151); a failed continuity check does.
+				binding.mu.Lock()
+				binding.lost = true
+				binding.mu.Unlock()
 				clock.Advance(OwnershipEvidenceReuse + time.Second)
 			}
 			o.Ticker.(*controllableTicker).ticks <- clock.Now()

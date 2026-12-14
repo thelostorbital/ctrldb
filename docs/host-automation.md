@@ -31,6 +31,15 @@ commands of the installed signed release; nothing is configurable on the host.
   Controller scheduling admission and alert publication remain unfinished, so
   this timer does not yet make grace retirement a supported CLI operation.
 
+The boot guard, health canary, scheduled backup, grace worker and controller
+maintenance sessions share one host automation gate. An actor that finds the
+gate held waits for it, polling every 250 ms, for up to 90 seconds (the
+60-second PBM backup dispatch window plus 30 seconds) or until its own deadline,
+then refuses. Timers can start in the same second: in live attempt 154 the
+22:45 backup and the five-minute health run started together, and before this
+wait the backup was refused while the canary held the gate for about three
+seconds.
+
 The engine unit itself is never enabled. If the boot guard's verification fails
 — for example a changed configuration file, a different data disk, an expired
 certificate or a replaced release — the database does not start. The health

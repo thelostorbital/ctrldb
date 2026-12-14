@@ -76,6 +76,74 @@ func TestAutomationGateExcludesCompetingActorsUntilClose(t *testing.T) {
 	}
 }
 
+// Live attempt 154: the backup and health timers started in the same second and
+// the backup was refused while the health canary briefly held the gate.
+func TestAutomationGateWaitsBoundedForAHeldGate(t *testing.T) {
+	ctx := context.Background()
+	t.Run("released during the wait", func(t *testing.T) {
+		address := automationGateTestAddress(t)
+		holder, err := listenAutomationGate(ctx, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		released := make(chan struct{})
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			if holder.close() != nil {
+				t.Error("holder close")
+			}
+			close(released)
+		}()
+		gate, err := waitAutomationGate(ctx, address, 10*time.Second, 20*time.Millisecond)
+		<-released
+		if err != nil || gate == nil || gate.check(ctx) != nil {
+			t.Fatal("waiter did not acquire the released gate", err)
+		}
+		if gate.close() != nil {
+			t.Fatal("waiter close")
+		}
+	})
+	t.Run("held for the whole wait", func(t *testing.T) {
+		address := automationGateTestAddress(t)
+		holder, err := listenAutomationGate(ctx, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holder.close() }()
+		start := time.Now()
+		gate, err := waitAutomationGate(ctx, address, 200*time.Millisecond, 20*time.Millisecond)
+		if gate != nil || !errors.Is(err, hostlock.ErrUnavailable) || time.Since(start) < 200*time.Millisecond {
+			t.Fatal("waiter entered a held gate or stopped early", err)
+		}
+		if holder.check(ctx) != nil {
+			t.Fatal("waiter disturbed the holder")
+		}
+	})
+	t.Run("canceled while waiting", func(t *testing.T) {
+		address := automationGateTestAddress(t)
+		holder, err := listenAutomationGate(ctx, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = holder.close() }()
+		waitCtx, cancel := context.WithCancel(ctx)
+		time.AfterFunc(100*time.Millisecond, cancel)
+		start := time.Now()
+		gate, err := waitAutomationGate(waitCtx, address, 10*time.Second, 20*time.Millisecond)
+		if gate != nil || !errors.Is(err, hostlock.ErrUnavailable) || time.Since(start) > 5*time.Second {
+			t.Fatal("cancellation did not end the wait", err)
+		}
+	})
+	t.Run("invalid arguments", func(t *testing.T) {
+		address := automationGateTestAddress(t)
+		for _, c := range []struct{ wait, poll time.Duration }{{0, time.Millisecond}, {time.Second, 0}} {
+			if gate, err := waitAutomationGate(ctx, address, c.wait, c.poll); gate != nil || err == nil {
+				t.Fatal("invalid wait accepted")
+			}
+		}
+	})
+}
+
 func TestAutomationGateCancellationAndPlatformRefusal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -219,7 +287,10 @@ func TestNativeAutomationGateUsesSharedLinuxAddress(t *testing.T) {
 	if first.listener.Addr().String() != automationGateAddress {
 		t.Fatal("unexpected gate namespace")
 	}
-	second, err := acquireAutomationGate(context.Background())
+	// A second actor waits while the gate is held and is refused at its deadline.
+	waitCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	second, err := acquireAutomationGate(waitCtx)
 	if second != nil {
 		_ = second.close()
 	}

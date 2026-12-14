@@ -5,10 +5,13 @@ package hostoperation
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
@@ -26,12 +29,50 @@ type automationGate struct {
 	listener *net.UnixListener
 }
 
+// Host actors start on independent timers: the health timer fires every five
+// minutes and the daily backup at a configured clock time, so both can start in
+// the same second (live attempt 154: the 22:45 backup was refused because the
+// health canary held the gate for about three seconds). An actor therefore
+// waits, bounded by its context, while another actor holds the gate. The bound
+// covers the longest gated work, a PBM backup dispatch.
+const (
+	automationGateWait = hostmongo.PBMBackupDispatchWindow + 30*time.Second
+	automationGatePoll = 250 * time.Millisecond
+)
+
 func acquireAutomationGate(ctx context.Context) (*automationGate, error) {
 	if runtime.GOOS != "linux" {
 		return nil, hostlock.ErrUnavailable
 	}
-	return listenAutomationGate(ctx, automationGateAddress)
+	return waitAutomationGate(ctx, automationGateAddress, automationGateWait, automationGatePoll)
 }
+
+// waitAutomationGate retries only while the address is held by another actor.
+// Any other bind failure, cancellation or the end of the wait refuses.
+func waitAutomationGate(ctx context.Context, address string, wait, poll time.Duration) (*automationGate, error) {
+	if ctx == nil || ctx.Err() != nil || wait <= 0 || poll <= 0 {
+		return nil, hostlock.ErrUnavailable
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for {
+		gate, err := listenAutomationGate(ctx, address)
+		if err == nil || !errors.Is(err, errAutomationGateHeld) {
+			return gate, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, hostlock.ErrUnavailable
+		case <-deadline.C:
+			return nil, hostlock.ErrUnavailable
+		case <-time.After(poll):
+		}
+	}
+}
+
+// errAutomationGateHeld wraps hostlock.ErrUnavailable so existing callers keep
+// treating contention as unavailability.
+var errAutomationGateHeld = fmt.Errorf("automation gate held by another actor: %w", hostlock.ErrUnavailable)
 
 // The separate address argument permits portable socket-contention tests.
 // Production always uses the fixed Linux abstract socket above.
@@ -40,6 +81,9 @@ func listenAutomationGate(ctx context.Context, address string) (*automationGate,
 		return nil, hostlock.ErrUnavailable
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return nil, errAutomationGateHeld
+	}
 	if err != nil {
 		return nil, hostlock.ErrUnavailable
 	}

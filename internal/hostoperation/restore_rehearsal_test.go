@@ -310,6 +310,7 @@ func TestRestoreReceiptRejectsContradictoryRecoveryEvidence(t *testing.T) {
 				"future canary read":  func(r *RestoreRehearsalReceipt) { r.Canaries.ObservedAt = now.Add(time.Second) },
 				"canary text":         func(r *RestoreRehearsalReceipt) { r.Canaries.Newest = now.Format(time.RFC3339) },
 				"missing observation": func(r *RestoreRehearsalReceipt) { r.Progress.ObservedAt = time.Time{} },
+				"reason on success":   func(r *RestoreRehearsalReceipt) { r.Progress.Reason = "failed" },
 			}
 			if kind == "restore-base" {
 				edits["resync not dispatched"] = func(r *RestoreRehearsalReceipt) { r.Resync.Dispatched = false }

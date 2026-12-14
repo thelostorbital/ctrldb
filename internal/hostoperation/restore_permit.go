@@ -123,7 +123,7 @@ func (s *SignedRestoreRehearsal) ValidateRestoreReceipt(raw []byte, succeeded bo
 		return nil
 	}
 	i := r.Restore.Intent
-	if !r.Verified || !verifyRestoredCanaries(r, p) || r.Progress.Status != "done" || r.Progress.Failed || !r.Progress.Found || !r.Progress.Terminal || r.Progress.Name != i.Name || r.Progress.CommandID != i.CommandID || r.Progress.Backup != p.BackupName || r.Progress.PITR != int64(p.OplogSeconds) ||
+	if !r.Verified || !verifyRestoredCanaries(r, p) || r.Progress.Status != "done" || r.Progress.Failed || r.Progress.Reason != "" || !r.Progress.Found || !r.Progress.Terminal || r.Progress.Name != i.Name || r.Progress.CommandID != i.CommandID || r.Progress.Backup != p.BackupName || r.Progress.PITR != int64(p.OplogSeconds) ||
 		!r.Restore.Dispatched || !r.Restore.Acknowledged || !r.Restore.ReadbackVerified || i.Kind != "restore" || hostmongo.VerifyRestoreCommandIntent(i) != nil || i.BackupName != p.BackupName || i.OplogSeconds != p.OplogSeconds ||
 		r.Backup.Name != p.BackupName || !validRestoreReceiptTimes(r, p) {
 		return errInitialization

@@ -753,7 +753,10 @@ takes the environment lock as a new operation, then:
     and the wait ends 20 seconds before it so the restore can still be
     dispatched under it; the point-in-time permit stays at 30 seconds. Live
     attempt 147 stopped here when the window was read once, 15 seconds after
-    the resync, under a 30-second permit.
+    the resync, under a 30-second permit. If PBM marks the restore failed, the receipt keeps
+    PBM's error reduced to plain words (anything with digits, dots, slashes,
+    quotes or "@" is dropped); live attempt 148's base restore failed five
+    seconds after it started and the receipt could not say why.
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.

@@ -278,8 +278,10 @@ func TestDeploymentBindingFollowsAutomaticHeartbeats(t *testing.T) {
 			case "lost":
 				// A caller's cancellation no longer ends the binding (live
 				// attempt 151); a failed continuity check does.
+				// Exactly what every failed check does: lost, window cleared.
 				binding.mu.Lock()
 				binding.lost = true
+				binding.publishWindow(OwnershipEvidence{}, time.Time{})
 				binding.mu.Unlock()
 				clock.Advance(OwnershipEvidenceReuse + time.Second)
 			}

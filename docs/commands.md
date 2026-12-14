@@ -766,7 +766,16 @@ takes the environment lock as a new operation, then:
     target's failure report was dropped and its cleanup could delete
     nothing. A cancelled read now ends only that call, a failed report is
     recorded even after the session is lost, and the target's log names
-    the fixed reason its session ended.
+    the fixed reason its session ended. Live attempt 153 completed the PBM
+    base restore (status done in 11 seconds), but the newest backup was the
+    one apply takes before activation starts the health timer, so it held
+    no canary and the check failed. On a newly applied deployment, wait for
+    the first scheduled backup after activation before rehearsing. The
+    host then ended its session while a controller ownership refresh was
+    reading the lock; the cancelled read made the lock manager treat
+    ownership as lost, and cleanup again deleted nothing. That refresh's
+    provider reads now ignore the session's end and stop only at the
+    previous proof's expiry.
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.

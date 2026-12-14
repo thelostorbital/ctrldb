@@ -271,8 +271,17 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 		return fail()
 	}
 	stage = "refresh-issue"
-	document, signature, err := a.IssueOwnership(ctx, c.claim, c.admission.OwnershipSHA256, sequence)
-	if err != nil || len(document) > 4096 || len(signature) != ed25519.SignatureSize {
+	// The host may end its session while this issue's provider reads are in
+	// flight. Cancelling them then makes the controller's lock manager treat
+	// its ownership as lost, and the restore target's cleanup, which needs that
+	// ownership, deletes nothing (live attempts 151 and 153). The issue
+	// therefore ignores the session's cancellation and stops only at the
+	// previous proof's expiry; the refresh still fails here once the session
+	// has ended.
+	issueCtx, stopIssue := context.WithDeadline(context.WithoutCancel(ctx), until)
+	document, signature, err := a.IssueOwnership(issueCtx, c.claim, c.admission.OwnershipSHA256, sequence)
+	stopIssue()
+	if err != nil || ctx.Err() != nil || len(document) > 4096 || len(signature) != ed25519.SignatureSize {
 		return fail()
 	}
 	document, signature = bytes.Clone(document), bytes.Clone(signature)

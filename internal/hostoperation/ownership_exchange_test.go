@@ -23,6 +23,7 @@ type ownershipExchangeAuthority struct {
 	cancel                             context.CancelFunc
 	disconnect                         func()
 	durable                            bool
+	issueCancelled                     bool
 	issued, before, recorded, observed int
 }
 
@@ -34,6 +35,11 @@ func (a *ownershipExchangeAuthority) IssueOwnership(ctx context.Context, claim, 
 	if a.fault == "stalled" {
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
+	}
+	if a.fault == "session-ends-during-issue" {
+		// The session ends while the issue's provider reads are in flight.
+		a.cancel()
+		a.issueCancelled = ctx.Err() != nil
 	}
 	now := time.Now().UTC()
 	p := ControllerOwnershipProof{"HostControllerOwnershipV1", claim, origin, strings.Repeat("f", 64), sequence, now, now.Add(2 * time.Second)}
@@ -90,7 +96,7 @@ func (a *ownershipExchangeAuthority) ObserveHostFrame(_ context.Context, _ Contr
 	return nil
 }
 func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
-	for _, fault := range []string{"valid", "denied", "wrong-origin", "wrong-sequence", "bad-signature", "intent-failed", "result-failed", "stalled-result", "ack-then-disconnect", "stalled", "expired"} {
+	for _, fault := range []string{"valid", "denied", "wrong-origin", "wrong-sequence", "bad-signature", "intent-failed", "result-failed", "stalled-result", "ack-then-disconnect", "stalled", "expired", "session-ends-during-issue"} {
 		t.Run(fault, func(t *testing.T) {
 			claim, key := controllerClaimFixture(t)
 			server, client := net.Pipe()
@@ -119,12 +125,15 @@ func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
 				t.Fatalf("ownership error contract changed: %v", err)
 			}
 			want := map[string]string{
-				"denied": "refresh-issue", "stalled": "refresh-issue",
+				"denied": "refresh-issue", "stalled": "refresh-issue", "session-ends-during-issue": "refresh-issue",
 				"wrong-origin": "refresh-proof", "wrong-sequence": "refresh-proof", "bad-signature": "refresh-proof",
 				"intent-failed": "refresh-intent", "result-failed": "refresh-record", "stalled-result": "refresh-record", "ack-then-disconnect": "refresh-record", "expired": "refresh-state",
 			}[fault]
 			if got := OwnershipFailureStage(err); got == "" || want != "" && got != want {
 				t.Fatalf("failure stage=%q want=%q", got, want)
+			}
+			if a.issueCancelled {
+				t.Fatal("the session's cancellation reached the in-flight ownership issue")
 			}
 			channel.Close()
 			if fault == "stalled-result" && time.Since(started) > 4*time.Second {

@@ -89,6 +89,10 @@ the apply.
   `HostBootstrapDispatchV1`.
 - **After installation:** `<stack>/.release-<digest>/ctrldb-agent` subcommands
   `control-read`, `guest-identity`, `verify-installation`, `verify-enrollment`.
+  `guest-identity` only reads; during enrollment a failed first read is
+  retried once over a new tunnel and each failed attempt is recorded in the
+  enrollment `guest-failures` record (live attempt 149 lost its restore target
+  when this read failed with nothing recorded).
   Pinned by the release manifest digest in the path; the manifest lists the
   agent's SHA-256 and installation readback checks it. `verify-enrollment`
   only reads, over its own freshly signed read-only OS Login certificate (the

@@ -165,7 +165,7 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 		return errDeploymentHostEnrollment
 	}
 	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-enrollment-" + a.env.stageOperation().OperationID, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest-failures", "guest", "inputs", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 		if _, err := os.Lstat(a.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostEnrollment
 		}
@@ -196,11 +196,34 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stream, err := a.connect(ctx)
-	if err != nil {
-		return err
+	// The guest identity read is read-only. One failed attempt is retried
+	// once over a new tunnel, and any failure is recorded first: live attempt
+	// 149 lost its restore target when this read failed six seconds after the
+	// tunnel started, with nothing recording why.
+	var stream net.Conn
+	var guestAttempts []string
+	err = errDeploymentHostEnrollment
+	for try := 0; try < 2 && ctx.Err() == nil; try++ {
+		stream, err = a.connect(ctx)
+		if err != nil {
+			guestAttempts = append(guestAttempts, "connect failed")
+			continue
+		}
+		s.guest, err = hosttransport.ObserveGuestIdentity(ctx, stream, a.request, a.inputs.Instance, cfg.PrivateAddress())
+		if err == nil {
+			break
+		}
+		s.guest = hosttransport.GuestIdentity{}
+		guestAttempts = append(guestAttempts, "guest read failed; tunnel "+enrollmentTunnelSummary(stream))
 	}
-	s.guest, err = hosttransport.ObserveGuestIdentity(ctx, stream, a.request, a.inputs.Instance, cfg.PrivateAddress())
+	if len(guestAttempts) > 0 {
+		if writeErr := a.journal.write("guest-failures", struct {
+			Failures  []string
+			Succeeded bool
+		}{guestAttempts, err == nil}); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil {
 		return err
 	}

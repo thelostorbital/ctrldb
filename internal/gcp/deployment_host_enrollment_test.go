@@ -132,6 +132,14 @@ func TestApprovedHostEnrollmentReadbackRetryThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-readback-retry"})
 }
+
+// TestApprovedHostEnrollmentGuestRetryThroughSDK drops the first guest
+// identity connection (live attempt 149). The read reconnects once and
+// records why the first attempt failed.
+func TestApprovedHostEnrollmentGuestRetryThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-guest-retry"})
+}
 func TestApprovedHostEnrollmentUncertainThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-uncertain"})
@@ -176,6 +184,7 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 	guest := hosttransport.GuestIdentity{Schema: "HostGuestIdentityV1", Project: inputs.Project, Zone: "projects/12345/zones/" + inputs.Zone, InstanceID: result.provider.instanceObservation.identity.ID, Instance: inputs.Instance, PrivateAddress: cfg.PrivateAddress(), Hostname: inputs.Instance + "." + inputs.Zone + ".c." + inputs.Project + ".internal"}
 	uncertain := strings.HasSuffix(state.Fault, "-uncertain")
 	dropReadback := strings.HasSuffix(state.Fault, "-readback-retry")
+	dropGuest := strings.HasSuffix(state.Fault, "-guest-retry")
 	done := make(chan error, 1)
 	observed := make(chan hostoperation.RunnerInput, 1)
 	go func() {
@@ -186,6 +195,13 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 			if err != nil {
 				done <- err
 				return
+			}
+			if pass == 0 && dropGuest {
+				// The first guest identity tunnel drops before SSH.
+				dropGuest = false
+				_ = conn.Close()
+				pass--
+				continue
 			}
 			if pass == 2 && dropReadback {
 				// The first readback tunnel drops before SSH.
@@ -262,6 +278,17 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 		}
 		if json.Unmarshal(s.access.journal.records["readback"].data, &readback) != nil || !readback.Succeeded || len(readback.Failures) != map[bool]int{true: 1, false: 0}[strings.HasSuffix(state.Fault, "-readback-retry")] {
 			t.Fatal("readback record does not show the attempts", string(s.access.journal.records["readback"].data))
+		}
+		var guestFailures struct {
+			Failures  []string
+			Succeeded bool
+		}
+		if strings.HasSuffix(state.Fault, "-guest-retry") {
+			if json.Unmarshal(s.access.journal.records["guest-failures"].data, &guestFailures) != nil || !guestFailures.Succeeded || len(guestFailures.Failures) != 1 {
+				t.Fatal("guest record does not show the failed attempt", string(s.access.journal.records["guest-failures"].data))
+			}
+		} else if len(s.access.journal.records["guest-failures"].data) != 0 {
+			t.Fatal("guest failure recorded without a failure")
 		}
 	}
 	before, err := os.ReadFile(path)

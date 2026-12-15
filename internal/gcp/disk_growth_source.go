@@ -529,6 +529,10 @@ func (s *diskGrowthSource) readInstance() error {
 	if !canonicalGrowthRecord(s.completion.Dependencies, &closure) || !bytes.Equal(closure.Instance, canonical) {
 		return fail("terminal attachment")
 	}
+	// The checks above use the provider-offset identity the deployment bound;
+	// the host target is held in UTC like the disks, so reviews, journals and
+	// exact comparisons agree (live attempt 156).
+	identity.CreatedAt = identity.CreatedAt.UTC()
 	s.host.Instance = identity
 	return nil
 }

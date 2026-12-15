@@ -53,7 +53,7 @@ func originalMaintenanceFixtureWithKey(t *testing.T) (*diskGrowthBasis, provisio
 	until := now.Add(20 * time.Minute)
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	identity := func(v ComputeIdentity) vmmaintenance.Identity {
-		return vmmaintenance.Identity{Name: v.Name, ID: v.ID, CreatedAt: v.CreatedAt}
+		return vmmaintenance.Identity{Name: v.Name, ID: v.ID, CreatedAt: v.CreatedAt.UTC()}
 	}
 	op := s.approval.Scope().OperationID
 	review := provision.VMMaintenanceReview{

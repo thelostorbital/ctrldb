@@ -348,8 +348,14 @@ func (r *googleIdentityReader) retentionStorage(ctx context.Context, t retention
 	}
 	seconds, _ := strconv.ParseInt(before["softDeleteSeconds"].(string), 10, 64)
 	softComplete := seconds > 0 || t.RequireSoftDeleted
+	// The listing API refuses soft-deleted listings while the policy is
+	// disabled. A disabled bucket whose metadata never changed since creation
+	// (metageneration 1, rechecked below) never had soft delete, so it holds no
+	// soft-deleted objects: its soft-deleted scope is complete and empty. Live
+	// attempt 156: the audit bucket is created that way, so growth always failed.
+	neverSoftDeleting := seconds == 0 && before["metageneration"] == "1"
 	passes := []bool{false}
-	if softComplete {
+	if softComplete && !neverSoftDeleting {
 		passes = append(passes, true)
 	}
 	objects, identities := []map[string]any{}, map[string]bool{}

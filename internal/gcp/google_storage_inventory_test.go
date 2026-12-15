@@ -101,3 +101,28 @@ func TestGoogleRetentionStorageInventoriesEveryGeneration(t *testing.T) {
 		})
 	}
 }
+
+// Live attempt 156: the audit bucket is created with soft delete disabled and
+// the listing API refuses soft-deleted listings for it. Required coverage is
+// complete and empty only while its metadata never changed (metageneration 1).
+func TestGoogleRetentionStorageRequiredSoftCoverageOfNeverEnabledBucket(t *testing.T) {
+	target := inventoryTestTarget()
+	target.RequireSoftDeleted = true
+	bucket := `{"kind":"storage#bucket","name":"home-bucket","projectNumber":"123456789","generation":"1700000000000001","metageneration":"1","timeCreated":"2026-11-01T00:00:00Z","location":"US-CENTRAL1","storageClass":"STANDARD","versioning":{"enabled":true},"softDeletePolicy":{"retentionDurationSeconds":"0","effectiveTime":"2026-11-01T00:00:00Z"}}`
+	live := `{"bucket":"home-bucket","name":"backups/a","size":"5","crc32c":"AAAAAA==","generation":"2","metageneration":"1","timeCreated":"2026-11-29T09:00:00Z","storageClass":"STANDARD"}`
+	reader, requests, _ := drTransferReaderFixture(t, []drReply{{200, bucket}, {200, `{"items":[` + live + `]}`}, {200, bucket}})
+	raw, err := reader.retentionStorage(context.Background(), target)
+	if err != nil || !strings.Contains(string(raw), `"softDeletedComplete":true`) || len(*requests) != 3 {
+		t.Fatalf("%s %v", raw, err)
+	}
+	if got, err := parseRetentionStorage(raw, target, time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)); err != nil || len(got.Objects) != 1 {
+		t.Fatal("never-enabled coverage unusable", err)
+	}
+	// Changed metadata may have enabled soft delete earlier: the refused listing
+	// leaves the coverage incomplete.
+	changed := strings.Replace(bucket, `"metageneration":"1"`, `"metageneration":"2"`, 1)
+	reader, _, _ = drTransferReaderFixture(t, []drReply{{200, changed}, {200, `{"items":[` + live + `]}`}, {400, `{"error":{"code":400}}`}})
+	if raw, err := reader.retentionStorage(context.Background(), target); err == nil {
+		t.Fatalf("changed bucket accepted %s", raw)
+	}
+}

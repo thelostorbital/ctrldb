@@ -669,6 +669,11 @@ to report disabled-policy soft-deleted scope as unknown. A disabled policy alone
 cannot establish zero retained bytes: [existing soft-deleted objects retain their
 previous duration](https://docs.cloud.google.com/storage/docs/use-soft-delete),
 and the [listing API requires a soft-delete policy](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/list).
+The one exception is a disabled bucket whose metadata never changed after
+creation (metageneration 1, the same before and after the object listing): soft
+delete was never enabled, so its soft-deleted scope is complete and empty
+without a listing. CtrlDB creates the audit bucket that way; before this rule
+the refused listing made every growth review fail (live attempt 156).
 
 Growth retained-storage evidence resolves all four original bucket incarnations
 before recording the source digest. It brackets two complete inventories per

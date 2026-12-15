@@ -50,7 +50,7 @@ func TestPBMAgentConfigKeepsCredentialPrivateAndConnectionLocal(t *testing.T) {
 		t.Fatal("invalid private URI")
 	}
 	gotPassword, present := u.User.Password()
-	if !present || gotPassword != password || u.User.Username() != "pbmUser" || u.Host != "127.0.0.1:27017" || u.Scheme != "mongodb" || u.Path != "/admin" {
+	if !present || gotPassword != password || u.User.Username() != "pbmUser" || u.Host != "127.0.0.1:27017" || u.Scheme != "mongodb" || u.Path != "/" {
 		t.Fatal("wrong credential or endpoint")
 	}
 	q := u.Query()

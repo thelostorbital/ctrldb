@@ -40,7 +40,11 @@ func NewPBMAgentConfig(replicaSet string, password Secret) (Secret, error) {
 	// mongorestore, which refuses a URI connect timeout that differs from its
 	// own dial-timeout option (attempt 150: "Cannot specify different
 	// connectTimeout in connection URI and command-line option").
-	uri := url.URL{Scheme: "mongodb", Host: "127.0.0.1:27017", Path: "/admin", User: url.UserPassword("pbmUser", string(value)), RawQuery: query.Encode()}
+	// The path names no database: PBM's logical restore restores only the
+	// database named in the agent URI (Percona PBM-1254). With "/admin",
+	// attempts 153 and 155 restored admin alone and silently skipped every
+	// other database, including ctrldb_canary; authSource stays admin.
+	uri := url.URL{Scheme: "mongodb", Host: "127.0.0.1:27017", Path: "/", User: url.UserPassword("pbmUser", string(value)), RawQuery: query.Encode()}
 	config := struct {
 		URI    string `json:"mongodb-uri"`
 		Backup struct {

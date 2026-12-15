@@ -770,7 +770,14 @@ takes the environment lock as a new operation, then:
     base restore (status done in 11 seconds), but the newest backup was the
     one apply takes before activation starts the health timer, so it held
     no canary and the check failed. On a newly applied deployment, wait for
-    the first scheduled backup after activation before rehearsing. The
+    the first scheduled backup after activation before rehearsing. Live
+    attempt 155 showed that was not the whole cause: its restore used the
+    02:30 scheduled backup, which held five canaries, and still found none.
+    PBM's logical restore restores only the database named in the agent's
+    connection URI (Percona PBM-1254); the URI named `admin`, so every other
+    database, application data included, was silently skipped while PBM
+    reported success. The URI now names no database (`authSource=admin`
+    still selects the user's database). The
     host then ended its session while a controller ownership refresh was
     reading the lock; the cancelled read made the lock manager treat
     ownership as lost, and cleanup again deleted nothing. That refresh's

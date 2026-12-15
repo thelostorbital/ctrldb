@@ -231,9 +231,16 @@ func growthSourceFixture(t *testing.T) (control.StateDirectory, control.Deployme
 	growthSourceWrite(t, dir, "deployment-approval-"+op+".json", json.RawMessage(a.JSON()))
 	// Like control.createDeploymentDisk, the boot disk names the admin firewall
 	// creation evidence as its predecessor (live attempt 156).
+	// The verified record has the network resource shape the teardown
+	// inventory reads (writeTeardownApplyRecords keeps existing records).
 	var firewall []json.RawMessage
 	for _, suffix := range []string{"intent", "result", "verification", "verified"} {
-		firewall = append(firewall, growthSourceWrite(t, dir, "deployment-admin-firewall-"+op+"-admin-firewall."+suffix+".json", struct{ Schema, RequestID string }{"DeploymentAdminFirewall" + suffix, "33333333-3333-4333-8444-555555555555"}))
+		var record any = struct{ Schema, RequestID string }{"DeploymentNetworkResource" + suffix, "r"}
+		if suffix == "verified" {
+			readback := map[string]any{"id": "4101", "name": "ctrldb-staging-iap", "creationTimestamp": approvedAt(a).Add(time.Minute).UTC().Format(time.RFC3339Nano)}
+			record = map[string]any{"Schema": "DeploymentNetworkResourceVerifiedV1", "RequestID": "r", "Proof": map[string]any{"Readback": map[string]any{"Firewall": readback, "Dependencies": map[string]any{}}}, "Ownership": map[string]any{}}
+		}
+		firewall = append(firewall, growthSourceWrite(t, dir, "deployment-admin-firewall-"+op+"-admin-firewall."+suffix+".json", record))
 	}
 	firewallEvidence := growthSourceJSON(t, struct {
 		Schema  string

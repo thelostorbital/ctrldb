@@ -76,7 +76,7 @@ func assembleDiskGrowthReview(b *diskGrowthBasis, operation string, newGiB int64
 	review := provision.DiskGrowthReview{
 		Schema: "DiskGrowthReviewV1", Account: s.inputs.Account, Project: s.inputs.Project, ProjectNumber: s.number, Environment: original.Environment,
 		ApplyOperationID: s.approval.Scope().OperationID, OperationID: operation, ApplyApprovalSHA256: s.approval.Scope().EnvelopeSHA256, ApplyApprovedAt: approvedAt(s.approval), ApplyPlan: s.plan.JSON(),
-		Zone: s.host.Zone, Instance: provision.DiskGrowthIdentity(s.host.Instance), BootDisk: provision.DiskGrowthIdentity(s.host.Boot.ComputeIdentity), DataDisk: provision.DiskGrowthIdentity(s.host.Data.ComputeIdentity),
+		Zone: s.host.Zone, Instance: growthReviewIdentity(s.host.Instance), BootDisk: growthReviewIdentity(s.host.Boot.ComputeIdentity), DataDisk: growthReviewIdentity(s.host.Data.ComputeIdentity),
 		BootSizeGiB: s.boot.SizeGiB, BootType: s.boot.Type, DataType: s.data.Type, OldSizeGiB: capacity.Data().SizeGiB, NewSizeGiB: newGiB,
 		DeviceName: s.volume.DeviceName, Stack: s.volume.Stack, MountPoint: s.volume.MountPoint, FilesystemUUID: s.volume.FilesystemUUID, OriginalVolumeSHA256: s.volumeHash,
 		RecoveryOperationID: r.review.OperationID, RecoverySHA256: r.digest, Cost: cost.cost, Irreversible: true, RecurringCharge: true, CreatedAt: now, ValidUntil: until,
@@ -103,4 +103,14 @@ func assembleDiskGrowthReview(b *diskGrowthBasis, operation string, newGiB int64
 		return fail()
 	}
 	return diskGrowthReviewEvidence{checked, raw, evidence, cost, evidenceUntil}, nil
+}
+
+// growthReviewIdentity is the reviewed identity of an original VM or disk. The
+// review records creation times in UTC; Compute reports them with a Pacific
+// offset (live attempt 156: the instance identity kept that offset, so every
+// review failed its own validation). Review creation and execution admission
+// both convert through here, so their exact comparison stays consistent.
+func growthReviewIdentity(c ComputeIdentity) provision.DiskGrowthIdentity {
+	c.CreatedAt = c.CreatedAt.UTC()
+	return provision.DiskGrowthIdentity(c)
 }

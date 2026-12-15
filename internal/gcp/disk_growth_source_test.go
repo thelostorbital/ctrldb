@@ -151,7 +151,7 @@ func growthSourceInstance(t *testing.T, dir control.StateDirectory, a control.De
 	name := vm["name"].(string)
 	base := "https://www.googleapis.com/compute/v1/"
 	zone := base + "projects/" + r.Project + "/zones/" + r.Zone
-	vm["id"], vm["selfLink"], vm["zone"], vm["creationTimestamp"], vm["status"] = "1001", zone+"/instances/"+name, zone, sent.Add(time.Millisecond).Format(time.RFC3339Nano), "RUNNING"
+	vm["id"], vm["selfLink"], vm["zone"], vm["creationTimestamp"], vm["status"] = "1001", zone+"/instances/"+name, zone, sent.Add(time.Millisecond).In(time.FixedZone("PST", -8*60*60)).Format(time.RFC3339Nano), "RUNNING"
 	vm["machineType"] = base + vm["machineType"].(string)
 	for i, value := range vm["disks"].([]any) {
 		d := value.(map[string]any)

@@ -56,7 +56,7 @@ func prepareOriginalVMMaintenanceDraft(b *diskGrowthBasis, operation, action str
 	}
 	op := s.approval.Scope().OperationID
 	identity := func(v ComputeIdentity) vmmaintenance.Identity {
-		return vmmaintenance.Identity{Name: v.Name, ID: v.ID, CreatedAt: v.CreatedAt}
+		return vmmaintenance.Identity{Name: v.Name, ID: v.ID, CreatedAt: v.CreatedAt.UTC()} // Compute reports a Pacific offset; the review requires UTC (live attempt 156)
 	}
 	review := provision.VMMaintenanceReview{
 		Schema: "VMMaintenanceReviewV1", Action: action,

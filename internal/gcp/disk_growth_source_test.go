@@ -80,7 +80,9 @@ func growthSourceDisk(t *testing.T, dir control.StateDirectory, a control.Deploy
 		t.Fatal("disk fixture")
 	}
 	requestID := "11111111-2222-4333-8444-555555555555"
-	identity := ComputeIdentity{body.Name, id, sent.Add(time.Millisecond)}
+	// Compute reports creation times in Pacific time; the deployment binds the
+	// disk with that offset (live attempt 156).
+	identity := ComputeIdentity{body.Name, id, sent.Add(time.Millisecond).In(time.FixedZone("PST", -8*60*60))}
 	raw := growthSourceOperation(t, a, r.Zone, "disks", body.Name, id, requestID, sent)
 	var op diskSubmissionWire
 	if json.Unmarshal(raw, &op) != nil {

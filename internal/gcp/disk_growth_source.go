@@ -396,16 +396,20 @@ func (s *diskGrowthSource) disk(kind string) (ComputeIdentity, HostDiskCapacity,
 	if err != nil {
 		return fail()
 	}
-	attempt, err := submitted.readbackAttempt(intent.Request, identity, proof.ObservedAt)
+	// The deployment bound the disk with the provider's own timestamp offset
+	// (disk_submission.go); Compute reports Pacific time, so the UTC identity
+	// above never reproduces that binding (live attempt 156).
+	bound := ComputeIdentity{Name: disk.Name, ID: disk.ID, CreatedAt: created}
+	attempt, err := submitted.readbackAttempt(intent.Request, bound, proof.ObservedAt)
 	stage = "original disk request binding"
 	if err != nil {
 		return fail()
 	}
-	binding, body, err := provisionedDiskInputs(s.inputs.Account, intent.Request, identity, proof.ObservedAt)
+	binding, body, err := provisionedDiskInputs(s.inputs.Account, intent.Request, bound, proof.ObservedAt)
 	if err != nil || binding != observed.Binding {
 		return fail()
 	}
-	if canonical, err := matchProvisionedDisk(observed.Disk, intent.Request, identity, body); err != nil || !bytes.Equal(canonical, observed.Disk) {
+	if canonical, err := matchProvisionedDisk(observed.Disk, intent.Request, bound, body); err != nil || !bytes.Equal(canonical, observed.Disk) {
 		return fail()
 	}
 	stage = "original completed operation"

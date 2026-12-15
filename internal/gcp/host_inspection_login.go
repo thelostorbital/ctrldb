@@ -82,7 +82,7 @@ func observeHostInspectionLogin(ctx context.Context, h *hostInspectionHistory, a
 			return fail()
 		}
 		canonical, identity, err := matchInstanceReadback(raw, s.instance, last)
-		if err != nil || identity != s.host.Instance || pass > 0 && !bytes.Equal(canonical, previous) {
+		if err != nil || !sameInstanceIdentity(identity, s.host.Instance) || pass > 0 && !bytes.Equal(canonical, previous) {
 			return fail()
 		}
 		previous = canonical

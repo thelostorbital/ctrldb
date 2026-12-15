@@ -585,3 +585,11 @@ func (s *diskGrowthSource) readVolume() bool {
 	s.volume, s.volumeHash = r, backupHash(s.file(prefix+".verified.json"))
 	return true
 }
+
+// sameInstanceIdentity compares a live instance readback, which carries
+// Compute's Pacific offset, with the UTC original host target: the same
+// instant, not the same time-zone representation (live attempt 156: the OS
+// Login check refused the original VM after the host target became UTC).
+func sameInstanceIdentity(live, original ComputeIdentity) bool {
+	return live.Name == original.Name && live.ID == original.ID && live.CreatedAt.Equal(original.CreatedAt)
+}

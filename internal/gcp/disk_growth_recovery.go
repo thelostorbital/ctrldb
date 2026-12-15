@@ -357,8 +357,11 @@ func readGrowthRestoreAdmission(s *diskGrowthSource, public []byte, runner hosto
 	if err != nil {
 		return fail()
 	}
+	// The issued owner is the lock write observed at its own heartbeat; storage
+	// creates that object seconds later, so it is checked at the later of the
+	// two like the dispatch owner (live attempt 156, restore 3 admission).
 	prepared, err := checked.VerifyPreparedInitialization(intent.Prepared, admission.ObservedAt)
-	if err != nil || !sameGrowthRecord(prepared.Request, admission.Request) || admission.OwnershipSHA256 != backupHash(intent.IssuedOwnership) || !s.historicalOwner(intent.IssuedOwnership, admission.ObservedAt) || !s.historicalVerificationOwner(intent.DispatchOwnership, admission.ObservedAt) {
+	if err != nil || !sameGrowthRecord(prepared.Request, admission.Request) || admission.OwnershipSHA256 != backupHash(intent.IssuedOwnership) || !s.historicalVerificationOwner(intent.IssuedOwnership, admission.ObservedAt) || !s.historicalVerificationOwner(intent.DispatchOwnership, admission.ObservedAt) {
 		return fail()
 	}
 	var dispatched struct {

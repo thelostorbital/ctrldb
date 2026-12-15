@@ -360,7 +360,9 @@ func growthRecoveryAdmission(t *testing.T, s *diskGrowthSource, a control.Deploy
 		t.Fatal(err)
 	}
 	public := hostoperation.PreparedPublicInitialization{Schema: "HostPreparedInitializationV1", Request: request, CertificatePEM: certificate}
-	ownership := growthSourceOwner(t, a, at.Add(-time.Millisecond))
+	// As live: the admission is observed at the lock heartbeat it wrote, and
+	// storage creates that lock object afterwards (attempt 156).
+	ownership := growthSourceOwner(t, a, at)
 	admission := hostoperation.InitializationAdmission{Schema: "HostInitializationAdmissionV1", Request: request, OwnershipSHA256: backupHash(ownership), ObservedAt: at, ValidUntil: at.Add(25 * time.Second)}
 	document := growthSourceJSON(t, admission)
 	prefix := "host-admission-" + a.Scope().OperationID

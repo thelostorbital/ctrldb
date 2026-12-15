@@ -170,3 +170,21 @@ func TestGoogleRouterNATInfoCanonicalEvidence(t *testing.T) {
 		})
 	}
 }
+
+// Live attempt 156: a recorded NAT without allocated addresses must re-parse to
+// the same canonical bytes; other null values remain refused.
+func TestRouterNATIPsCanonicalRecordReparses(t *testing.T) {
+	for _, raw := range []string{`{"result":[{"natName":"example-nat"}]}`, `{"result":[{"natName":"example-nat","natIpInfoMappings":[{"natIp":"34.1.2.3","usage":"IN_USE","mode":"AUTO"}]}]}`} {
+		first, err := parseRouterNATIPs([]byte(raw), "example-nat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, err := parseRouterNATIPs(first, "example-nat")
+		if err != nil || !bytes.Equal(first, again) {
+			t.Fatal("recorded NAT evidence does not re-parse", string(first), err)
+		}
+	}
+	if _, err := parseRouterNATIPs([]byte(`{"result":[{"natName":null,"natIpInfoMappings":null}]}`), "example-nat"); err == nil {
+		t.Fatal("null NAT name accepted")
+	}
+}

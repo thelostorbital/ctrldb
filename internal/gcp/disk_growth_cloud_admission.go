@@ -10,7 +10,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/observation"
-	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 // Consent is not provenance. Match every historical identity before making

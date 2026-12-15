@@ -91,11 +91,7 @@ type routerNATIPInfo struct {
 
 func parseRouterNATIPs(raw []byte, name string) ([]byte, error) {
 	var info routerNATIPInfo
-	// A NAT without allocated addresses is recorded in this function's own
-	// canonical form with null mappings; a later reader re-parses that record
-	// (live attempt 156: growth review refused every new deployment's router).
-	audit := bytes.ReplaceAll(raw, []byte(`"natIpInfoMappings":null`), []byte(`"natIpInfoMappings":[]`))
-	if len(raw) > 128<<10 || decodeProviderJSON(raw, &info, false) != nil || !backupAuditExactJSON(audit, "result natName natIpInfoMappings natIp usage mode") || len(info.Result) != 1 || info.Result[0].Name != name {
+	if len(raw) > 128<<10 || decodeProviderJSON(raw, &info, false) != nil || !backupAuditExactJSON(raw, "result natName natIpInfoMappings natIp usage mode") || len(info.Result) != 1 || info.Result[0].Name != name {
 		return nil, errRouterInsert
 	}
 	seen := map[string]bool{}
@@ -107,6 +103,12 @@ func parseRouterNATIPs(raw []byte, name string) ([]byte, error) {
 		seen[m.IP] = true
 	}
 	sort.Slice(info.Result[0].Mappings, func(i, j int) bool { return info.Result[0].Mappings[i].IP < info.Result[0].Mappings[j].IP })
+	// A NAT without allocated addresses is recorded with an empty list, never
+	// null: later readers re-parse this record and a null provider value stays
+	// ambiguous (live attempt 156: growth review refused every new router).
+	if info.Result[0].Mappings == nil {
+		info.Result[0].Mappings = []routerNATIPMapping{}
+	}
 	return json.Marshal(info)
 }
 func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Context, s routerSubmission, operation []byte) ([]byte, error) {

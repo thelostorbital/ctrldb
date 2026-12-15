@@ -309,6 +309,33 @@ func (s *diskGrowthSource) historicalVerificationOwner(raw []byte, observed time
 	return !at.After(s.completion.CompletedAt) && s.historicalOwner(raw, at)
 }
 
+// adminFirewallEvidence rebuilds the creation evidence the boot disk named as
+// its predecessor from the four unchanged admin firewall records, encoded as
+// the deployment's network resource step encodes it. Live attempt 156: before
+// this, every real deployment failed growth and VM review because the reader
+// required an empty boot-disk predecessor.
+func (s *diskGrowthSource) adminFirewallEvidence() []byte {
+	scope := s.approval.Scope()
+	prefix := "deployment-admin-firewall-" + scope.OperationID + "-admin-firewall."
+	records := make([]json.RawMessage, 0, 4)
+	for _, suffix := range []string{"intent", "result", "verification", "verified"} {
+		var record json.RawMessage
+		if !s.read(prefix+suffix+".json", &record) {
+			return nil
+		}
+		records = append(records, record)
+	}
+	raw, err := json.Marshal(struct {
+		Schema  string
+		Scope   control.DeploymentOwnershipScope
+		Records []json.RawMessage
+	}{"DeploymentAdminFirewallCreationEvidenceV1", scope, records})
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
 func (s *diskGrowthSource) disk(kind string) (ComputeIdentity, HostDiskCapacity, error) {
 	stage := "original journal encoding"
 	fail := func() (ComputeIdentity, HostDiskCapacity, error) {
@@ -326,7 +353,14 @@ func (s *diskGrowthSource) disk(kind string) (ComputeIdentity, HostDiskCapacity,
 	if verification.Schema != "DeploymentDiskVerificationAttemptV1" || verification.RequestID != intent.RequestID || !verification.Succeeded || !bytes.Equal(verification.Evidence, verified.Proof) || verification.ObservedAt.After(s.completion.CompletedAt) || !s.historicalOwner(verified.Ownership, verification.ObservedAt) {
 		return fail()
 	}
-	if (kind == "boot-disk" && intent.PredecessorSHA256 != "") || (kind == "data-disk" && (len(s.diskEvidence["boot-disk"]) == 0 || intent.PredecessorSHA256 != backupHash(s.diskEvidence["boot-disk"]))) {
+	// Creation chains each disk to its predecessor (control.createDeploymentDisk):
+	// the boot disk to the original admin firewall, the data disk to the boot disk.
+	stage = "original disk predecessor"
+	predecessor := s.diskEvidence["boot-disk"]
+	if kind == "boot-disk" {
+		predecessor = s.adminFirewallEvidence()
+	}
+	if len(predecessor) == 0 || intent.PredecessorSHA256 != backupHash(predecessor) {
 		return fail()
 	}
 	stage = "original dispatch and plan"

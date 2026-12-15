@@ -229,7 +229,18 @@ func growthSourceFixture(t *testing.T) (control.StateDirectory, control.Deployme
 	}
 	op := a.Scope().OperationID
 	growthSourceWrite(t, dir, "deployment-approval-"+op+".json", json.RawMessage(a.JSON()))
-	bootEvidence, boot := growthSourceDisk(t, dir, a, p, "boot-disk", "2001", at.Add(10*time.Second), nil)
+	// Like control.createDeploymentDisk, the boot disk names the admin firewall
+	// creation evidence as its predecessor (live attempt 156).
+	var firewall []json.RawMessage
+	for _, suffix := range []string{"intent", "result", "verification", "verified"} {
+		firewall = append(firewall, growthSourceWrite(t, dir, "deployment-admin-firewall-"+op+"-admin-firewall."+suffix+".json", struct{ Schema, RequestID string }{"DeploymentAdminFirewall" + suffix, "33333333-3333-4333-8444-555555555555"}))
+	}
+	firewallEvidence := growthSourceJSON(t, struct {
+		Schema  string
+		Scope   control.DeploymentOwnershipScope
+		Records []json.RawMessage
+	}{"DeploymentAdminFirewallCreationEvidenceV1", a.Scope(), firewall})
+	bootEvidence, boot := growthSourceDisk(t, dir, a, p, "boot-disk", "2001", at.Add(10*time.Second), firewallEvidence)
 	dataEvidence, data := growthSourceDisk(t, dir, a, p, "data-disk", "2002", at.Add(20*time.Second), bootEvidence)
 	dependencies := growthSourceInstance(t, dir, a, p, at.Add(30*time.Second), dataEvidence, boot, data)
 	inputs, err := p.HostBootstrap(at)
@@ -314,6 +325,8 @@ func TestDiskGrowthSourceRejectsIncompleteOrContradictoryCreation(t *testing.T) 
 	}{
 		{"deployment-disk-" + op + "-data-disk.result.json", "TransportSucceeded", false},
 		{"deployment-disk-" + op + "-data-disk.intent.json", "PredecessorSHA256", strings.Repeat("f", 64)},
+		{"deployment-disk-" + op + "-boot-disk.intent.json", "PredecessorSHA256", strings.Repeat("f", 64)},
+		{"deployment-admin-firewall-" + op + "-admin-firewall.verified.json", "RequestID", "44444444-4444-4333-8444-555555555555"},
 		{"deployment-disk-" + op + "-boot-disk.verified.json", "RequestID", "22222222-2222-4333-8444-555555555555"},
 		{"deployment-disk-" + op + "-boot-disk.verification.json", "Succeeded", false},
 		{"deployment-instance-" + op + "-instance.intent.json", "DiskCreationSHA256", strings.Repeat("f", 64)},

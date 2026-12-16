@@ -4,9 +4,11 @@ package gcp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -182,4 +184,92 @@ func TestProviderReadRetryStopsWhenTroubleshooterPermitUnavailable(t *testing.T)
 	if err == nil || response != nil || len(base.bodies) != 1 {
 		t.Fatal("resent without a pacer permit", len(base.bodies), err)
 	}
+}
+
+// hangingTransport answers attempts listed in hang only when their context
+// ends; other attempts answer 200 with a body whose reads fail once the
+// attempt's context has ended.
+type hangingTransport struct {
+	mu    sync.Mutex
+	hang  map[int]bool
+	calls int
+}
+
+type contextBody struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (b contextBody) Read(p []byte) (int, error) {
+	if err := b.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return b.reader.Read(p)
+}
+
+func (contextBody) Close() error { return nil }
+
+func (s *hangingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	call := s.calls
+	s.calls++
+	s.mu.Unlock()
+	if s.hang[call] || s.hang[-1] {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}
+	return &http.Response{StatusCode: 200, Body: contextBody{req.Context(), strings.NewReader("{}")}, Request: req}, nil
+}
+
+// Live attempts 159 and 160: one read each received no answer for 30 s. A read
+// attempt without response headers within the limit is abandoned and resent;
+// the caller's own deadline and every mutation keep their single attempt.
+func TestProviderReadRetryResendsHungReads(t *testing.T) {
+	read := func(ctx context.Context) *http.Request {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+		return req
+	}
+	t.Run("hung then answered", func(t *testing.T) {
+		base := &hangingTransport{hang: map[int]bool{0: true}}
+		var waits []time.Duration
+		transport := providerReadRetry{base: base, headerLimit: 50 * time.Millisecond, sleep: func(d time.Duration) { waits = append(waits, d) }}
+		response, err := transport.RoundTrip(read(context.Background()))
+		if err != nil || response == nil || response.StatusCode != 200 || base.calls != 2 || len(waits) != 1 || waits[0] != time.Second {
+			t.Fatal("hung read was not resent once", base.calls, waits, err)
+		}
+		time.Sleep(100 * time.Millisecond) // past the limit: the answered attempt's body stays readable
+		body, err := io.ReadAll(response.Body)
+		if err != nil || string(body) != "{}" || response.Body.Close() != nil {
+			t.Fatal("answered body was cancelled by the attempt limit", err)
+		}
+	})
+	t.Run("always hung", func(t *testing.T) {
+		base := &hangingTransport{hang: map[int]bool{-1: true}}
+		transport := providerReadRetry{base: base, headerLimit: 20 * time.Millisecond, sleep: func(time.Duration) {}}
+		response, err := transport.RoundTrip(read(context.Background()))
+		if !errors.Is(err, errProviderReadHung) || response != nil || base.calls != 3 {
+			t.Fatal("hung read was not bounded to three attempts", base.calls, err)
+		}
+	})
+	t.Run("caller deadline first", func(t *testing.T) {
+		base := &hangingTransport{hang: map[int]bool{-1: true}}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		transport := providerReadRetry{base: base, headerLimit: time.Second, sleep: func(time.Duration) {}}
+		response, err := transport.RoundTrip(read(ctx))
+		if !errors.Is(err, context.DeadlineExceeded) || response != nil || base.calls != 1 {
+			t.Fatal("caller deadline was resent", base.calls, err)
+		}
+	})
+	t.Run("mutation not bounded", func(t *testing.T) {
+		base := &hangingTransport{hang: map[int]bool{-1: true}}
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://storage.googleapis.com/upload/storage/v1/b/example/o", strings.NewReader("{}"))
+		transport := providerReadRetry{base: base, headerLimit: 10 * time.Millisecond, sleep: func(time.Duration) {}}
+		response, err := transport.RoundTrip(req)
+		if !errors.Is(err, context.DeadlineExceeded) || response != nil || base.calls != 1 {
+			t.Fatal("mutation was limited or resent", base.calls, err)
+		}
+	})
 }

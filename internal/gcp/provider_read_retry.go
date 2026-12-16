@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -20,17 +21,42 @@ import (
 // changes nothing, so resending it cannot duplicate an effect. A read POST is
 // resent with its identical body, and a Troubleshooter resend first takes a
 // permit from the shared per-project Troubleshooter pacer, so retries count
-// against the same quota window as first attempts. Every other method, status
-// and error is returned from the single attempt unchanged: mutations are never
-// resent. Live attempt 117 (10 Dec 2026) stopped when one identity read during
+// against the same quota window as first attempts. A read attempt that receives
+// no response headers within providerReadHeaderLimit is abandoned and resent the
+// same way. Every other method, status and error is returned from the single
+// attempt unchanged: mutations are never resent. Live attempt 117 (10 Dec 2026) stopped when one identity read during
 // an ownership renewal returned 500 after 12 s; live attempt 126 (11 Dec 2026)
 // stopped when one of 287 Troubleshooter calls returned 503 after 4.3 s.
 type providerReadRetry struct {
-	base  http.RoundTripper
-	sleep func(time.Duration) // tests replace the wait
+	base        http.RoundTripper
+	sleep       func(time.Duration) // tests replace the wait
+	headerLimit time.Duration       // tests shorten providerReadHeaderLimit
 }
 
 var providerReadRetryDelays = []time.Duration{time.Second, 2 * time.Second}
+
+// providerReadHeaderLimit bounds one read attempt's wait for response headers.
+// A read that has not started answering by then is abandoned and resent like
+// a 5xx answer. The slowest successful read in about 176,000 live reads took
+// 20.7 s end to end and four exceeded 12 s; 14 s plus the 1 s wait leaves a
+// second attempt inside the clients' 30 s timeout. Live attempts 159 and 160
+// (16 Dec 2026) each stopped when one read (userinfo; router getNatIpInfo)
+// received no answer for 30 s.
+const providerReadHeaderLimit = 14 * time.Second
+
+var errProviderReadHung = errors.New("provider read received no response headers within the attempt limit")
+
+// providerReadBody releases an attempt's context when its body is closed.
+type providerReadBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *providerReadBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
 
 // providerReadPOSTBodyLimit bounds the request body kept for a resend; both
 // read POSTs send a single small JSON object.
@@ -81,27 +107,48 @@ func (t providerReadRetry) RoundTrip(req *http.Request) (*http.Response, error) 
 	default:
 		return t.base.RoundTrip(req)
 	}
-	send := func(first bool) (*http.Response, error) {
-		if first && body == nil {
-			return t.base.RoundTrip(req)
-		}
-		next := req.Clone(req.Context())
+	limit := t.headerLimit
+	if limit <= 0 {
+		limit = providerReadHeaderLimit
+	}
+	// send bounds one attempt's wait for response headers. hung reports that
+	// this transport's own limit, not the caller's context, ended the attempt.
+	send := func() (response *http.Response, err error, hung bool) {
+		ctx, cancel := context.WithCancel(req.Context())
+		next := req.Clone(ctx)
 		if body != nil {
 			next.Body = io.NopCloser(bytes.NewReader(body))
 			next.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 			next.ContentLength = int64(len(body))
 		}
-		return t.base.RoundTrip(next)
+		timer := time.AfterFunc(limit, cancel)
+		response, err = t.base.RoundTrip(next)
+		if !timer.Stop() {
+			if response != nil && response.Body != nil {
+				_ = response.Body.Close()
+			}
+			cancel()
+			if req.Context().Err() != nil {
+				return nil, req.Context().Err(), false
+			}
+			return nil, errProviderReadHung, true
+		}
+		if err != nil || response == nil || response.Body == nil {
+			cancel()
+			return response, err, false
+		}
+		response.Body = &providerReadBody{ReadCloser: response.Body, cancel: cancel}
+		return response, nil, false
 	}
-	response, err := send(true)
+	response, err, hung := send()
 	for _, delay := range providerReadRetryDelays {
-		if err != nil || response == nil || !providerReadRetryable(response.StatusCode) || req.Context().Err() != nil {
+		if req.Context().Err() != nil || (!hung && (err != nil || response == nil || !providerReadRetryable(response.StatusCode))) {
 			return response, err
 		}
 		if deadline, ok := req.Context().Deadline(); ok && !time.Now().Add(delay).Before(deadline) {
 			return response, err
 		}
-		if response.Body != nil {
+		if response != nil && response.Body != nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 			_ = response.Body.Close()
 		}
@@ -122,7 +169,7 @@ func (t providerReadRetry) RoundTrip(req *http.Request) (*http.Response, error) 
 				return nil, err
 			}
 		}
-		response, err = send(false)
+		response, err, hung = send()
 	}
 	return response, err
 }

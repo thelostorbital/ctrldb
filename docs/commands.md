@@ -1322,7 +1322,11 @@ instance identity. It then issues a different short-lived certificate and
 verifies host, service, PITR and recovery protection before releasing ownership.
 Each SSH transport is bounded by its own credential expiry; credential rotation
 does not extend the approval or operation deadline. Credential evidence remains
-bound to the operation through final release.
+bound to the operation through final release. The fence command must be sent
+while the fresh one-minute instance and quiescence admission is current; the
+host's answer is bounded by the signed request instead, because the host
+re-reads ownership and re-checks quiescence against the reviewed evidence
+before it writes the fence.
 
 Local input and approval failures use the normal usage and precondition exits.
 A lifecycle error or unverified release returns exit 8 and preserves the journals

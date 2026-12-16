@@ -100,7 +100,11 @@ func TestRestartPreparationCoordinatorStopsBeforeSignalsWithoutByteVerifier(t *t
 	}
 }
 
-func TestRestartAdmissionDeadlineChangesOnlyAfterAcknowledgedFence(t *testing.T) {
+// The admission authorizes sending begin; the host's answer is bounded by the
+// signed request, because the host re-checks ownership and quiescence before
+// writing the fence (owner decision 2026-12-16; live attempt 157 left the host
+// 6 s of a one-minute admission).
+func TestRestartBeginIsSentWithinAdmissionAndAnsweredWithinRequest(t *testing.T) {
 	f := newMaintenanceSessionFixture(t, "restart")
 	var received atomic.Int32
 	reads := maintenanceControllerReads{
@@ -112,26 +116,31 @@ func TestRestartAdmissionDeadlineChangesOnlyAfterAcknowledgedFence(t *testing.T)
 		},
 		during: func(ctx context.Context, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
 			return duringOriginalVMMaintenanceSession(ctx, f.h, f.access, public, signed, f.clock,
-				f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
+				f.reads(func(context.Context) (net.Conn, error) {
+					return maintenanceSessionSSH(t, f, "slow begin", &received), nil
+				}), work)
 		},
 	}
 	_, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
 		func(s *maintenanceControllerSession) error {
-			admission := s.admissionUntil
-			if got := s.restartDeadline(); got.IsZero() || got.After(admission) || s.fenceAcknowledged {
-				t.Fatal("unfenced preparation escaped initial admission")
-			}
 			s.admissionUntil = f.clock().Add(-time.Nanosecond)
 			if !s.restartDeadline().IsZero() {
 				t.Fatal("expired initial admission admitted fence")
 			}
-			s.admissionUntil = admission
-			if err := s.begin(s.restartDeadline()); err != nil {
-				return err
+			// One second of admission left; the host needs 1.5 s to answer.
+			s.admissionUntil = f.clock().Add(time.Second)
+			got := s.restartDeadline()
+			if got.IsZero() || s.fenceAcknowledged || !got.After(s.admissionUntil) || got.After(s.requestUntil) || got.After(s.until) || got.After(s.preparationUntil) {
+				t.Fatal("begin deadline not bounded by the request and session alone", got, s.admissionUntil, s.requestUntil)
 			}
-			s.admissionUntil = f.clock().Add(-time.Nanosecond)
+			if err := s.begin(got); err != nil || !s.fenceAcknowledged {
+				t.Fatal("host answer after the admission sent in time was refused", err)
+			}
+			if !f.clock().After(s.admissionUntil) {
+				t.Fatal("fixture host answered inside the admission")
+			}
 			deadline := s.restartDeadline()
-			if !s.fenceAcknowledged || deadline.IsZero() || deadline.After(s.requestUntil) || deadline.After(s.until) {
+			if deadline.IsZero() || deadline.After(s.requestUntil) || deadline.After(s.until) {
 				t.Fatal("acknowledged fence lost bounded preparation window")
 			}
 			s.requestUntil = f.clock()

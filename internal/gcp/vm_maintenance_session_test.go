@@ -229,6 +229,11 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 				done <- err
 				return
 			}
+			if fault == "slow begin" && command.Kind == "begin" {
+				// The live host re-checks ownership and quiescence before it
+				// writes the fence; its answer may outlast the admission.
+				time.Sleep(1500 * time.Millisecond)
+			}
 			result := hostoperation.MaintenanceCommandResult{Schema: "HostMaintenanceCommandResultV1", OperationID: command.OperationID, RequestSHA256: command.RequestSHA256, ChallengeNonce: command.ChallengeNonce, Sequence: sequence, CommandSHA256: digest, Kind: command.Kind, Receipt: []byte(`{"fixture":true}`), CompletedAt: f.clock()}
 			if command.Kind == "begin" {
 				fence := hostoperation.MaintenanceIntent{Schema: "HostMaintenanceIntentV1", OperationID: f.h.review.OperationID, Action: f.h.review.Action, RequestSHA256: backupHash(envelope.Request), AuthorizationSHA256: f.h.basis.boot.grant.SHA256(), LockGeneration: "1000", RequestLockGeneration: request.LockGeneration, AutomationRecordsSHA256: f.h.review.ServiceEvidenceSHA256, CreatedAt: result.CompletedAt}

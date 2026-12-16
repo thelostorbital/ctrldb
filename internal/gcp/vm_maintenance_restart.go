@@ -218,13 +218,18 @@ func (s *maintenanceControllerSession) restartDeadline() time.Time {
 	}
 	// The restart may later use a fresh recovery credential, but commands on
 	// the preparation stream cannot outlive its original credential.
-	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
-	// Initial host admission authorizes entering the fence. Once acknowledged,
-	// the live owner/request and fresh per-stage proofs govern preparation.
-	if !s.fenceAcknowledged {
-		bounds = append(bounds, s.admissionUntil)
+	// Initial host admission authorizes sending the fence command; exchange
+	// refuses to send begin once it has lapsed. The host's answer is bounded by
+	// the signed request, not by the admission: before it writes the fence the
+	// host re-reads ownership and re-runs the quiescence check against the
+	// reviewed evidence, which takes longer than the one-minute compute and
+	// quiescence observations leave after the stream opens (owner decision
+	// 2026-12-16, live attempt 157: the host had 6 s). Once acknowledged, the
+	// live owner/request and fresh per-stage proofs govern preparation.
+	if !s.fenceAcknowledged && !s.last.Before(s.admissionUntil) {
+		return time.Time{}
 	}
-	return maintenanceEarliestDeadline(s.last, bounds...)
+	return maintenanceEarliestDeadline(s.last, s.until, s.requestUntil, s.preparationUntil)
 }
 
 func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.DeploymentOwnership) error {

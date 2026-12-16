@@ -55,7 +55,12 @@ func SetPBMPITRForMaintenance(ctx context.Context, id Identity, ca []byte, passw
 	if err != nil {
 		return out, errStorageObservation
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// The change runs four authority callbacks that each re-read the cloud lock
+	// owner (several seconds at live provider speed); a 30 s cap expired
+	// mid-change in live attempt 158. The maintenance stage context is bounded
+	// by the signed command's deadline; this cap matches the two-minute signed
+	// request lifetime.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	client, err := mongo.Connect(opts)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -139,5 +140,41 @@ func TestPBMPITRDrainRequiresPausedConfigEmptyLocksAndCoveredBoundary(t *testing
 				t.Fatal("enabled state performed reads")
 			}
 		})
+	}
+}
+
+// Live attempt 158: PBM needs tens of seconds after the pause to upload the
+// final chunk and release its lock, so the drain observation is repeated.
+func TestPBMPITRDrainRepeatsUntilPassOrDeadline(t *testing.T) {
+	passed := PBMPITRDrainObservation{ObservedAt: time.Now().UTC()}
+	calls := 0
+	got, err := awaitPBMPITRDrain(context.Background(), time.Millisecond, func(context.Context) (PBMPITRDrainObservation, error) {
+		calls++
+		if calls < 3 {
+			return PBMPITRDrainObservation{ObservedAt: time.Now().UTC()}, errStorageObservation
+		}
+		return passed, nil
+	})
+	if err != nil || calls != 3 || !got.ObservedAt.Equal(passed.ObservedAt) {
+		t.Fatal("drain did not wait for a passing observation", err, calls)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	calls = 0
+	got, err = awaitPBMPITRDrain(ctx, 5*time.Millisecond, func(context.Context) (PBMPITRDrainObservation, error) {
+		calls++
+		return PBMPITRDrainObservation{ObservedAt: time.Now().UTC()}, errStorageObservation
+	})
+	if err == nil || calls < 2 || !got.ObservedAt.IsZero() || ctx.Err() == nil {
+		t.Fatal("refused drain escaped its deadline or returned a partial observation", err, calls)
+	}
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	calls = 0
+	if _, err := awaitPBMPITRDrain(cancelled, time.Millisecond, func(context.Context) (PBMPITRDrainObservation, error) {
+		calls++
+		return passed, nil
+	}); err == nil || calls != 0 {
+		t.Fatal("cancelled drain observed", err, calls)
 	}
 }

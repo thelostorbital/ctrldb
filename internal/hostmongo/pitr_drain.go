@@ -24,7 +24,11 @@ type PBMPITRDrainObservation struct {
 
 // ObservePBMPITRDrain requires the exact acknowledged paused configuration and
 // empty operation-lock collections on both sides of the original backup's
-// contiguous index. Stale locks are refused. No cleanup, waits or retries occur.
+// contiguous index. Stale locks are refused and nothing is cleaned up. The
+// complete read-only observation repeats every pbmPITRDrainInterval until it
+// passes or the caller's stage deadline: after the pause, PBM needs tens of
+// seconds to notice it, upload the final chunk and release its lock (a single
+// immediate read would always refuse at live speed).
 func ObservePBMPITRDrain(ctx context.Context, id Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration, paused PBMPITRMaintenanceState, backup BackupIdentity) (out PBMPITRDrainObservation, err error) {
 	if ctx == nil || ctx.Err() != nil || paused.Enabled || !backup.valid() {
 		return out, errStorageObservation
@@ -36,7 +40,7 @@ func ObservePBMPITRDrain(ctx context.Context, id Identity, ca []byte, password h
 	if err != nil {
 		return out, errStorageObservation
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	client, err := mongo.Connect(opts)
 	if err != nil {
@@ -49,9 +53,33 @@ func ObservePBMPITRDrain(ctx context.Context, id Identity, ca []byte, password h
 			out, err = PBMPITRDrainObservation{}, errStorageObservation
 		}
 	}()
-	return observePBMPITRDrain(ctx, id, desired, paused, backup, func(ctx context.Context, c bson.D) (bson.Raw, error) {
-		return pbmCommand(ctx, client.Database("admin"), c)
+	return awaitPBMPITRDrain(ctx, pbmPITRDrainInterval, func(ctx context.Context) (PBMPITRDrainObservation, error) {
+		return observePBMPITRDrain(ctx, id, desired, paused, backup, func(ctx context.Context, c bson.D) (bson.Raw, error) {
+			return pbmCommand(ctx, client.Database("admin"), c)
+		})
 	})
+}
+
+const pbmPITRDrainInterval = 5 * time.Second
+
+// awaitPBMPITRDrain repeats one complete read-only observation until it passes.
+// Each pass is judged alone; nothing carries over from a refused pass.
+func awaitPBMPITRDrain(ctx context.Context, interval time.Duration, observe func(context.Context) (PBMPITRDrainObservation, error)) (PBMPITRDrainObservation, error) {
+	for {
+		if ctx.Err() != nil {
+			return PBMPITRDrainObservation{}, errStorageObservation
+		}
+		if observed, err := observe(ctx); err == nil && ctx.Err() == nil {
+			return observed, nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return PBMPITRDrainObservation{}, errStorageObservation
+		case <-timer.C:
+		}
+	}
 }
 
 func observePBMPITRDrain(ctx context.Context, id Identity, desired host.PBMStorageConfiguration, paused PBMPITRMaintenanceState, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (PBMPITRDrainObservation, error) {

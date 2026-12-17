@@ -100,7 +100,10 @@ func TestCurrentMaintenanceRouteMatchesScheduledBackupAndPausedPITR(t *testing.T
 			case "backup size":
 				inputCopy.Completed.Size++
 			case "backup completion":
-				inputCopy.Completed.CompletedAt = inputCopy.Completed.CompletedAt.Add(time.Second)
+				// The host's completion may follow the metadata object's, never precede it.
+				earlier := inputCopy.Completed.CompletedAt.Add(-time.Second)
+				inputCopy.Completed.CompletedAt, inputCopy.Window.Backup.CompletedAt, inputCopy.Bridge.Backup.CompletedAt = earlier, earlier, earlier
+				receiptCopy.InputSHA256 = inputCopy.SHA256()
 			case "window end":
 				inputCopy.Window.End.Increment++
 			case "window bytes":
@@ -162,6 +165,22 @@ func TestCurrentMaintenanceRouteMatchesScheduledBackupAndPausedPITR(t *testing.T
 				t.Fatal("inconsistent backup/PITR route accepted", fault, got)
 			}
 		})
+	}
+}
+
+// Live attempt 161: PBM wrote the metadata object (last_transition_ts 00:25:12)
+// one second before pbmBackups recorded the backup done (00:25:13).
+func TestCurrentMaintenanceRouteAcceptsMetadataWrittenBeforeHostCompletion(t *testing.T) {
+	snapshot, target, metadata, input, receipt, config, replica, member, now := currentMaintenanceRouteFixture(t)
+	later := input.Completed.CompletedAt.Add(time.Second)
+	input.Completed.CompletedAt, input.Window.Backup.CompletedAt, input.Bridge.Backup.CompletedAt = later, later, later
+	receipt.InputSHA256 = input.SHA256()
+	if !later.Before(input.Completed.ObservedAt) || !receipt.Matches(input, now) {
+		t.Fatal("fixture: the later host completion must still precede its observation")
+	}
+	route, err := selectCurrentMaintenanceRoute(snapshot, target, metadata, input, receipt, config, replica, member, now, now)
+	if err != nil || route.Home.Base != input.Completed.LastWrite || len(route.Home.Files) != 4 {
+		t.Fatal("metadata object written before the host's completion was refused", route, err)
 	}
 }
 

@@ -75,13 +75,17 @@ func selectCurrentMaintenanceRoute(snapshot growthStorageSnapshot, target growth
 		return fail(4)
 	}
 	parsed, err := parseRetentionMetadata(metadata, growthMetadataObject(metadataObject), target.Bucket, prefix, replica, member, now)
-	if err != nil || parsed.Name != backup.Name || parsed.CompletedAt != backup.CompletedAt ||
+	// PBM writes the metadata object before it records the backup done in
+	// pbmBackups, so the object's completion second may precede the host's
+	// (live attempt 161: object 00:25:12, pbmBackups 00:25:13). It must lie
+	// within the host-observed backup; identity and coverage stay exact.
+	if err != nil || parsed.Name != backup.Name || parsed.CompletedAt.Before(backup.StartedAt) || parsed.CompletedAt.After(backup.CompletedAt) ||
 		parsed.RestoreTime.Unix() != int64(backup.LastWrite.Seconds) || parsed.RestoreIncrement != backup.LastWrite.Increment {
 		return fail(5)
 	}
 	var m retentionPBMMetadata
 	if decodeVersionJSON(metadata, &m) != nil || m.OPID != backup.OperationID || m.Size != backup.Size ||
-		m.Start != backup.StartedAt.Unix() || m.Completed != backup.CompletedAt.Unix() ||
+		m.Start != backup.StartedAt.Unix() ||
 		m.First != (retentionPBMTime{backup.FirstWrite.Seconds, backup.FirstWrite.Increment}) ||
 		m.Last != (retentionPBMTime{backup.LastWrite.Seconds, backup.LastWrite.Increment}) {
 		return fail(6)

@@ -20,6 +20,7 @@ import (
 	"cloud.google.com/go/iam/apiv2/iampb"
 	"github.com/googleapis/gax-go/v2"
 	"github.com/thelostorbital/ctrldb/internal/runner"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 )
 
@@ -86,13 +87,46 @@ func (r *googleIdentityReader) backupDenyPolicyWithCredentials(ctx context.Conte
 		return nil, errBackupDeny
 	}
 	defer func() { _ = api.Close() }()
-	policy, err := api.GetPolicy(ctx, &iampb.GetPolicyRequest{Name: target.name()}, gax.WithRetry(func() gax.Retryer { return nil }))
-	if err != nil || policy == nil || ctx.Err() != nil || len(transport.raw) == 0 {
-		return nil, errBackupDeny
+	// A quota answer (429) is resent with googleContextIAMRetry's bounded
+	// backoff, like the IAM context reads. Live attempt 165 (17 Dec 2026)
+	// stopped a VM restart before any host or VM change when one of these reads
+	// was answered 429 while the restart's admission ran its parallel checks.
+	var retry googleContextIAMRetry
+	for {
+		transport.raw = nil
+		policy, err := api.GetPolicy(ctx, &iampb.GetPolicyRequest{Name: target.name()}, gax.WithRetry(func() gax.Retryer { return nil }))
+		if err == nil && policy != nil && ctx.Err() == nil && len(transport.raw) > 0 {
+			// Return original JSON, never a protobuf reconstruction. The existing caller
+			// checks the exact UID, desired template, timestamps, etag and canonical hash.
+			return transport.raw, nil
+		}
+		if err == nil || ctx.Err() != nil || !googleBackupDenyQuota(err) {
+			return nil, errBackupDeny
+		}
+		delay, ok := retry.delay(err)
+		if !ok || backupDenyQuotaWait(ctx, delay) != nil {
+			return nil, errBackupDeny
+		}
 	}
-	// Return original JSON, never a protobuf reconstruction. The existing caller
-	// checks the exact UID, desired template, timestamps, etag and canonical hash.
-	return transport.raw, nil
+}
+
+// googleBackupDenyQuota reports a definite quota refusal; every other failure
+// (including a client timeout) keeps its single attempt.
+func googleBackupDenyQuota(err error) bool {
+	var apiError *googleapi.Error
+	return errors.As(err, &apiError) && apiError.Code == http.StatusTooManyRequests
+}
+
+// backupDenyQuotaWait waits out one quota backoff; tests replace it.
+var backupDenyQuotaWait = func(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 type googleBackupDenyHTTP struct {

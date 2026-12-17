@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -71,7 +72,7 @@ func TestGoogleBackupDenyRejectsFailuresWithoutRetry(t *testing.T) {
 			t.Fatal("invalid policy accepted")
 		}
 	}
-	for _, code := range []int{302, 401, 403, 404, 429, 503} {
+	for _, code := range []int{302, 401, 403, 404, 503} {
 		r, calls := googleDenyFixture(t, `{"error":{"message":"sensitive"}}`, code)
 		got, err := r.backupDenyPolicy(context.Background(), googleDenyTarget())
 		if err == nil || len(got) != 0 || *calls != 1 || strings.Contains(err.Error(), "sensitive") {
@@ -238,5 +239,59 @@ func TestGoogleBackupDenyCallerNeverFallsBack(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(commandLog(t, sdk), "\n"), "iam policies get ") {
 		t.Fatal("legacy fallback dispatched")
+	}
+}
+
+// Live attempt 165 (17 Dec 2026): one backup deny read answered 429 stopped a
+// VM restart before any change. A quota answer is resent with bounded backoff
+// (honouring Retry-After); a persistent quota answer still refuses, without
+// leaking the provider text.
+func TestGoogleBackupDenyResendsQuotaAnswers(t *testing.T) {
+	good := `{"name":"` + googleDenyTarget().name() + `","kind":"DenyPolicy"}`
+	for name, c := range map[string]struct {
+		quota int
+		after string
+		ok    bool
+		calls int
+		waits []time.Duration
+	}{
+		"one quota answer":     {1, "", true, 2, []time.Duration{time.Second}},
+		"retry-after honoured": {1, "3", true, 2, []time.Duration{3 * time.Second}},
+		"quota persists":       {100, "", false, 6, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}},
+		"retry-after too long": {1, "32", false, 1, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+			base := r.base
+			calls := 0
+			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if !strings.HasPrefix(req.URL.Path, "/v2/") {
+					return base.RoundTrip(req)
+				}
+				calls++
+				if req.Method != "GET" || req.URL.EscapedPath() != "/v2/"+strings.ReplaceAll(googleDenyTarget().name(), "%", "%25") {
+					t.Fatal("unbound policy read")
+				}
+				if calls <= c.quota {
+					header := make(http.Header)
+					if c.after != "" {
+						header.Set("Retry-After", c.after)
+					}
+					return &http.Response{StatusCode: 429, Header: header, Body: io.NopCloser(strings.NewReader(`{"error":{"code":429,"message":"sensitive"}}`)), Request: req}, nil
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(good)), Request: req}, nil
+			})
+			var waits []time.Duration
+			saved := backupDenyQuotaWait
+			backupDenyQuotaWait = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+			defer func() { backupDenyQuotaWait = saved }()
+			got, err := r.backupDenyPolicy(context.Background(), googleDenyTarget())
+			if calls != c.calls || !slices.Equal(waits, c.waits) {
+				t.Fatal("attempts", calls, waits)
+			}
+			if c.ok != (err == nil) || (c.ok && string(got) != good) || (err != nil && strings.Contains(err.Error(), "sensitive")) {
+				t.Fatal("outcome", err)
+			}
+		})
 	}
 }

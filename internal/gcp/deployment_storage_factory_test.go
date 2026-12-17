@@ -33,9 +33,11 @@ type storageFactorySDKState struct {
 	Teardown          *teardownSDKFixture
 	FailedClose       *teardownSDKFixture
 	// RestoreRelease admits a restore rehearsal's release of its own lock.
-	RestoreRelease                 *teardownSDKFixture
-	MaintenancePower               *maintenancePowerSDKFixture
-	MaintenanceDirectory           string
+	RestoreRelease       *teardownSDKFixture
+	MaintenancePower     *maintenancePowerSDKFixture
+	MaintenanceDirectory string
+	// MaintenanceDRJob is the DR transfer job a restart's catch-up runs once.
+	MaintenanceDRJob               string
 	MaintenanceCredentials         bool
 	MaintenanceCertificateKeys     []string
 	InspectionDirectory            string

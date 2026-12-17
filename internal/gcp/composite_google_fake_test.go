@@ -337,6 +337,17 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			}
 		}
 	}
+	if r.URL.Host == "storagetransfer.googleapis.com" {
+		state, err := readStorageFactoryState(f.path)
+		if err == nil && state.MaintenanceDRJob != "" {
+			if status, body, ok := maintenanceDRCatchUpFake(r, state.MaintenanceDRJob); ok {
+				f.mu.Lock()
+				f.calls[r.Method+" storagetransfer.googleapis.com DR catch-up"]++
+				f.mu.Unlock()
+				return respond(status, body)
+			}
+		}
+	}
 	if drTransferRoute(r) {
 		state, err := readStorageFactoryState(f.path)
 		if err == nil && state.SDK != "" && state.Completion != nil {
@@ -694,4 +705,20 @@ func withIdentityReuse(t *testing.T) {
 	t.Helper()
 	saved := identityReuseDisabled.Swap(false)
 	t.Cleanup(func() { identityReuseDisabled.Store(saved) })
+}
+
+// maintenanceDRCatchUpFake serves a restart's DR catch-up: the enabled job
+// with no earlier run, its single run, and that run finished.
+func maintenanceDRCatchUpFake(r *http.Request, job string) (int, any, bool) {
+	const operation = "transferOperations/transferJobs-maintenance-catch-up"
+	path := r.URL.EscapedPath()
+	switch {
+	case r.Method == http.MethodGet && path == "/v1/"+job:
+		return 200, map[string]any{"name": job, "status": "ENABLED"}, true
+	case r.Method == http.MethodPost && path == "/v1/"+job+":run":
+		return 200, map[string]any{"name": operation}, true
+	case r.Method == http.MethodGet && path == "/v1/"+operation:
+		return 200, map[string]any{"name": operation, "done": true, "metadata": map[string]any{"status": "SUCCESS", "transferJobName": job, "counters": map[string]any{}}}, true
+	}
+	return 0, nil, false
 }

@@ -219,6 +219,21 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 		t.Fatal("maintenance provider state", err)
 	}
 	state.RealClock = true
+	// The apply's DR transfer record names the job a restart's catch-up runs.
+	transfer, ok := b.source.drTransfer()
+	if !ok {
+		job := "transferJobs/ctrldb-maintenance-sdk-dr"
+		jobBody := json.RawMessage(`{"name":"` + job + `"}`)
+		record := filepath.Join(b.source.directory.Path(), "deployment-storage-admission-"+b.source.completion.OperationID+".dr-transfer-created.json")
+		if err := os.WriteFile(record, growthSourceJSON(t, DeploymentDRTransfer{Schema: "DeploymentDRTransferV2", Job: job,
+			Agent: "project-1@storage-transfer-service.iam.gserviceaccount.com", JobSHA256: backupHash(jobBody), JobBody: jobBody, FirstRun: now}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if transfer, ok = b.source.drTransfer(); !ok {
+			t.Fatal("DR transfer record unreadable")
+		}
+	}
+	state.MaintenanceDRJob = transfer.Job
 	state.MaintenanceCredentials = credentialLifecycle
 	if lifecycle {
 		state.MaintenanceDirectory = b.source.directory.Path()

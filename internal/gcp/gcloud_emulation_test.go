@@ -1537,6 +1537,13 @@ func (e *gcloudEmulation) roundTrip(r *http.Request) (*http.Response, error) {
 	if status, body, ok := e.instancePower(r); ok {
 		return respond(status, body)
 	}
+	if r.URL.Host == "storagetransfer.googleapis.com" {
+		if state, ok := e.fixtureState(); ok && state.MaintenanceDRJob != "" {
+			if status, body, ok := maintenanceDRCatchUpFake(r, state.MaintenanceDRJob); ok {
+				return respond(status, body)
+			}
+		}
+	}
 	if status, body, ok := e.bucketNameInventory(r); ok {
 		return respond(status, body)
 	}

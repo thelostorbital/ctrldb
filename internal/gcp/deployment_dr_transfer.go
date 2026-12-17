@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -104,6 +105,11 @@ func (t drTransferWriteTarget) valid() bool {
 	case "job":
 		var body drTransferJob
 		return t.Name == "" && json.Unmarshal(t.Body, &body) == nil && drTransferJobName.MatchString(body.Name) && body.Status == "ENABLED" && !body.TransferSpec.Options.DeleteSource
+	case "run":
+		// One run of the recorded job (VM maintenance DR catch-up); the body
+		// names only the job's project.
+		want, err := json.Marshal(map[string]string{"projectId": t.Project})
+		return drTransferJobName.MatchString(t.Name) && err == nil && bytes.Equal(t.Body, want)
 	}
 	return false
 }

@@ -226,6 +226,20 @@ func (r *googleIdentityReader) drTransferMutation(ctx context.Context, t drTrans
 			_, err = api.TransferJobs.Create(&job).Context(ctx).Do()
 			return err
 		})
+	case "run":
+		var run storagetransfer.RunTransferJobRequest
+		if decodeReviewedBody(t.Body, &run) != nil || run.ProjectId != t.Project {
+			return nil, errGoogleComputeDelete
+		}
+		ctx = withReviewedBody(ctx, "", t.Body)
+		return r.singleDispatchWrite(ctx, identity, http.MethodPost, "storagetransfer.googleapis.com", "/v1/"+t.Name+":run", schema, "transfer", func(hc *http.Client, logger *slog.Logger) error {
+			api, err := storagetransfer.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://storagetransfer.googleapis.com/"), option.WithLogger(logger))
+			if err != nil {
+				return err
+			}
+			_, err = api.TransferJobs.Run(t.Name, &run).Context(ctx).Do()
+			return err
+		})
 	}
 	return nil, errGoogleComputeDelete
 }

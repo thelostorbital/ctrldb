@@ -232,7 +232,9 @@ func restoreObserve(ops restoreOperations, base teardownTarget, r provision.Tear
 	}
 	var resource json.RawMessage
 	for range 2 {
-		o, err := ops.read(read)
+		// The provider reads carry the operation's context, so a stopped
+		// operation ends the settle loop at its next read.
+		o, err := teardownSettleRead(context.Background(), ops.now, ops.wait, ops.read, read)
 		if err != nil {
 			return nil, errRestoreCreate
 		}

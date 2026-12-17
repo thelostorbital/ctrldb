@@ -397,3 +397,55 @@ func TestTeardownAlreadyDisabledProtectionIsVerifiedWithoutMutation(t *testing.T
 		t.Fatal(got, err, m.log)
 	}
 }
+
+// A just-created account is listed before IAM answers a read of it by ID (live
+// attempt 162). The first read waits for it; a listed account is never taken
+// as absent, and one that never becomes readable stops the teardown.
+func TestTeardownWaitsForListedAccountToBecomeReadable(t *testing.T) {
+	for name, refusals := range map[string]int{"settles": 3, "never readable": 1000} {
+		t.Run(name, func(t *testing.T) {
+			m, review := tdFixture()
+			ops := m.ops()
+			base, accountReads := ops.read, 0
+			ops.read = func(target teardownTarget) (teardownObservation, error) {
+				if target.Kind == "service-account" {
+					if accountReads++; accountReads <= refusals {
+						return teardownObservation{}, errTeardownAccountListed
+					}
+				}
+				return base(target)
+			}
+			_, err := runTeardown(context.Background(), ops, review)
+			removed := strings.Contains(strings.Join(m.log, ","), "remove:host-identity")
+			if refusals == 3 {
+				if err != nil || !removed || accountReads < 4 {
+					t.Fatal(err, removed, accountReads, m.log)
+				}
+				return
+			}
+			if !errors.Is(err, errTeardown) || removed || accountReads > int(teardownAccountSettleT/teardownPoll)+1 {
+				t.Fatal(err, removed, accountReads)
+			}
+		})
+	}
+}
+
+func TestTeardownSettleReadIsBoundedWithoutClockProgress(t *testing.T) {
+	now := time.Date(2026, 12, 17, 5, 47, 0, 0, time.UTC)
+	reads, waits := 0, 0
+	_, err := teardownSettleRead(context.Background(), func() time.Time { return now }, func(context.Context, time.Duration) error { waits++; return nil }, func(teardownTarget) (teardownObservation, error) {
+		reads++
+		return teardownObservation{}, errTeardownAccountListed
+	}, teardownTarget{})
+	if !errors.Is(err, errTeardownAccountListed) || reads != int(teardownAccountSettleT/teardownPoll)+1 || waits != reads-1 {
+		t.Fatal(err, reads, waits)
+	}
+	reads = 0
+	_, err = teardownSettleRead(context.Background(), func() time.Time { return now }, func(context.Context, time.Duration) error { return nil }, func(teardownTarget) (teardownObservation, error) {
+		reads++
+		return teardownObservation{}, errTeardown
+	}, teardownTarget{})
+	if !errors.Is(err, errTeardown) || reads != 1 {
+		t.Fatal("other errors are not repeated", err, reads)
+	}
+}

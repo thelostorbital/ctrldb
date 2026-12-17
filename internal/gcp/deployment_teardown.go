@@ -256,6 +256,34 @@ func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c t
 // but never removed. Its outcome is "emptied-retained".
 const teardownBucketContents = "bucket-contents"
 
+// teardownAccountSettleT bounds the re-reads of an account that IAM refuses
+// to read by ID while the project list already shows it.
+const teardownAccountSettleT = 2 * time.Minute
+
+// teardownSettleRead repeats only a read refused while the account is still
+// listed (errTeardownAccountListed), every teardownPoll until
+// teardownAccountSettleT has passed. A just-created account is listed before
+// IAM answers a read of it by ID: live attempt 162 (17 Dec 2026) created its
+// restore account at 05:47:27, and both the creation readback and the
+// cleanup's first read were refused while the account was listed. A listed
+// account is never taken as absent; any answer or other error is returned as
+// it is.
+func teardownSettleRead(ctx context.Context, now func() time.Time, wait func(context.Context, time.Duration) error, read func(teardownTarget) (teardownObservation, error), target teardownTarget) (teardownObservation, error) {
+	o, err := read(target)
+	if !errors.Is(err, errTeardownAccountListed) || now == nil || wait == nil {
+		return o, err
+	}
+	// The attempt count also bounds the loop when the clock does not advance.
+	deadline := now().Add(teardownAccountSettleT)
+	for i := 0; i < int(teardownAccountSettleT/teardownPoll) && errors.Is(err, errTeardownAccountListed) && now().Add(teardownPoll).Before(deadline); i++ {
+		if wait(ctx, teardownPoll) != nil {
+			return o, err
+		}
+		o, err = read(target)
+	}
+	return o, err
+}
+
 func teardownResource(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource, resources []provision.TeardownResource) (string, error) {
 	retain := r.Kind == teardownBucketContents
 	if retain {
@@ -268,7 +296,13 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 	// observe names its refusal: the provider read, the attached disks or
 	// the recorded identity.
 	observe := func(stage string) (teardownCurrent, error) {
-		o, err := ops.read(read)
+		var o teardownObservation
+		var err error
+		if stage == "absence" {
+			o, err = ops.read(read)
+		} else {
+			o, err = teardownSettleRead(ctx, ops.now, ops.wait, ops.read, read)
+		}
 		if err != nil && stage == "absence" && errors.Is(err, errTeardownAccountListed) {
 			// The account list lags a deletion: not yet absent, keep waiting.
 			return teardownCurrent{present: true}, nil

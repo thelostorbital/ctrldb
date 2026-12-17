@@ -472,3 +472,34 @@ func TestRestoreTargetMarksAnUnidentifiedCreationUncertain(t *testing.T) {
 		t.Fatal("identified creations marked uncertain", err, uncertain)
 	}
 }
+
+// Live attempt 162: IAM refused the by-ID readback of the new restore account
+// while the project list showed it. The readback waits for the account; one
+// that never becomes readable stops creation with the account inventoried.
+func TestRestoreIdentityReadbackWaitsForListedAccount(t *testing.T) {
+	for name, refusals := range map[string]int{"settles": 2, "never readable": 1000} {
+		t.Run(name, func(t *testing.T) {
+			p, in := restoreCreateFixture(t)
+			ops := p.ops()
+			base, accountReads := ops.read, 0
+			ops.read = func(target teardownTarget) (teardownObservation, error) {
+				if target.Kind == "service-account" {
+					if accountReads++; accountReads <= refusals {
+						return teardownObservation{}, errTeardownAccountListed
+					}
+				}
+				return base(target)
+			}
+			state, err := createRestoreTarget(context.Background(), ops, in)
+			if refusals == 2 {
+				if err != nil || state.ServiceAccount != in.account || p.creates[0] != "restore-identity" || len(slices.DeleteFunc(slices.Clone(p.creates), func(s string) bool { return s != "restore-identity" })) != 1 {
+					t.Fatal(err, state.ServiceAccount, p.creates)
+				}
+				return
+			}
+			if !errors.Is(err, errRestoreCreate) || !strings.Contains(err.Error(), "restore-identity") || len(p.creates) != 1 || len(state.Inventory) != 1 || state.Inventory[0].Step != "restore-identity" || accountReads > int(teardownAccountSettleT/teardownPoll)+1 {
+				t.Fatal(err, p.creates, state.Inventory, accountReads)
+			}
+		})
+	}
+}

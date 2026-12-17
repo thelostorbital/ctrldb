@@ -222,6 +222,13 @@ func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
 				if err != nil || state != "absent" || removes != 0 || calls != 2 {
 					t.Fatal("absence changed", state, err, calls)
 				}
+			case "denied":
+				// A refused read of a listed account is re-read for
+				// teardownAccountSettleT (live attempt 162), never taken as
+				// absent and never deleted.
+				if err == nil || removes != 0 || len(model.records) != 0 || calls < 2 || calls > int(teardownAccountSettleT/teardownPoll)+1 {
+					t.Fatal("listed refused account admitted or not re-read", state, err, calls)
+				}
 			default:
 				if err == nil || removes != 0 || len(model.records) != 0 || calls != 1 {
 					t.Fatal("unsafe deletion admitted", state, err, calls)

@@ -93,10 +93,13 @@ func TestDiskGrowthRetainedStorageBracketsAllBucketsAndEnforcesForecastFloors(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	controlBucket := ""
+	controlBucket, homeBucket := "", ""
 	for _, p := range profiles {
-		if p.ResourceID == "control" {
+		switch p.ResourceID {
+		case "control":
 			controlBucket = p.Name
+		case "backup":
+			homeBucket = p.Name
 		}
 	}
 	for _, p := range profiles {
@@ -182,6 +185,21 @@ func TestDiskGrowthRetainedStorageBracketsAllBucketsAndEnforcesForecastFloors(t 
 				// The second inventory sees one more lock generation: the owner's
 				// renewal (accepted), a foreign lock-named object, or the lock
 				// name in a bucket other than control (both refused).
+				// Live attempt 169: a fifteen-minute PITR chunk landed in the home
+				// bucket between its two inventories (accepted); an object outside
+				// pbmPitr/ or a changed earlier object is still refused.
+				if reads > 4 && target.Bucket == homeBucket && (fault == "new PITR chunk" || fault == "new non-PITR object" || fault == "deleted PITR chunk") {
+					chunk := s.Objects[0]
+					chunk.Name, chunk.Size = "r1/pbmPitr/rs0/20261218/20261218170536-1.20261218172036-1.oplog.s2", "5"
+					switch fault {
+					case "new non-PITR object":
+						chunk.Name = "r1/other/object"
+					case "deleted PITR chunk":
+						chunk.TimeDeleted = now.Format(time.RFC3339Nano)
+					}
+					s.Objects = append(s.Objects, chunk)
+					return s, nil
+				}
 				if reads > 4 {
 					renewal := s.Objects[0]
 					renewal.Name, renewal.Size = lock.String(), "7"
@@ -215,9 +233,25 @@ func TestDiskGrowthRetainedStorageBracketsAllBucketsAndEnforcesForecastFloors(t 
 		}
 		return result, err
 	}
-	for _, fault := range []string{"none", "missing target", "duplicate target", "wrong account", "cancel before", "identity before", "identity after", "read error", "partial", "replacement", "object drift", "bucket drift", "expire", "clock reversal", "cancel during", "source changed", "own lock renewed", "foreign lock drift", "lock outside control"} {
+	for _, fault := range []string{"none", "missing target", "duplicate target", "wrong account", "cancel before", "identity before", "identity after", "read error", "partial", "replacement", "object drift", "bucket drift", "expire", "clock reversal", "cancel during", "source changed", "own lock renewed", "foreign lock drift", "lock outside control", "new PITR chunk", "new non-PITR object", "deleted PITR chunk"} {
 		t.Run(fault, func(t *testing.T) {
 			result, err := run(t, fault)
+			if fault == "new PITR chunk" {
+				base, baseErr := run(t, "none")
+				if err != nil || baseErr != nil || len(result.buckets) != 4 {
+					t.Fatal("PITR chunk written between inventories refused", err, baseErr)
+				}
+				for i, b := range result.buckets {
+					want := base.buckets[i].Standard.Live
+					if b.Profile.ResourceID == "backup" {
+						want += 5
+					}
+					if b.Standard.Live != want {
+						t.Fatal("new PITR chunk not counted from the later inventory", b.Profile.ResourceID, b.Standard.Live, want)
+					}
+				}
+				return
+			}
 			if fault == "own lock renewed" {
 				base, baseErr := run(t, "none")
 				if err != nil || baseErr != nil || len(result.buckets) != 4 {

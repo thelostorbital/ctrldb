@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -133,15 +134,30 @@ type growthRetainedReads struct {
 // held owner renews that one object while it keeps ownership, so a renewal
 // between the two reads is expected. Every other object, generation and the
 // bucket itself must still match exactly.
+//
+// The home and DR backup buckets may likewise gain new live PITR chunks: the
+// running database uploads one every fifteen minutes, and live attempt 169
+// saw one land between the two reads of the home bucket. Only a new object
+// name under a pbmPitr/ path qualifies; every earlier object must be unchanged.
 func sameRetainedStorage(before, after retentionStorage, resourceID, lock string) bool {
-	if resourceID != "control" {
+	switch resourceID {
+	case "control":
+		withoutLock := func(s retentionStorage) retentionStorage {
+			s.Objects = slices.DeleteFunc(slices.Clone(s.Objects), func(o retentionObject) bool { return o.Name == lock })
+			return s
+		}
+		return sameRetentionStorage(withoutLock(before), withoutLock(after))
+	case "backup", "dr-backup":
+		earlier := map[string]bool{}
+		for _, o := range before.Objects {
+			earlier[o.Name] = true
+		}
+		after.Objects = slices.DeleteFunc(slices.Clone(after.Objects), func(o retentionObject) bool {
+			return !earlier[o.Name] && o.live() && strings.Contains(o.Name, "/pbmPitr/") && !strings.HasPrefix(o.Name, "/")
+		})
 		return sameRetentionStorage(before, after)
 	}
-	withoutLock := func(s retentionStorage) retentionStorage {
-		s.Objects = slices.DeleteFunc(slices.Clone(s.Objects), func(o retentionObject) bool { return o.Name == lock })
-		return s
-	}
-	return sameRetentionStorage(withoutLock(before), withoutLock(after))
+	return sameRetentionStorage(before, after)
 }
 
 func observeGrowthRetained(ctx context.Context, source *diskGrowthSource, targets []growthRetainedTarget, clock func() time.Time, ttl time.Duration, read growthRetainedReads) (diskGrowthRetained, error) {

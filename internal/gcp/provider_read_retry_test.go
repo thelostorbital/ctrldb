@@ -273,3 +273,66 @@ func TestProviderReadRetryResendsHungReads(t *testing.T) {
 		}
 	})
 }
+
+type connectTimeoutError struct{}
+
+func (connectTimeoutError) Error() string   { return "net/http: TLS handshake timeout" }
+func (connectTimeoutError) Timeout() bool   { return true }
+func (connectTimeoutError) Temporary() bool { return true }
+
+// connectTimeoutTransport fails the first `failures` attempts with a
+// connection timeout, then answers 200.
+type connectTimeoutTransport struct {
+	failures, calls int
+	methods         []string
+}
+
+func (s *connectTimeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.calls++
+	s.methods = append(s.methods, req.Method)
+	if s.calls <= s.failures {
+		return nil, connectTimeoutError{}
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Request: req}, nil
+}
+
+// Live attempt 168: one userinfo read spent the whole TLS handshake limit and
+// stopped the restore. A read whose connection timed out is resent; a
+// mutation keeps its single attempt; a read that keeps timing out stops after
+// three attempts with the timeout.
+func TestProviderReadRetryResendsConnectTimeouts(t *testing.T) {
+	get := func() *http.Request {
+		req, _ := http.NewRequest(http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+		return req
+	}
+	t.Run("timed out then answered", func(t *testing.T) {
+		base := &connectTimeoutTransport{failures: 1}
+		var waits []time.Duration
+		response, err := providerReadRetry{base: base, sleep: func(d time.Duration) { waits = append(waits, d) }}.RoundTrip(get())
+		if err != nil || response == nil || response.StatusCode != 200 || base.calls != 2 || len(waits) != 1 || waits[0] != time.Second {
+			t.Fatal("connect timeout was not resent once", base.calls, waits, err)
+		}
+		_ = response.Body.Close()
+	})
+	t.Run("always timing out", func(t *testing.T) {
+		base := &connectTimeoutTransport{failures: 100}
+		response, err := providerReadRetry{base: base, sleep: func(time.Duration) {}}.RoundTrip(get())
+		var timeout connectTimeoutError
+		if !errors.As(err, &timeout) || response != nil || base.calls != 3 {
+			t.Fatal("connect timeouts were not bounded to three attempts", base.calls, err)
+		}
+	})
+	t.Run("mutation not resent", func(t *testing.T) {
+		base := &connectTimeoutTransport{failures: 1}
+		req, _ := http.NewRequest(http.MethodDelete, "https://iam.googleapis.com/v1/projects/-/serviceAccounts/1", nil)
+		response, err := providerReadRetry{base: base, sleep: func(time.Duration) {}}.RoundTrip(req)
+		if err == nil || response != nil || base.calls != 1 {
+			t.Fatal("mutation resent after a connect timeout", base.calls, err)
+		}
+	})
+	t.Run("caller deadline is not a connect timeout", func(t *testing.T) {
+		if providerReadConnectTimeout(context.DeadlineExceeded) || providerReadConnectTimeout(errors.New("other")) || !providerReadConnectTimeout(connectTimeoutError{}) {
+			t.Fatal("connect timeout classification")
+		}
+	})
+}

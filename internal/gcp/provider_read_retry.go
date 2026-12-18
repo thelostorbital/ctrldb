@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"time"
@@ -23,7 +24,8 @@ import (
 // permit from the shared per-project Troubleshooter pacer, so retries count
 // against the same quota window as first attempts. A read attempt that receives
 // no response headers within providerReadHeaderLimit is abandoned and resent the
-// same way. Every other method, status and error is returned from the single
+// same way, as is a read whose connection timed out before it was sent (dial
+// or TLS handshake). Every other method, status and error is returned from the single
 // attempt unchanged: mutations are never resent. Live attempt 117 (10 Dec 2026) stopped when one identity read during
 // an ownership renewal returned 500 after 12 s; live attempt 126 (11 Dec 2026)
 // stopped when one of 287 Troubleshooter calls returned 503 after 4.3 s.
@@ -90,6 +92,16 @@ func providerReadPOST(req *http.Request) bool {
 	return false
 }
 
+// providerReadConnectTimeout reports a transport timeout that ended the
+// attempt before any response: the dialer's connect timeout or the client's
+// TLS handshake timeout. Live attempt 168 (18 Dec 2026) stopped its restore
+// when one userinfo read spent the whole 10 s TLS handshake limit; nothing
+// answered, so a read is resent like one that received no headers.
+func providerReadConnectTimeout(err error) bool {
+	var timeout net.Error
+	return errors.As(err, &timeout) && timeout.Timeout() && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
+}
+
 func (t providerReadRetry) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req == nil {
 		return t.base.RoundTrip(req)
@@ -135,7 +147,9 @@ func (t providerReadRetry) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 		if err != nil || response == nil || response.Body == nil {
 			cancel()
-			return response, err, false
+			// A connection that timed out before the request went out (dial
+			// or TLS handshake) is resent like a hung read.
+			return response, err, err != nil && req.Context().Err() == nil && providerReadConnectTimeout(err)
 		}
 		response.Body = &providerReadBody{ReadCloser: response.Body, cancel: cancel}
 		return response, nil, false

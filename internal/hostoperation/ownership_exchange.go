@@ -324,6 +324,12 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 		select {
 		case <-ctx.Done():
 			stage = ownershipCancellationStage(ctx, "refresh")
+			// Close now, not only from the AfterFunc goroutine: when this
+			// refresh's own deadline ended it, the session must record that
+			// the controller closed the stream before the caller's deferred
+			// cancel records a plain cancellation (GitHub race run, bed0277).
+			// A parent or stream-read end has already recorded its cause.
+			_ = c.stream.Close()
 			// The reader enqueues every frame before it cancels on end of
 			// stream, so an acknowledgement sent just before a disconnect is
 			// already here. Preserve it as evidence; the refresh still fails

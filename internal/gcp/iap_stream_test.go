@@ -197,9 +197,11 @@ func TestIAPStreamCancellationExpiryFailureAndOverflow(t *testing.T) {
 			waitIAP(t, s, true)
 			// How the tunnel ended is recorded without its diagnostic bytes. After
 			// CtrlDB cancels, the helper may exit on stdin EOF before the kill,
-			// so only "stopped" is fixed there, not the exit code.
-			want := map[string]string{"cancel": "stopped code=", "close": "stopped code=", "expire": "stopped code=-1 stderr-bytes=0 ", "fail": "exited code=7 stderr-bytes=22 ", "stderr": "stopped code=-1 stderr-bytes="}[mode]
-			if got := s.exitSummary(); !strings.HasPrefix(got, want) || strings.Contains(got, "SYNTHETIC") {
+			// so only "stopped" is fixed there, not the exit code. Expiry stops
+			// the helper the same way (GitHub macOS run on 3c24532 saw code=0).
+			want := map[string]string{"cancel": "stopped code=", "close": "stopped code=", "expire": "stopped code=", "fail": "exited code=7 stderr-bytes=22 ", "stderr": "stopped code=-1 stderr-bytes="}[mode]
+			got := s.exitSummary()
+			if !strings.HasPrefix(got, want) || strings.Contains(got, "SYNTHETIC") || mode == "expire" && !strings.Contains(got, " stderr-bytes=0 ") {
 				t.Fatalf("exit summary %q want prefix %q", got, want)
 			}
 		})

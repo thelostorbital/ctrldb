@@ -122,10 +122,13 @@ func TestPricingCatalogRereadsInconsistentCatalog(t *testing.T) {
 			}
 		})
 	}
-	// No repeat that would outlast the observation window.
+	// No repeat that would outlast the observation window. The window is also
+	// each page's real request timeout, so it must leave a slow runner time
+	// for the first read (GitHub macOS and race runs, bed0277, failed at 1 ms).
+	pricingCatalogRereadWait = time.Minute
 	client, dispatched := pricingPagesFixture(t, pricingPagesBody(`{"skus":[`+sku("1111-2222-3333")+`,`+sku("1111-2222-3333")+`]}`))
 	now := client.clock()
-	if _, _, err := client.readPricingCatalog(context.Background(), runner.Request{}, pricingBridgeTarget(), now, now.Add(pricingCatalogRereadWait)); err == nil || dispatched.Load() != 1 {
+	if _, _, err := client.readPricingCatalog(context.Background(), runner.Request{}, pricingBridgeTarget(), now, now.Add(30*time.Second)); err == nil || dispatched.Load() != 1 {
 		t.Fatal("reread past the observation window", dispatched.Load())
 	}
 }

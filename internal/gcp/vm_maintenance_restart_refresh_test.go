@@ -150,3 +150,60 @@ func TestRestartPreparationRefreshRespectsApprovalLimit(t *testing.T) {
 		})
 	}
 }
+
+// Live attempt 170: a renewal between the provider check and stop-services
+// outlasted the check. Before a stop stage the request is renewed only when it
+// cannot cover the stop chain, even inside the general renewal margin.
+func TestRestartStopRenewsOnlyWhenRequestCannotCoverStopChain(t *testing.T) {
+	f := newMaintenanceSessionFixture(t, "restart")
+	_ = f.manager.Stop(context.Background())
+	review := f.h.review
+	review.OperationID = "op-0000000000001470"
+	h, err := readOriginalVMMaintenanceHistory(f.h.basis.source.directory, growthSourceJSON(t, review), f.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h = h
+	f.approval, f.manager, f.owner = maintenanceSessionOwner(t, h, f.clock)
+	var received atomic.Int32
+	var failure string
+	var skipped, renewedShort bool
+	reads := maintenanceControllerReads{
+		admission: func(context.Context) ([]byte, error) {
+			return json.Marshal(struct {
+				Schema, ApprovalSHA256, ReviewSHA256, ServiceEvidenceSHA256 string
+				ValidUntil                                                  time.Time
+			}{"OriginalVMMaintenanceAdmissionV1", f.approval.Scope().EnvelopeSHA256, f.h.digest, f.h.review.ServiceEvidenceSHA256, f.clock().Add(time.Minute)})
+		},
+		during: func(ctx context.Context, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+			return duringOriginalVMMaintenanceSession(ctx, f.h, f.access, public, signed, f.clock,
+				f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
+		},
+	}
+	_, err = duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
+		func(s *maintenanceControllerSession) error {
+			if err := s.begin(s.restartDeadline()); err != nil {
+				return err
+			}
+			held, heldUntil := s.request.SHA256(), s.requestUntil
+			// Inside the general margin, yet enough for the stop chain.
+			s.requestUntil = s.last.Add(restartRequestRenewalMargin - 10*time.Second)
+			if s.requestUntil.After(heldUntil) || s.requestUntil.Sub(s.last) < restartStopChainAllowance {
+				failure = "fixture did not enter the covered window"
+				return errVMMaintenanceSession
+			}
+			if err := s.refreshRestartBeforeStop(f.owner); err != nil {
+				failure = "covered request was refused"
+				return err
+			}
+			skipped = s.request.SHA256() == held
+			// Too little left for the stop chain: the general renewal runs.
+			s.requestUntil = s.last.Add(restartStopChainAllowance - 10*time.Second)
+			err := s.refreshRestartBeforeStop(f.owner)
+			renewedShort = err != nil || s.request.SHA256() != held
+			return errors.New("checkpoint before stop")
+		})
+	if err == nil || failure != "" || !skipped || !renewedShort {
+		t.Fatal("stop-chain renewal rule", err, failure, skipped, renewedShort)
+	}
+}

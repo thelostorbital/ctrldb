@@ -210,8 +210,13 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owne
 	}); err != nil {
 		return s.refuseAt("provider check before host stop", boundaryErr)
 	}
-	if until, err = renewed("provider check exchange"); err != nil {
-		return err
+	// The provider check bounds every exchange from here to the engine stop;
+	// renew only when the held request cannot cover the stop chain.
+	if err := s.refreshRestartBeforeStop(owner); err != nil {
+		return s.refuseAt("provider check exchange > request renewal")
+	}
+	if until = s.restartDeadline(); until.IsZero() {
+		return s.refuseAt("provider check exchange > deadline")
 	}
 	if err = s.recordProviderBoundary(boundary, until); err != nil {
 		return s.refuseAt("provider check exchange")

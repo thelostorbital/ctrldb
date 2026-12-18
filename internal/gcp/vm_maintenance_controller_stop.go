@@ -26,7 +26,7 @@ func (s *maintenanceControllerSession) stopServices(until time.Time) error {
 		!s.providerBoundary.ValidAt(s.last) || !s.routeBytes.ValidAt(s.last) || !maintenanceNonzeroHash(s.providerJournalSHA256) {
 		s.failed = true
 		s.mu.Unlock()
-		return s.refuseReceiptCommand()
+		return s.refuseAt("stop services > recovery evidence not current")
 	}
 	c := s.history.basis.boot.grant.Configuration()
 	layout, err := hostlayout.New(c.StackDirectory, c.DataMount)
@@ -64,7 +64,7 @@ func (s *maintenanceControllerSession) stopEngine(until time.Time) error {
 		!s.providerBoundary.ValidAt(s.last) || !s.routeBytes.ValidAt(s.last) {
 		s.failed = true
 		s.mu.Unlock()
-		return s.refuseReceiptCommand()
+		return s.refuseAt("stop engine > recovery evidence not current")
 	}
 	c := s.history.basis.boot.grant.Configuration()
 	layout, err := hostlayout.New(c.StackDirectory, c.DataMount)

@@ -282,3 +282,48 @@ func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, 
 		previous = backupHash(body)
 	}
 }
+
+// assertMaintenanceDRCatchUpBeforeBridge requires the restart's DR catch-up to
+// finish after the drain and before the bridge command: the bridged window
+// must still be under 30 s old when the stored chunk is verified (live
+// attempt 166 refused at PITR bytes with the catch-up between them).
+func assertMaintenanceDRCatchUpBeforeBridge(t *testing.T, directory, prefix string) {
+	t.Helper()
+	var outcome struct {
+		Succeeded  bool
+		RecordedAt time.Time
+	}
+	raw, err := os.ReadFile(filepath.Join(directory, prefix+"dr-catch-up-outcome.json"))
+	if err != nil || json.Unmarshal(raw, &outcome) != nil || !outcome.Succeeded || outcome.RecordedAt.IsZero() {
+		t.Fatal("restart lacks a successful DR catch-up outcome", err)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := map[string]time.Time{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix+"command-") || !strings.HasSuffix(name, "-receipt.json") {
+			continue
+		}
+		var receipt struct {
+			Kind        string    `json:"kind"`
+			CompletedAt time.Time `json:"completedAt"`
+		}
+		raw, err := os.ReadFile(filepath.Join(directory, name))
+		if err != nil || json.Unmarshal(raw, &receipt) != nil {
+			t.Fatal("unreadable maintenance receipt", name, err)
+		}
+		if receipt.Kind == "drain-pitr" || receipt.Kind == "bridge-pitr" {
+			if _, seen := completed[receipt.Kind]; seen {
+				t.Fatal("repeated maintenance command", receipt.Kind)
+			}
+			completed[receipt.Kind] = receipt.CompletedAt
+		}
+	}
+	drained, bridged := completed["drain-pitr"], completed["bridge-pitr"]
+	if drained.IsZero() || bridged.IsZero() || outcome.RecordedAt.Before(drained) || outcome.RecordedAt.After(bridged) {
+		t.Fatal("DR catch-up is not between the drain and the bridge", drained, outcome.RecordedAt, bridged)
+	}
+}

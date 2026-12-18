@@ -138,15 +138,16 @@ func (s *diskGrowthSource) drTransfer() (DeploymentDRTransfer, bool) {
 	return record, true
 }
 
-// catchUpDRCopy runs the session's DR catch-up once, after the host bridged
-// PITR and before the stored chunk is verified. Intent, raw response and
+// catchUpDRCopy runs the session's DR catch-up once, after the host drained
+// PITR and before it bridges the window to the stored chunk (that window must
+// still be fresh when the chunk is verified). Intent, raw response and
 // outcome are journaled; the host fence stays in place on every failure.
 func (s *maintenanceControllerSession) catchUpDRCopy(c *ReadClient) error {
 	if s == nil || c == nil || c.clock == nil {
 		return errMaintenanceDRCatchUp
 	}
 	s.mu.Lock()
-	ok := s.current() && s.bridged != nil && s.pitrBytes == nil && s.journal != nil && s.history != nil && s.history.basis != nil && s.history.basis.source != nil
+	ok := s.current() && s.drained != nil && s.bridged == nil && s.journal != nil && s.history != nil && s.history.basis != nil && s.history.basis.source != nil
 	if ok {
 		_, exists := s.journal.records["dr-catch-up-intent"]
 		ok = !exists

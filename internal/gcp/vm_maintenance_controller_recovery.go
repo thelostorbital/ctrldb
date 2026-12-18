@@ -170,14 +170,7 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, owne
 	}
 	h, input := s.history, *s.bridged
 	s.mu.Unlock()
-	// The paused route reaches DR only through one more run of the hourly
-	// transfer (live attempt 163; owner decision 17 Dec 2026: copy on demand).
-	// It runs before the stored chunk is verified so the chunk receipt's
-	// lifetime covers only the reads below.
-	var catchUpErr error
-	if err := s.whileRenewing(owner, func() error { catchUpErr = s.catchUpDRCopy(c); return catchUpErr }); err != nil {
-		return s.refuseAt("DR copy catch-up", catchUpErr)
-	}
+	// The DR catch-up already ran before the bridge (prepareOriginalRestart).
 	// The stored chunk leaves at least one byte of the read budget for the route;
 	// the route then receives what the verified stored object did not use.
 	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, maxBytes-1)

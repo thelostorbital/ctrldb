@@ -91,11 +91,13 @@ func TestRestartPreparationCoordinatorStopsBeforeSignalsWithoutByteVerifier(t *t
 			escaped = s
 			return s.prepareOriginalRestart(nil, f.owner, OriginalVMMaintenanceAdmissionOptions{}, 1<<20)
 		})
-	if err == nil || len(result) != 0 || received.Load() != 4 || escaped == nil || !escaped.failed ||
+	// begin, pause and drain reach the host; without a reader the DR catch-up
+	// refuses before the bridge (it runs ahead of the bridge; live attempt 166).
+	if err == nil || len(result) != 0 || received.Load() != 3 || escaped == nil || !escaped.failed ||
 		escaped.servicesStopped != nil || escaped.engineStopped != nil || escaped.powerStopped != nil {
 		t.Fatal("preparation coordinator crossed byte-verification boundary", err, received.Load())
 	}
-	if escaped.prepareOriginalRestart(nil, f.owner, OriginalVMMaintenanceAdmissionOptions{}, 1<<20) == nil || received.Load() != 4 {
+	if escaped.prepareOriginalRestart(nil, f.owner, OriginalVMMaintenanceAdmissionOptions{}, 1<<20) == nil || received.Load() != 3 {
 		t.Fatal("failed preparation coordinator retried")
 	}
 }

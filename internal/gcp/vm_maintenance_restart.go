@@ -278,6 +278,19 @@ func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, own
 	for _, stage := range []func(time.Time) error{
 		func(until time.Time) error { _, err := s.pausePITR(until); return err },
 		func(until time.Time) error { _, err := s.drainPITR(until); return err },
+		// The paused route reaches DR only through one more run of the hourly
+		// transfer (live attempt 163; owner decision 17 Dec 2026: copy on
+		// demand). It runs after the drain and before the bridge: the bridged
+		// window must still be under 30 s old when the stored chunk is
+		// verified, and the run takes longer (live attempt 166 refused at
+		// PITR bytes with the run between them).
+		func(time.Time) error {
+			var catchUpErr error
+			if err := s.whileRenewing(owner, func() error { catchUpErr = s.catchUpDRCopy(c); return catchUpErr }); err != nil {
+				return s.refuseAt("DR copy catch-up", catchUpErr)
+			}
+			return nil
+		},
 		func(until time.Time) error { _, err := s.bridgePITR(until); return err },
 	} {
 		if err := s.refreshRestartIfNeeded(owner); err != nil {

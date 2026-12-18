@@ -463,6 +463,7 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 					if err != nil || !bytes.Equal(result, raw) {
 						t.Fatal("restart result lacks exact durable completion", err)
 					}
+					assertMaintenanceDRCatchUpBeforeBridge(t, b.source.directory.Path(), prefix)
 				}
 				if uncertainRelease {
 					if err == nil || !json.Valid(result) {

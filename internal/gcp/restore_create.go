@@ -234,7 +234,7 @@ func restoreObserve(ops restoreOperations, base teardownTarget, r provision.Tear
 	for range 2 {
 		// The provider reads carry the operation's context, so a stopped
 		// operation ends the settle loop at its next read.
-		o, err := teardownSettleRead(context.Background(), ops.now, ops.wait, ops.read, read)
+		o, err := restoreSettleRead(ops, r, read)
 		if err != nil {
 			return nil, errRestoreCreate
 		}
@@ -251,6 +251,29 @@ func restoreObserve(ops restoreOperations, base teardownTarget, r provision.Tear
 		resource = o.Resource
 	}
 	return resource, nil
+}
+
+// restoreSettleRead reads one created resource. A service account this
+// operation has just created can also read as missing (404) before IAM serves
+// it by ID (live attempt 167, 18 Dec 2026: created 08:23:00, 404 at 08:23:01,
+// readable at 08:23:03). Only for an account, a missing answer is re-read
+// every teardownPoll until teardownAccountSettleT has passed, as a listed
+// refusal already is; any present answer or error is returned as it is. An
+// account still missing after the bound stops creation as before.
+func restoreSettleRead(ops restoreOperations, r provision.TeardownResource, read teardownTarget) (teardownObservation, error) {
+	o, err := teardownSettleRead(context.Background(), ops.now, ops.wait, ops.read, read)
+	if r.Kind != "service-account" || ops.now == nil || ops.wait == nil {
+		return o, err
+	}
+	// The attempt count also bounds the loop when the clock does not advance.
+	deadline := ops.now().Add(teardownAccountSettleT)
+	for i := 0; i < int(teardownAccountSettleT/teardownPoll) && err == nil && !o.Exists && ops.now().Add(teardownPoll).Before(deadline); i++ {
+		if ops.wait(context.Background(), teardownPoll) != nil {
+			return o, err
+		}
+		o, err = teardownSettleRead(context.Background(), ops.now, ops.wait, ops.read, read)
+	}
+	return o, err
 }
 
 func restoreDependencies(ops restoreOperations, in restoreCreateInput) error {

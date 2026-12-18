@@ -6,6 +6,7 @@ package isolation
 import (
 	"errors"
 	"fmt"
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"sort"
 	"strings"
 	"time"
@@ -295,7 +296,7 @@ func supportedPermanentSingletonIdentity(identity ResourceIdentity) bool {
 			return identity.Scope == ResourceScopeGlobal
 		case ComputeFirewallKind:
 			return identity.Scope == ResourceScopeGlobal &&
-				(identity.Name == TestIAPSSHFirewallName || identity.Name == TestInternalFirewallName)
+				config.IsPermanentHarnessFirewall(identity.Name)
 		case ComputeSubnetworkKind, ComputeRouterKind, ComputeRouterNATKind:
 			return identity.Scope == ResourceScopeRegion
 		}

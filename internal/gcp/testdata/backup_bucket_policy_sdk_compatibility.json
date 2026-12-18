@@ -1,0 +1,26 @@
+[
+  {
+    "input": "{\"etag\": \"+/8=\", \"bindings\": [{\"role\": \"roles/storage.objectUser\", \"members\": [\"user:example@example.com\"]}]}",
+    "output": "{\n  \"bindings\": [\n    {\n      \"members\": [\n        \"user:example@example.com\"\n      ],\n      \"role\": \"roles/storage.objectUser\"\n    }\n  ],\n  \"etag\": \"-_8=\"\n}\n"
+  },
+  {
+    "input": "{\"etag\": \"+/8=\", \"bindings\": [{\"role\": \"roles/storage.objectUser\", \"members\": [\"user:é@example.com\"]}]}",
+    "output": "{\n  \"bindings\": [\n    {\n      \"members\": [\n        \"user:é@example.com\"\n      ],\n      \"role\": \"roles/storage.objectUser\"\n    }\n  ],\n  \"etag\": \"-_8=\"\n}\n"
+  },
+  {
+    "input": "{\"etag\": \"+/8=\", \"bindings\": [{\"role\": \"roles/storage.objectUser\", \"members\": [\"user:  @example.com\"]}]}",
+    "output": "{\n  \"bindings\": [\n    {\n      \"members\": [\n        \"user:  @example.com\"\n      ],\n      \"role\": \"roles/storage.objectUser\"\n    }\n  ],\n  \"etag\": \"-_8=\"\n}\n"
+  },
+  {
+    "input": "{\"etag\": \"+/8=\", \"bindings\": [{\"role\": \"roles/storage.objectUser\", \"members\": [\"user:\\\\u2028@example.com\"]}]}",
+    "output": "{\n  \"bindings\": [\n    {\n      \"members\": [\n        \"user:\\\\u2028@example.com\"\n      ],\n      \"role\": \"roles/storage.objectUser\"\n    }\n  ],\n  \"etag\": \"-_8=\"\n}\n"
+  },
+  {
+    "input": "{\"etag\": \"+/8=\", \"bindings\": [{\"role\": \"roles/storage.objectUser\", \"members\": [\"user:<>&@example.com\"]}]}",
+    "output": "{\n  \"bindings\": [\n    {\n      \"members\": [\n        \"user:<>&@example.com\"\n      ],\n      \"role\": \"roles/storage.objectUser\"\n    }\n  ],\n  \"etag\": \"-_8=\"\n}\n"
+  },
+  {
+    "input": "{\"etag\": \"+/8=\", \"bindings\": [{\"role\": \"roles/storage.objectUser\", \"members\": [\"user:\\n\\t@example.com\"]}]}",
+    "output": "{\n  \"bindings\": [\n    {\n      \"members\": [\n        \"user:\\n\\t@example.com\"\n      ],\n      \"role\": \"roles/storage.objectUser\"\n    }\n  ],\n  \"etag\": \"-_8=\"\n}\n"
+  }
+]

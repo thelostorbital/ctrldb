@@ -1,0 +1,64 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import "context"
+
+// ObserveBackupDeny reads the exact policy through the selected transport, checks its
+// original UID and template, and brackets it with keyless writer-incarnation
+// and direct tag-binding checks. This is only one part of protection discovery: bucket
+// settings, allow policies and effective/live permission proofs are separate.
+func (client *ReadClient) ObserveBackupDeny(ctx context.Context, account string, request BackupDenyRequest, expectedUID string) (BackupDenyObservation, error) {
+	if client == nil || client.boundary == nil || client.clock == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) || !backupUID.MatchString(expectedUID) {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	policy, err := RenderBackupDenyPolicy(request)
+	if err != nil {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	started := client.clock().UTC()
+	if started.IsZero() {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
+	defer cancel()
+	c := request.Configuration
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
+	if err != nil || common.projectNumber != request.ProjectNumber {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	checkWriter := func() error {
+		if err := client.verifyBackupWriterAccount(ctx, common, request.Writer); err != nil {
+			return err
+		}
+		return client.verifyBackupWriterKeys(ctx, common, request.Writer.Email)
+	}
+	if checkWriter() != nil {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	tags, err := client.observeBackupTags(ctx, common, request)
+	if err != nil {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	raw, err := client.readBackupDenyPolicy(ctx, common, request.PolicyID)
+	if err != nil {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	result, err := policy.Compare(raw, expectedUID, client.clock().UTC())
+	if err != nil || checkWriter() != nil {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	afterTags, err := client.observeBackupTags(ctx, common, request)
+	if err != nil || afterTags != tags {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	result.Tags = tags
+	finished := client.clock().UTC()
+	if ctx.Err() != nil || finished.Before(started) || !finished.Before(started.Add(client.evidenceTTL)) {
+		return BackupDenyObservation{}, errBackupDeny
+	}
+	// Age evidence from the beginning of the bracket, not the final query.
+	result.ObservedAt = started
+	return result, nil
+}

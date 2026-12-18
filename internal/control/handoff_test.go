@@ -109,6 +109,7 @@ func (fake *fakeAuditBucket) UploadCreateOnly(_ context.Context, identity Bucket
 	fake.generation++
 	descriptor := DescribeContent(content)
 	descriptor.Generation = fake.generation
+	descriptor.TimeCreated = fake.clock().UTC()
 	objects[object.String()] = fakeObject{descriptor: descriptor, content: append([]byte(nil), content...)}
 	return descriptor, fake.after("upload:" + object.String())
 }
@@ -169,6 +170,7 @@ func (fake *fakeAuditBucket) seedForeignObject(bucket, name string, content []by
 	fake.generation++
 	descriptor := DescribeContent(content)
 	descriptor.Generation = fake.generation
+	descriptor.TimeCreated = fake.clock().UTC()
 	fake.objects[bucket][name] = fakeObject{descriptor: descriptor, content: content}
 }
 

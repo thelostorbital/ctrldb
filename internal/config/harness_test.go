@@ -24,27 +24,28 @@ func TestHarnessConfigurationFromManifestPreservesExplicitValues(t *testing.T) {
 	}
 
 	checks := map[string][2]string{
-		"environment":    {configuration.Environment(), "disposable-test"},
-		"project":        {configuration.Project(), "example-project"},
-		"region":         {configuration.Region(), "us-central1"},
-		"zone":           {configuration.Zone(), "us-central1-a"},
-		"control bucket": {configuration.ControlBucket(), "example-project-ctrldb-state"},
-		"audit bucket":   {configuration.AuditBucket(), "example-project-ctrldb-audit"},
-		"prefix":         {configuration.NamePrefix(), "ctrldb-test-"},
-		"operator":       {configuration.OperatorPrincipal(), "ctrldb-test-operator@example-project.iam.gserviceaccount.com"},
-		"destructive":    {configuration.DestructivePrincipal(), "ctrldb-test-destructive@example-project.iam.gserviceaccount.com"},
-		"vm":             {configuration.VMPrincipal(), "ctrldb-test-vm@example-project.iam.gserviceaccount.com"},
-		"ci":             {configuration.CIPrincipal(), "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/example-pool/attribute.repository/example-org/ctrldb"},
-		"vpc":            {configuration.VPC(), "ctrldb-test-vpc"},
-		"subnet":         {configuration.Subnet(), "ctrldb-test-subnet"},
-		"cidr":           {configuration.CIDR(), "10.40.0.0/24"},
-		"router":         {configuration.Router(), TestRouterName},
-		"nat":            {configuration.NAT(), "ctrldb-test-nat"},
-		"scheduler":      {configuration.WipeSchedulerJob(), "ctrldb-test-wipe-schedule"},
-		"run job":        {configuration.WipeRunJob(), "ctrldb-test-wipe"},
-		"wipe identity":  {configuration.WipeServiceAccount(), "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"},
-		"image":          {configuration.ImageDigest(), "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
-		"machine type":   {configuration.Caps().MaxMachineType(), "e2-medium"},
+		"environment":      {configuration.Environment(), "disposable-test"},
+		"project":          {configuration.Project(), "example-project"},
+		"region":           {configuration.Region(), "us-central1"},
+		"zone":             {configuration.Zone(), "us-central1-a"},
+		"control bucket":   {configuration.ControlBucket(), "example-project-ctrldb-state"},
+		"audit bucket":     {configuration.AuditBucket(), "example-project-ctrldb-audit"},
+		"prefix":           {configuration.NamePrefix(), "ctrldb-test-"},
+		"operator":         {configuration.OperatorPrincipal(), "ctrldb-test-operator@example-project.iam.gserviceaccount.com"},
+		"destructive":      {configuration.DestructivePrincipal(), "ctrldb-test-destructive@example-project.iam.gserviceaccount.com"},
+		"vm":               {configuration.VMPrincipal(), "ctrldb-test-vm@example-project.iam.gserviceaccount.com"},
+		"ci":               {configuration.CIPrincipal(), "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/example-pool/attribute.repository/example-org/ctrldb"},
+		"vpc":              {configuration.VPC(), "ctrldb-test-vpc"},
+		"subnet":           {configuration.Subnet(), "ctrldb-test-subnet"},
+		"cidr":             {configuration.CIDR(), "10.40.0.0/24"},
+		"router":           {configuration.Router(), TestRouterName},
+		"nat":              {configuration.NAT(), "ctrldb-test-nat"},
+		"scheduler":        {configuration.WipeSchedulerJob(), "ctrldb-test-wipe-schedule"},
+		"run job":          {configuration.WipeRunJob(), "ctrldb-test-wipe"},
+		"wipe identity":    {configuration.WipeServiceAccount(), "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"},
+		"image repository": {configuration.ImageRepository(), "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe"},
+		"image":            {configuration.ImageDigest(), "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+		"machine type":     {configuration.Caps().MaxMachineType(), "e2-medium"},
 	}
 	for name, check := range checks {
 		if check[0] != check[1] {
@@ -92,6 +93,29 @@ func TestHarnessConfigurationAcceptsSchemaDayLifetime(t *testing.T) {
 	}
 	if got := configuration.Caps().MaxLifetime(); got != 24*time.Hour {
 		t.Fatalf("MaxLifetime() = %s; want %s", got, 24*time.Hour)
+	}
+}
+
+func TestHarnessConfigurationRejectsForeignOrMutableImageRepository(t *testing.T) {
+	t.Parallel()
+
+	for name, repository := range map[string]string{
+		"foreign project": "us-central1-docker.pkg.dev/foreign-project/ctrldb/ctrldb-wipe",
+		"tag":             "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe:latest",
+		"digest":          "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe@sha256:" + strings.Repeat("a", 64),
+		"docker hub":      "docker.io/example-project/ctrldb/ctrldb-wipe",
+	} {
+		t.Run(name, func(t *testing.T) {
+			manifest := validHarnessManifest(t)
+			nestedMap(t, manifest, "spec", "reconciler")["imageRepository"] = repository
+			document, err := DecodeManifest(marshalManifest(t, manifest))
+			if err == nil {
+				_, err = HarnessConfigurationFromManifest(document)
+			}
+			if err == nil {
+				t.Fatal("mutable or foreign image repository unexpectedly accepted")
+			}
+		})
 	}
 }
 

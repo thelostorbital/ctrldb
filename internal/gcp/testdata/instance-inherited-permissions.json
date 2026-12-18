@@ -1,0 +1,102 @@
+[
+  {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/zones/us-central1-a/instances/ctrldb-example-node",
+        "service": "compute.googleapis.com",
+        "type": "compute.googleapis.com/Instance"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.instances.setTags"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/zones/us-central1-a/instances/ctrldb-example-node",
+        "service": "compute.googleapis.com",
+        "type": "compute.googleapis.com/Instance"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.instances.setLabels"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/zones/us-central1-a/instances/ctrldb-example-node",
+        "service": "compute.googleapis.com",
+        "type": "compute.googleapis.com/Instance"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.instances.setServiceAccount"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/zones/us-central1-a/instances/ctrldb-example-node",
+        "service": "compute.googleapis.com",
+        "type": "compute.googleapis.com/Instance"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.instances.setDeletionProtection"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/zones/us-central1-a/instances/ctrldb-example-node",
+        "service": "compute.googleapis.com",
+        "type": "compute.googleapis.com/Instance"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.instances.setMetadata"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  }
+]

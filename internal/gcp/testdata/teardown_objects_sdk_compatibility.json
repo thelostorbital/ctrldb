@@ -1,0 +1,2185 @@
+[
+  {
+    "input": {
+      "items": [
+        {
+          "name": null,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": true,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": false,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": 0,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": 1,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": -1,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": 9007199254740993,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "1",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "1",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"1\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "9007199254740993",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"9007199254740993\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "9223372036854775808",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "9223372036854775808",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"9223372036854775808\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "18446744073709551616",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "18446744073709551616",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"18446744073709551616\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "1.5",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "1.5",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"1.5\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": 1.5,
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": [],
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": [
+            null
+          ],
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": [
+            "value"
+          ],
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": {},
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": {
+            "future": "value"
+          },
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": null,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": true,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "True",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"True\",\"name\":\"path/fictional\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": false,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "False",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"False\",\"name\":\"path/fictional\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": 0,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "0",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"0\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": 1,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "1",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"1\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": -1,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "-1",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"-1\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": 9007199254740993,
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "1",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "1",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"1\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9223372036854775808",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9223372036854775808",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9223372036854775808\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "18446744073709551616",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "18446744073709551616",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"18446744073709551616\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "1.5",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": 1.5,
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": [],
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"name\":\"path/fictional\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": [
+            null
+          ],
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": [
+            "value"
+          ],
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": {},
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": {
+            "future": "value"
+          },
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": null
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": ""
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": true
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "True"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"True\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": false
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "False"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"False\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": 0
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "0"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"0\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": 1
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "1"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"1\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": -1
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "-1"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"-1\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": 9007199254740993
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "9007199254740993"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"9007199254740993\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "1"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "1"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"1\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "9007199254740993"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "9007199254740993"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"9007199254740993\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "9223372036854775808"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "9223372036854775808"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"9223372036854775808\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "18446744073709551616"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "18446744073709551616"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"18446744073709551616\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "1.5"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": 1.5
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": []
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": [
+            null
+          ]
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": [
+            "value"
+          ]
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": {}
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": {
+            "future": "value"
+          }
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": null
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}"
+  },
+  {
+    "input": {
+      "items": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": "1"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": "9007199254740993"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": "9223372036854775808"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": "18446744073709551616"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": "1.5"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": 1.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": []
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}"
+  },
+  {
+    "input": {
+      "items": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": [
+        "value"
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "items": {}
+    },
+    "output": {
+      "objects": [
+        {}
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": {
+        "future": "value"
+      }
+    },
+    "output": {
+      "objects": [
+        {
+          "future": "value"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"future\":\"value\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": null
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": ""
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": -1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": 9007199254740993
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "1"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "1",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "9007199254740993"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "9007199254740993",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "9223372036854775808"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "9223372036854775808",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "18446744073709551616"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "18446744073709551616",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "1.5"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "1.5",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": 1.5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": []
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": [
+        "value"
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": {
+        "future": "value"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {},
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}"
+  },
+  {
+    "input": {
+      "items": []
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}"
+  },
+  {
+    "input": {
+      "items": null
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "future": "allowed"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "Items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [],
+      "NextPageToken": "hidden"
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [],
+      "nextPageToken": "",
+      "NextPageToken": "hidden"
+    },
+    "output": {
+      "objects": []
+    },
+    "nextPageToken": "",
+    "journalJSON": "{\"objects\":[]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4",
+          "future": {
+            "label": "snow\u2603",
+            "id": 9007199254740993
+          }
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "future": {
+            "id": 9007199254740993,
+            "label": "snow\u2603"
+          },
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"future\":{\"id\":9007199254740993,\"label\":\"snow\\u2603\"},\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "caf\u00e9/\u96ea/\ud83d\ude00",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "caf\u00e9/\u96ea/\ud83d\ude00",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"caf\\u00e9/\\u96ea/\\ud83d\\ude00\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "literal\\u00e9",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "literal\\u00e9",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"literal\\\\u00e9\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "a<&>b",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "a<&>b",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"a<&>b\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "control\n\tname",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "control\n\tname",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"control\\n\\tname\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "quote\"slash/",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "quote\"slash/",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"quote\\\"slash/\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "line\u2028separator",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "line\u2028separator",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"line\\u2028separator\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "tilde~",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "tilde~",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"tilde~\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "+01",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "1",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"1\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": " 1 ",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "1",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"1\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "1e3",
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "0001",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "1",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"1\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": 1000.0,
+          "size": "4"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "+01"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "1"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"1\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": " 1 "
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "1"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"1\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "1e3"
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "0001"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "1"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"1\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": 1000.0
+        }
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "\ud800",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "\ud800",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"\\ud800\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "\udfff",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "\udfff",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"\\udfff\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "replacement\ufffd",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "replacement\ufffd",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"replacement\\ufffd\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "escape\\ud800",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "escape\\ud800",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"escape\\\\ud800\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "caf\u00e9/\u96ea/\ud83d\ude00",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "caf\u00e9/\u96ea/\ud83d\ude00",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"caf\\u00e9/\\u96ea/\\ud83d\\ude00\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "control\u000b\u0007\u007f",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "control\u000b\u0007\u007f",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"control\\u000b\\u0007\\u007f\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "backslash\\slash/",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "backslash\\slash/",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"backslash\\\\slash/\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "tab\tnewline\n",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ]
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "tab\tnewline\n",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": null,
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"tab\\tnewline\\n\",\"size\":\"4\"}]}"
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "\ud800"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "\ud800",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}",
+    "strictReject": true
+  },
+  {
+    "input": {
+      "items": [
+        {
+          "name": "path/fictional",
+          "generation": "9007199254740993",
+          "size": "4"
+        }
+      ],
+      "nextPageToken": "token\u2603/+=&"
+    },
+    "output": {
+      "objects": [
+        {
+          "generation": "9007199254740993",
+          "name": "path/fictional",
+          "size": "4"
+        }
+      ]
+    },
+    "nextPageToken": "token\u2603/+=&",
+    "journalJSON": "{\"objects\":[{\"generation\":\"9007199254740993\",\"name\":\"path/fictional\",\"size\":\"4\"}]}"
+  }
+]

@@ -1,0 +1,3306 @@
+[
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": ""
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "id": "",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": -1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": 9007199254740993
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": "1"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "id": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": "9007199254740993"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "id": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": "9223372036854775808"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "id": "9223372036854775808",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": "18446744073709551616"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "id": "18446744073709551616",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": "1.5"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "id": "1.5",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": 1.5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "id": {
+        "future": "value"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": null,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    }
+  },
+  {
+    "input": {
+      "name": "",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": ""
+    }
+  },
+  {
+    "input": {
+      "name": true,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": false,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 0,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 1,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": -1,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": 9007199254740993,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "1",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "1"
+    }
+  },
+  {
+    "input": {
+      "name": "9007199254740993",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "9007199254740993"
+    }
+  },
+  {
+    "input": {
+      "name": "9223372036854775808",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "9223372036854775808"
+    }
+  },
+  {
+    "input": {
+      "name": "18446744073709551616",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "18446744073709551616"
+    }
+  },
+  {
+    "input": {
+      "name": "1.5",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "1.5"
+    }
+  },
+  {
+    "input": {
+      "name": 1.5,
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": [],
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": [
+        null
+      ],
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": {},
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": {
+        "future": "value"
+      },
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": ""
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": true
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "True"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": false
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "False"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": 0
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "0"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": 1
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "1"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": -1
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "-1"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": 9007199254740993
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "9007199254740993"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "1"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "1"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "9007199254740993"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "9007199254740993"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "9223372036854775808"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "9223372036854775808"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "18446744073709551616"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "18446744073709551616"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "1.5"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": 1.5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": {
+        "future": "value"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": null,
+      "metageneration": "4"
+    },
+    "output": {
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": true,
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "True",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": false,
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "False",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": 0,
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "0",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": 1,
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": -1,
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "-1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": 9007199254740993,
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "1",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9223372036854775808",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "9223372036854775808",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "18446744073709551616",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "18446744073709551616",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "1.5",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": 1.5,
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": [],
+      "metageneration": "4"
+    },
+    "output": {
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": [
+        null
+      ],
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": {},
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": {
+        "future": "value"
+      },
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": ""
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": true
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "True",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": false
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "False",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": 0
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "0",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": 1
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "1",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": -1
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "-1",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": 9007199254740993
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "9007199254740993",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "1"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "1",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "9007199254740993"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "9007199254740993",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "9223372036854775808"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "9223372036854775808",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "18446744073709551616"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "18446744073709551616",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "1.5"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": 1.5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": {
+        "future": "value"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": ""
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": true
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": false
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": 0
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": 1
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": -1
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": 9007199254740993
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "1"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "9007199254740993"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "9223372036854775808"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "18446744073709551616"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "1.5"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": 1.5
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": [
+        null
+      ]
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": {}
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": {
+        "future": "value"
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": ""
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "location": "",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": -1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": 9007199254740993
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": "1"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "location": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": "9007199254740993"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "location": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": "9223372036854775808"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "location": "9223372036854775808",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": "18446744073709551616"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "location": "18446744073709551616",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": "1.5"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "location": "1.5",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": 1.5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "location": {
+        "future": "value"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": "1"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": "9007199254740993"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": "9223372036854775808"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": "18446744073709551616"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": "1.5"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": 1.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {}
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {}
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "future": "value"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "future": "value"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": null
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": "1"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": "9007199254740993"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": "9223372036854775808"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": "18446744073709551616"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": "1.5"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": 1.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": []
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {}
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "versioning": {}
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "future": "value"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "versioning": {
+        "future": "value"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": null
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {}
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": ""
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": true
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": false
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": 0
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": 1
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": -1
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": 9007199254740993
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "1"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "9007199254740993"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "9223372036854775808"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "18446744073709551616"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "1.5"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": 1.5
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": []
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {}
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": [
+          null
+        ]
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": {}
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": {
+          "future": "value"
+        }
+      }
+    },
+    "rejected": "TypeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": null
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {}
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": ""
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": true
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "True"
+      }
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": false
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "False"
+      }
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": 0
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "0"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": 1
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "1"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": -1
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "-1"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": 9007199254740993
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "9007199254740993"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "1"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "1"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "9007199254740993"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "9007199254740993"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "9223372036854775808"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "9223372036854775808"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "18446744073709551616"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "18446744073709551616"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": "1.5"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": 1.5
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": []
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {}
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": [
+          null
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": {}
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "retentionDurationSeconds": {
+          "future": "value"
+        }
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": null
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "versioning": {}
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": ""
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": true
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "versioning": {
+        "enabled": true
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": false
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "versioning": {
+        "enabled": false
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": 0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": 1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": -1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": 9007199254740993
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": "1"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": "9007199254740993"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": "9223372036854775808"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": "18446744073709551616"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": "1.5"
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": 1.5
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": []
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "versioning": {}
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": [
+          null
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": {}
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "enabled": {
+          "future": "value"
+        }
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00+00:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+00:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00.1Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00.100000+00:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.1Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.100000+00:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00.000000Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00+00:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.000000Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+00:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00.123456Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00.123456+00:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456+00:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00.1234567Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00.123456+00:00"
+    },
+    "stderrReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.1234567Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456+00:00"
+      }
+    },
+    "stderrReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T02:30:00+02:00"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T02:30:00+02:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T02:30:00+02:00"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T02:30:00+02:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00-05:30"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00-05:30"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00-05:30"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00-05:30"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00+0000"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+0000"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00.123456789Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00.123456+00:00"
+    },
+    "stderrReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456789Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456+00:00"
+      }
+    },
+    "stderrReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00.123456789+02:30"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00.123456+02:30"
+    },
+    "stderrReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456789+02:30"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00.123456+02:30"
+      }
+    },
+    "stderrReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "bad"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "bad"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "+01",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": " 1 ",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "1e3",
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "0001",
+      "metageneration": "4"
+    },
+    "output": {
+      "generation": "1",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": 1000.0,
+      "metageneration": "4"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "+01"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "1",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": " 1 "
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "1",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "1e3"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "0001"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "1",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": 1000.0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "+01"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "1"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": " 1 "
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "1"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "1e3"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": "0001"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "projectNumber": "1"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "projectNumber": 1000.0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "future": {
+        "id": 9007199254740993
+      }
+    },
+    "output": {
+      "future": {
+        "id": 9007199254740993
+      },
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "versioning": {
+        "future": false
+      },
+      "softDeletePolicy": {
+        "future": {
+          "id": 9007199254740993
+        }
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "future": {
+          "id": 9007199254740993
+        }
+      },
+      "versioning": {
+        "future": false
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00+24:00"
+    },
+    "rejected": "ValueError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+24:00"
+      }
+    },
+    "rejected": "ValueError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00+01:60"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00+02:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+01:60"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+02:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00-00:00"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00+00:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00-00:00"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+00:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-1-7T0:3:0Z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-01-07T00:03:00+00:00"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-1-7T0:3:0Z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-01-07T00:03:00+00:00"
+      }
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07t00:30:00z"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00+00:00"
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07t00:30:00z"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+00:00"
+      }
+    }
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-10-07T00:30:00+00:99"
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "timeCreated": "2026-10-07T00:30:00+01:39"
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+00:99"
+      }
+    },
+    "output": {
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "name": "example-restore",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-10-07T00:30:00+01:39"
+      }
+    },
+    "strictReject": true
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "0000-01-01T00:00:00Z"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "0000-01-01T00:00:00Z"
+      }
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "timeCreated": "2026-02-29T00:00:00Z"
+    },
+    "rejected": "DecodeError"
+  },
+  {
+    "input": {
+      "name": "example-restore",
+      "generation": "9007199254740993",
+      "metageneration": "4",
+      "softDeletePolicy": {
+        "effectiveTime": "2026-02-29T00:00:00Z"
+      }
+    },
+    "rejected": "DecodeError"
+  }
+]

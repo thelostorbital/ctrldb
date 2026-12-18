@@ -1,0 +1,40 @@
+{
+  "schema": "ctrldb.ctrlboard.dev/price-table/v2",
+  "tableDate": "2026-09-01",
+  "currency": "USD",
+  "sources": [
+    {
+      "id": "fixture",
+      "url": "https://cloud.google.com/fixture-pricing",
+      "retrievedAt": "2026-09-01",
+      "selection": "fictional CLI fixture table"
+    }
+  ],
+  "machines": [
+    {
+      "region": "us-central1",
+      "name": "e2-medium",
+      "guestCpus": 2,
+      "memoryMiB": 4096,
+      "hourNanos": 33503000,
+      "sourceId": "fixture"
+    }
+  ],
+  "disks": [
+    {
+      "region": "us-central1",
+      "type": "pd-balanced",
+      "scope": "zonal",
+      "gibHourNanos": 136986,
+      "sourceId": "fixture"
+    }
+  ],
+  "components": [
+    {"region": "us-central1", "kind": "cloud-nat", "amountMicros": 0, "basis": "fictional bounded NAT usage", "sourceId": "fixture"},
+    {"region": "us-central1", "kind": "scheduler", "amountMicros": 0, "basis": "fictional bounded Scheduler usage", "sourceId": "fixture"},
+    {"region": "us-central1", "kind": "run", "amountMicros": 0, "basis": "fictional bounded Run usage", "sourceId": "fixture"},
+    {"region": "us-central1", "kind": "storage", "amountMicros": 0, "basis": "fictional bounded Storage usage", "sourceId": "fixture"},
+    {"region": "us-central1", "kind": "logging", "amountMicros": 0, "basis": "fictional bounded logging usage", "sourceId": "fixture"},
+    {"region": "us-central1", "kind": "transient-verification", "amountMicros": 0, "basis": "fictional bounded transient verification usage", "sourceId": "fixture"}
+  ]
+}

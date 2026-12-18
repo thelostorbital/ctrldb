@@ -74,11 +74,7 @@ type policySnapshotSource struct {
 }
 
 func buildPolicyEnvelope(source policySnapshotSource) []byte {
-	result := make([]byte, 0,
-		len(source.Spec.Access)+len(source.Spec.Capacity)+
-			len(source.Spec.GCP.Identity)+len(source.Spec.Policy)+64,
-	)
-	result = append(result, `{"access":`...)
+	result := []byte(`{"access":`)
 	result = append(result, source.Spec.Access...)
 	result = append(result, `,"capacity":`...)
 	result = append(result, source.Spec.Capacity...)

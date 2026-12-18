@@ -1,0 +1,129 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package hostoperation
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
+)
+
+const maintenanceProviderBoundaryName = "provider-boundary.verified.json"
+
+type maintenanceProviderBoundaryRecord struct {
+	Schema           string                         `json:"schema"`
+	OperationID      string                         `json:"operationId"`
+	RequestSHA256    string                         `json:"requestSHA256"`
+	RouteBytesSHA256 string                         `json:"routeBytesSHA256"`
+	Boundary         vmmaintenance.ProviderBoundary `json:"boundary"`
+	BoundarySHA256   string                         `json:"boundarySHA256"`
+	RecordedAt       time.Time                      `json:"recordedAt"`
+	ValidUntil       time.Time                      `json:"validUntil"`
+}
+
+// The authenticated command supplies current provider checks only after the
+// complete byte receipt is durable. Recheck native quiescence under the retained
+// gate; a separate service-stop authority must later consume this evidence.
+func (s *maintenanceSession) recordProviderBoundary(ctx context.Context, boundary vmmaintenance.ProviderBoundary) error {
+	fail := func() error {
+		if s != nil {
+			s.mu.Lock()
+			s.failed = true
+			s.mu.Unlock()
+		}
+		return ErrMaintenanceRequest
+	}
+	if s == nil || ctx == nil || s.database == nil {
+		return fail()
+	}
+	s.mu.Lock()
+	if s.failed || s.routeBytesFile == nil || s.providerBoundaryFile != nil || s.checkJournal() != nil {
+		s.mu.Unlock()
+		return fail()
+	}
+	var route maintenanceRouteBytesRecord
+	if !decodeAutomationRecord(s.routeBytesFile.data, &route) {
+		s.mu.Unlock()
+		return fail()
+	}
+	routeSHA := maintenanceDigest(s.routeBytesFile.data)
+	s.mu.Unlock()
+	if !boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, time.Now().UTC()) ||
+		s.recheckPITRStopBoundary(ctx) != nil || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
+		return fail()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed || ctx.Err() != nil || !s.request.fresh(time.Now().UTC()) || s.routeBytesFile == nil || s.providerBoundaryFile != nil || s.checkJournal() != nil || maintenanceDigest(s.routeBytesFile.data) != routeSHA {
+		s.failed = true
+		return ErrMaintenanceRequest
+	}
+	raw, err := json.Marshal(boundary)
+	if err != nil || len(raw) > vmmaintenance.MaxProviderBoundaryBytes {
+		s.failed = true
+		return ErrMaintenanceRequest
+	}
+	until := boundary.ValidUntil
+	for _, bound := range []time.Time{route.Route.ValidUntil, s.request.review.ValidUntil} {
+		if bound.Before(until) {
+			until = bound
+		}
+	}
+	record := maintenanceProviderBoundaryRecord{"HostMaintenanceProviderBoundaryV1", s.intent.OperationID, s.request.SHA256(), routeSHA,
+		boundary, maintenanceDigest(raw), time.Now().UTC(), until}
+	if !s.validProviderBoundaryRecord(record, route) {
+		s.failed = true
+		return ErrMaintenanceRequest
+	}
+	file, err := s.writeMaintenanceStageFile(maintenanceProviderBoundaryName, record)
+	if err != nil {
+		s.failed = true
+		return ErrMaintenanceRequest
+	}
+	s.providerBoundaryFile = file
+	if s.checkJournal() != nil {
+		s.failed = true
+		return ErrMaintenanceRequest
+	}
+	return nil
+}
+
+func (s *maintenanceSession) validProviderBoundaryRecord(record maintenanceProviderBoundaryRecord, route maintenanceRouteBytesRecord) bool {
+	if s == nil || s.routeBytesFile == nil || record.Schema != "HostMaintenanceProviderBoundaryV1" || record.OperationID != s.intent.OperationID ||
+		!s.journalHasRequest(record.RequestSHA256) || record.RouteBytesSHA256 != maintenanceDigest(s.routeBytesFile.data) ||
+		record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(route.RecordedAt) || record.RecordedAt.After(time.Now().UTC()) ||
+		record.Boundary.ObservedAt.Before(route.RecordedAt) || record.ValidUntil.Location() != time.UTC || !record.RecordedAt.Before(record.ValidUntil) ||
+		!route.Route.ValidAt(record.RecordedAt) || !record.Boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, record.RecordedAt) {
+		return false
+	}
+	until := record.Boundary.ValidUntil
+	for _, bound := range []time.Time{route.Route.ValidUntil, s.request.review.ValidUntil} {
+		if bound.Before(until) {
+			until = bound
+		}
+	}
+	raw, err := json.Marshal(record.Boundary)
+	return err == nil && len(raw) <= vmmaintenance.MaxProviderBoundaryBytes && record.BoundarySHA256 == maintenanceDigest(raw) && record.ValidUntil.Equal(until)
+}
+
+func (s *maintenanceSession) checkProviderBoundaryJournal(dir *os.Root) error {
+	if s.providerBoundaryFile == nil {
+		return nil
+	}
+	if s.routeBytesFile == nil {
+		return ErrMaintenanceRequest
+	}
+	raw, err := readPinnedMaintenanceStageFile(dir, maintenanceProviderBoundaryName, s.providerBoundaryFile)
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	var record maintenanceProviderBoundaryRecord
+	var route maintenanceRouteBytesRecord
+	if !decodeAutomationRecord(raw, &record) || !decodeAutomationRecord(s.routeBytesFile.data, &route) || !s.validProviderBoundaryRecord(record, route) {
+		return ErrMaintenanceRequest
+	}
+	return nil
+}

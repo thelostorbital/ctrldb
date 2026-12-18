@@ -1,0 +1,104 @@
+{
+  "schema": "DiskGrowthWorkloadInputV1",
+  "account": "operator@example.invalid",
+  "project": "example-project",
+  "applyOperationId": "op-0000000000000001",
+  "month": "2026-10-01T00:00:00Z",
+  "workload": {
+    "Storage": {
+      "control": {
+        "seconds": 2678400,
+        "liveBytes": 268435456,
+        "noncurrentBytes": 0,
+        "softDeletedBytes": 0,
+        "classAOperations": 10000,
+        "classBOperations": 10000
+      },
+      "audit": {
+        "seconds": 2678400,
+        "liveBytes": 1073741824,
+        "noncurrentBytes": 0,
+        "softDeletedBytes": 0,
+        "classAOperations": 10000,
+        "classBOperations": 10000
+      },
+      "backup": {
+        "seconds": 2678400,
+        "liveBytes": 441307889664,
+        "noncurrentBytes": 10737418240,
+        "softDeletedBytes": 10737418240,
+        "classAOperations": 10000,
+        "classBOperations": 10000
+      },
+      "dr-backup": {
+        "seconds": 2678400,
+        "liveBytes": 441307889664,
+        "noncurrentBytes": 10737418240,
+        "softDeletedBytes": 10737418240,
+        "classAOperations": 10000,
+        "classBOperations": 10000
+      }
+    },
+    "Backup": {
+      "startingHomeBytes": 107374182400,
+      "startingDRBytes": 107374182400,
+      "baseBackupCount": 31,
+      "bytesPerBaseBackup": 10737418240,
+      "pitrBytes": 21474836480,
+      "otherNewBytes": 1073741824
+    },
+    "CopyBytes": 355408543744,
+    "InternetBytes": 10737418240,
+    "Restore": {
+      "runs": 2,
+      "computeSecondsPerRun": 3600,
+      "diskSecondsPerRun": 28800
+    },
+    "Services": {
+      "Protection": {
+        "seconds": 2678400,
+        "logIngestedBytes": 1073741824,
+        "logAdditionalRetentionBytes": 1073741824,
+        "activeVersionReplicas": 16,
+        "accessOperations": 10000,
+        "rotationNotifications": 0
+      },
+      "Monitoring": {
+        "seconds": 2678400,
+        "metricBytes": 104857600,
+        "queryUnits": 10000
+      }
+    },
+    "Network": {
+      "Logs": {
+        "seconds": 2678400,
+        "generatedBytes": 1073741824,
+        "storedBytes": 1073741824,
+        "additionalRetentionBytes": 1073741824
+      },
+      "NAT": {
+        "seconds": 2678400,
+        "assignedVMs": 2,
+        "externalIPs": 2,
+        "inboundBytes": 1073741824,
+        "outboundBytes": 10737418240
+      }
+    },
+    "Archive": {
+      "seconds": 2678400,
+      "liveBytes": 1073741824,
+      "noncurrentBytes": 0,
+      "softDeletedBytes": 0,
+      "classAOperations": 1000,
+      "classBOperations": 1000,
+      "retrievalBytes": 0,
+      "earlyDeletedBytes": 0,
+      "earlyDeleteRemainingSeconds": 0
+    },
+    "Transfer": {
+      "Seconds": 2678400,
+      "InterzoneBytes": 0,
+      "Routes": []
+    }
+  }
+}

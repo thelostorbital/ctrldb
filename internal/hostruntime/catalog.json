@@ -1,0 +1,70 @@
+{
+  "schema": "HostRuntimeCatalogV1",
+  "platform": "ubuntu-22.04/amd64",
+  "signingKeyFingerprint": "9DC858229FC7DD38854AE2D88D81803C0EBFCD88",
+  "packages": [
+    {
+      "name": "containerd.io",
+      "version": "2.3.5-1~ubuntu.22.04~jammy",
+      "url": "https://download.docker.com/linux/ubuntu/dists/jammy/pool/stable/amd64/containerd.io_2.3.5-1~ubuntu.22.04~jammy_amd64.deb",
+      "size": 22410684,
+      "sha256": "dab2d882bdbb2af13b759bb01ad947148d738630c570579c1b048032a40a1340"
+    },
+    {
+      "name": "docker-ce",
+      "version": "5:29.8.1-1~ubuntu.22.04~jammy",
+      "url": "https://download.docker.com/linux/ubuntu/dists/jammy/pool/stable/amd64/docker-ce_29.8.1-1~ubuntu.22.04~jammy_amd64.deb",
+      "size": 24325520,
+      "sha256": "8b79c663b8e5e4780ea2a62c5880fd0db42f44bc4e97ad59967f1a9e09db1510"
+    },
+    {
+      "name": "docker-ce-cli",
+      "version": "5:29.8.1-1~ubuntu.22.04~jammy",
+      "url": "https://download.docker.com/linux/ubuntu/dists/jammy/pool/stable/amd64/docker-ce-cli_29.8.1-1~ubuntu.22.04~jammy_amd64.deb",
+      "size": 17549484,
+      "sha256": "a742e2396e8d21db627fda09a6637ceeea1253f4955e458a52e6b9bfbf4e08ee"
+    }
+  ],
+  "executables": [
+    {
+      "path": "/usr/bin/containerd",
+      "size": 43188808,
+      "sha256": "296787a4e73746ab6bb0f596bb86710e79f16f24c12e82b0846e0b2fe7625661"
+    },
+    {
+      "path": "/usr/bin/containerd-shim-runc-v2",
+      "size": 8457880,
+      "sha256": "e873923a2d5361f14494a8434543b5bb218aa15736b1ac5bb73dbce5ac9ea1cb"
+    },
+    {
+      "path": "/usr/bin/ctr",
+      "size": 25444000,
+      "sha256": "95cbaf5126caf82c8c20acdfb5ff9d789cebd83b5c8083d6eff69ad5ecda8a0b"
+    },
+    {
+      "path": "/usr/bin/docker",
+      "size": 47253395,
+      "sha256": "7bf677fdfa413af1b237ddffcc2254b4662f31e3cfb62805b74edacb8bc5b052"
+    },
+    {
+      "path": "/usr/bin/docker-proxy",
+      "size": 3020644,
+      "sha256": "f371ba1679d026ee05003eab0a5da877d11093d5ed4dfde7f0b4d6d52e9fb647"
+    },
+    {
+      "path": "/usr/bin/dockerd",
+      "size": 111304560,
+      "sha256": "ef1cdea5a67a88e0bb80ad1293f065e701c7573454d19d236237af4c5865819e"
+    },
+    {
+      "path": "/usr/bin/runc",
+      "size": 10064272,
+      "sha256": "ecccf599ab316492efb5331ad21f7619d5266a3bf7490241eac1030821c50bf2"
+    },
+    {
+      "path": "/usr/libexec/docker/docker-init",
+      "size": 845392,
+      "sha256": "ce40746f0d66b0e7dc97042cc9a597a251d460672d70ddac5c67da27b05e0c9d"
+    }
+  ]
+}

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
@@ -22,13 +21,14 @@ import (
 // validated harness configuration, bound to its fixed argv templates and its
 // strict observation parser.
 type expectedNetworkResource struct {
-	resource bootstrap.DesiredResource
-	command  commandContext
-	vpc      string
-	router   string
-	nat      string
-	cidr     string
-	firewall networkFirewallSpec
+	resource            bootstrap.DesiredResource
+	command             commandContext
+	vpc                 string
+	router              string
+	nat                 string
+	cidr                string
+	firewall            networkFirewallSpec
+	parentIncarnationID string
 }
 
 // networkStateV1 reproduces the M1-04 desired-state descriptor byte for byte
@@ -86,17 +86,18 @@ func networkProvider(project string, parts ...string) string {
 // extra, missing, disposable, or retargeted resources fail here.
 func expectedNetworkResources(intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, target NetworkTarget) ([]expectedNetworkResource, error) {
 	configuration := target.Configuration
+	names := configuration.Names()
 	project, region := configuration.Project(), configuration.Region()
 	vpc, subnet, router, nat, cidr := configuration.VPC(), configuration.Subnet(), configuration.Router(), configuration.NAT(), configuration.CIDR()
-	for _, name := range []string{vpc, subnet, router, nat, isolation.TestIAPSSHFirewallName, isolation.TestInternalFirewallName, networkTestNodeTag} {
-		if !networkNamePattern.MatchString(name) || !strings.HasPrefix(name, config.TestResourcePrefix) {
+	for _, name := range []string{vpc, subnet, router, nat, names.IAPFirewall, names.InternalFirewall, names.NodeTag} {
+		if !networkNamePattern.MatchString(name) || !strings.HasPrefix(name, configuration.NamePrefix()) {
 			return nil, networkError(NetworkFailureTarget, "reserved test name")
 		}
 	}
-	if router != config.TestRouterName || !canonicalPrivateIPv4Prefix(cidr) {
+	if router != names.Router || !canonicalPrivateIPv4Prefix(cidr) {
 		return nil, networkError(NetworkFailureTarget, "router name or subnet CIDR")
 	}
-	if err := isolation.ValidateFirewallTags([]string{networkTestNodeTag}, []string{networkTestNodeTag}); err != nil {
+	if err := isolation.ValidateFirewallTags([]string{names.NodeTag}, []string{names.NodeTag}); err != nil {
 		return nil, networkError(NetworkFailureTarget, "test node tag")
 	}
 	command := commandContext{account: target.Account, project: project, region: region, zone: configuration.Zone()}
@@ -114,10 +115,10 @@ func expectedNetworkResources(intent bootstrap.StepIntent, resources []bootstrap
 			state: networkStateV1{Mode: "custom-network-router"}},
 		"test-nat": {resource: networkDesired("test-nat", bootstrap.ResourceNAT, nat, project, region, routerProvider+"/nats/"+nat, routerProvider),
 			state: networkStateV1{Mode: "auto-ip-all-subnet-ranges"}},
-		"test-iap-firewall": {resource: networkDesired("test-iap-firewall", bootstrap.ResourceFirewall, isolation.TestIAPSSHFirewallName, project, "global", networkProvider(project, "global", "firewalls", isolation.TestIAPSSHFirewallName), networkParent),
-			state: networkStateV1{Mode: "ingress", Source: isolation.IAPTCPSourceCIDR, Targets: []string{networkTestNodeTag}, Protocol: "tcp", Port: networkSSHPort}},
-		"test-internal-firewall": {resource: networkDesired("test-internal-firewall", bootstrap.ResourceFirewall, isolation.TestInternalFirewallName, project, "global", networkProvider(project, "global", "firewalls", isolation.TestInternalFirewallName), networkParent),
-			state: networkStateV1{Mode: "ingress", Source: networkTestNodeTag, Targets: []string{networkTestNodeTag}, Protocol: "tcp", Port: networkMongoDBPort}},
+		"test-iap-firewall": {resource: networkDesired("test-iap-firewall", bootstrap.ResourceFirewall, names.IAPFirewall, project, "global", networkProvider(project, "global", "firewalls", names.IAPFirewall), networkParent),
+			state: networkStateV1{Mode: "ingress", Source: isolation.IAPTCPSourceCIDR, Targets: []string{names.NodeTag}, Protocol: "tcp", Port: networkSSHPort}},
+		"test-internal-firewall": {resource: networkDesired("test-internal-firewall", bootstrap.ResourceFirewall, names.InternalFirewall, project, "global", networkProvider(project, "global", "firewalls", names.InternalFirewall), networkParent),
+			state: networkStateV1{Mode: "ingress", Source: names.NodeTag, Targets: []string{names.NodeTag}, Protocol: "tcp", Port: networkMongoDBPort}},
 	}
 	if len(resources) != len(intent.ResourceIDs) {
 		return nil, networkError(NetworkFailureTarget, "resource count")
@@ -140,9 +141,9 @@ func expectedNetworkResources(intent bootstrap.StepIntent, resources []bootstrap
 		description := networkOwnershipDescription(entry.resource)
 		switch entry.resource.ID {
 		case "test-iap-firewall":
-			expected.firewall = iapFirewallSpec(vpc, description)
+			expected.firewall = iapFirewallSpec(vpc, description, names)
 		case "test-internal-firewall":
-			expected.firewall = internalFirewallSpec(vpc, description)
+			expected.firewall = internalFirewallSpec(vpc, description, names)
 		}
 		result = append(result, expected)
 	}
@@ -159,40 +160,6 @@ func canonicalPrivateIPv4Prefix(value string) bool {
 	return err == nil && prefix.Addr().Is4() && prefix.Addr().IsPrivate() && prefix == prefix.Masked() && prefix.Bits() < 32
 }
 
-func (expected expectedNetworkResource) createArguments() []string {
-	switch expected.resource.Kind {
-	case bootstrap.ResourceNetwork:
-		return networkCreateArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceSubnetwork:
-		return subnetCreateArguments(expected.command, expected.resource.Name, expected.vpc, expected.cidr)
-	case bootstrap.ResourceRouter:
-		return routerCreateArguments(expected.command, expected.resource.Name, expected.vpc)
-	case bootstrap.ResourceNAT:
-		return natCreateArguments(expected.command, expected.resource.Name, expected.router)
-	default:
-		return firewallCreateArguments(expected.command, expected.firewall)
-	}
-}
-
-func (expected expectedNetworkResource) observeArguments() []string {
-	switch expected.resource.Kind {
-	case bootstrap.ResourceNetwork:
-		return networkObserveArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceSubnetwork:
-		return subnetObserveArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceRouter:
-		return routerObserveArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceNAT:
-		return natObserveArguments(expected.command, expected.router)
-	default:
-		return firewallObserveArguments(expected.command, expected.resource.Name)
-	}
-}
-
-func (expected expectedNetworkResource) statusArguments() []string {
-	return natStatusArguments(expected.command, expected.router)
-}
-
 // Wire projections. Pointer fields distinguish an absent provider value from
 // its zero value where the distinction is security-relevant.
 type networkListWire struct {
@@ -200,6 +167,7 @@ type networkListWire struct {
 	Name                  string `json:"name"`
 	SelfLink              string `json:"selfLink"`
 	AutoCreateSubnetworks *bool  `json:"autoCreateSubnetworks"`
+	Description           string `json:"description"`
 	IPv4Range             string `json:"IPv4Range"`
 	Peerings              []struct {
 		Name string `json:"name"`
@@ -238,11 +206,12 @@ type routerListWire struct {
 	EncryptedInterconnectRouter bool `json:"encryptedInterconnectRouter"`
 }
 type natOwnerWire struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	SelfLink    string `json:"selfLink"`
-	Region      string `json:"region"`
-	Fingerprint string `json:"fingerprint"`
+	ID       string        `json:"id"`
+	Name     string        `json:"name"`
+	SelfLink string        `json:"selfLink"`
+	Region   string        `json:"region"`
+	Network  string        `json:"network"`
+	NATs     []natListWire `json:"nats"`
 }
 type natListWire struct {
 	Name                          string   `json:"name"`
@@ -283,8 +252,9 @@ type firewallListWire struct {
 }
 
 type networkObservation struct {
-	present       bool
-	incarnationID string
+	present             bool
+	incarnationID       string
+	parentIncarnationID string
 }
 
 // parseObservation reduces one exact-name read to presence. A present
@@ -400,6 +370,9 @@ func parseNetworkObservation(expected expectedNetworkResource, data []byte) (net
 	if len(item.Peerings) != 0 {
 		return networkObservation{}, expected.drift("has network peerings")
 	}
+	if item.Description != networkOwnershipDescription(expected.resource) {
+		return networkObservation{}, expected.drift("ownership description changed")
+	}
 	state := networkStateV1{}
 	if item.AutoCreateSubnetworks != nil && !*item.AutoCreateSubnetworks && item.IPv4Range == "" {
 		state.Mode = "custom-subnet"
@@ -479,7 +452,7 @@ func parseRouterObservation(expected expectedNetworkResource, data []byte) (netw
 
 func parseNATObservation(expected expectedNetworkResource, data []byte) (networkObservation, error) {
 	var wire []natListWire
-	if err := decodeNetworkProviderJSON(data, &wire); err != nil {
+	if err := decodeNetworkProviderJSON(data, &wire); err != nil || wire == nil {
 		return networkObservation{}, networkError(NetworkFailureSchema, expected.resource.ID+" observation")
 	}
 	var found *natListWire
@@ -516,11 +489,21 @@ func (expected expectedNetworkResource) parseNATOwner(data []byte) (string, erro
 	item := wire[0]
 	region, regionOK := normalizeComputeLocation(item.Region, expected.command.project, "regions")
 	if item.Name != expected.router || !computeSelfLinkMatches(item.SelfLink, expected.resource.ParentProviderID) ||
-		!regionOK || region != expected.command.region || !validNetworkID(item.ID) ||
-		!validRouterFingerprint(item.Fingerprint) {
+		!regionOK || region != expected.command.region || !validNetworkID(item.ID) || item.ID != expected.parentIncarnationID ||
+		!computeSelfLinkMatches(item.Network, networkProvider(expected.command.project, "global", "networks", expected.vpc)) {
 		return "", networkError(NetworkFailureSchema, expected.resource.ID+" owner")
 	}
-	return item.ID + ":" + item.Fingerprint, nil
+	// A NAT is router configuration, not an independently versioned resource.
+	// Verify it again in the same response that supplies the original parent ID.
+	encoded, err := json.Marshal(item.NATs)
+	if err != nil {
+		return "", networkError(NetworkFailureSchema, expected.resource.ID+" owner configuration")
+	}
+	observed, err := parseNATObservation(expected, encoded)
+	if err != nil || !observed.present {
+		return "", networkError(NetworkFailureDrift, expected.resource.ID+" owner configuration changed")
+	}
+	return item.ID, nil
 }
 
 // parseNATStatus proves the NAT is operational: the router status names

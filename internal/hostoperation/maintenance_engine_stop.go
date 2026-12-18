@@ -1,0 +1,92 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package hostoperation
+
+import (
+	"context"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+)
+
+type MaintenanceEngineStopped struct {
+	Schema        string                    `json:"schema"`
+	OperationID   string                    `json:"operationId"`
+	JournalSHA256 string                    `json:"journalSHA256"`
+	Units         []hostsystemd.StopReceipt `json:"units"`
+	ObservedAt    time.Time                 `json:"observedAt"`
+}
+
+// Caller holds s.mu. The service capabilities keep their original deadline;
+// refreshing ownership cannot extend their recovery or clean-exit evidence.
+func (s *maintenanceSession) engineStopDeadline(now time.Time) (time.Time, error) {
+	until, err := s.serviceStopDeadline(now)
+	if err != nil || s.engineFiles.SHA256() == "" {
+		return time.Time{}, ErrMaintenanceRequest
+	}
+	for _, files := range s.serviceStopFiles {
+		var stopped maintenanceServiceStoppedRecord
+		if files[2] == nil || !decodeAutomationRecord(files[2].data, &stopped) {
+			return time.Time{}, ErrMaintenanceRequest
+		}
+		if stopped.Receipt.Signal.Intent.ExpiresAt.Before(until) {
+			until = stopped.Receipt.Signal.Intent.ExpiresAt
+		}
+	}
+	if !now.Before(until) {
+		return time.Time{}, ErrMaintenanceRequest
+	}
+	return until, nil
+}
+
+func (s *maintenanceSession) stopEngine(ctx context.Context) (MaintenanceEngineStopped, error) {
+	fail := func() (MaintenanceEngineStopped, error) {
+		if s != nil {
+			s.mu.Lock()
+			s.failed = true
+			s.mu.Unlock()
+		}
+		return MaintenanceEngineStopped{}, ErrMaintenanceRequest
+	}
+	if s == nil || ctx == nil || ctx.Err() != nil || s.engine == nil || s.native == nil {
+		return fail()
+	}
+	s.mu.Lock()
+	until, err := s.engineStopDeadline(time.Now().UTC())
+	if err != nil || s.engineStopAttempted || !s.serviceStopAttempted {
+		s.mu.Unlock()
+		return fail()
+	}
+	s.engineStopAttempted = true
+	s.mu.Unlock()
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	defer func() {
+		for _, client := range s.serviceStopClients {
+			client.Close()
+		}
+	}()
+	if s.revalidate(ctx) != nil || s.serviceStops[0].RecheckStopped(ctx) != nil || s.serviceStops[1].RecheckStopped(ctx) != nil {
+		return fail()
+	}
+	authority := &maintenanceEngineStopAuthority{session: s, until: until}
+	units, err := s.engine.StopUnits(ctx, authority)
+	if err != nil || len(units) != 2 || s.revalidate(ctx) != nil || ctx.Err() != nil {
+		return fail()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	if _, err := s.engineStopDeadline(now); err != nil || s.engineStopFiles[1][2] == nil {
+		s.failed = true
+		return MaintenanceEngineStopped{}, ErrMaintenanceRequest
+	}
+	for index, receipt := range units {
+		var completed maintenanceEngineStopOutcomeRecord
+		if s.engineStopFiles[index][2] == nil || !decodeAutomationRecord(s.engineStopFiles[index][2].data, &completed) || completed.Receipt != receipt || !receipt.StoppedVerified || receipt.Result != "done" {
+			s.failed = true
+			return MaintenanceEngineStopped{}, ErrMaintenanceRequest
+		}
+	}
+	return MaintenanceEngineStopped{"HostMaintenanceEngineStoppedV1", s.intent.OperationID, maintenanceDigest(s.engineStopFiles[1][2].data), units, now}, nil
+}

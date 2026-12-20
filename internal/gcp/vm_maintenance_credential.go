@@ -196,6 +196,12 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		if pin.validUntil.Before(until) {
 			until = pin.validUntil
 		}
+		// Ownership is observed before the compute read: at live provider speed
+		// the observation takes about 45 s, which expired the one-minute compute
+		// evidence before signing when it ran after the admission record.
+		if _, err := owner.Observe(stageCtx); err != nil || !current() {
+			return refuse("ownership before signing")
+		}
 		// The one-minute compute evidence is read last, just before signing: the
 		// recovery read takes minutes at live provider speed, so reading compute
 		// first let it expire before the certificate was requested.
@@ -230,7 +236,9 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		}{"VMMaintenanceCredentialAdmissionV1", backupHash(ephemeral.PublicKey()), profile.SHA256(), backupHash(key.Marshal()), login.JSON(), compute.instanceSHA, recovery.routeSHA, recovery.protectionSHA, target, last, until}) != nil {
 			return refuse("admission record")
 		}
-		if _, err := owner.Observe(stageCtx); err != nil || !fresh() || !j.slotsAbsent("dispatch", "result", "ready") {
+		// Newest makes no provider request; it refuses once the ownership
+		// continuity window observed above has lapsed.
+		if _, held := owner.Newest(); !held || !fresh() || !j.slotsAbsent("dispatch", "result", "ready") {
 			return refuse("ownership before signing")
 		}
 		if j.write("dispatch", struct {

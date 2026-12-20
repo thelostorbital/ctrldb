@@ -83,9 +83,10 @@ func (s *maintenanceSession) validServiceStopIntent(index int, record maintenanc
 		r.Schema != schema || r.Creation != original.creation || r.ProviderCreatedAt != original.started.ProviderCreatedAt ||
 		r.ProviderStartedAt.IsZero() || r.ProviderStartedAt.Location() != time.UTC || r.ProviderStartedAt.Before(r.ProviderCreatedAt) ||
 		r.PID <= 1 || r.PID > 0x7fffffff || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(r.ProviderStartedAt) || r.ObservedAt.Before(provider.RecordedAt) ||
-		i.ExpiresAt.Location() != time.UTC || i.ExpiresAt.Nanosecond() != 0 || i.ExpiresAt.After(provider.ValidUntil) ||
+		i.ExpiresAt.Location() != time.UTC || i.ExpiresAt.Nanosecond() != 0 || i.ExpiresAt.After(provider.ValidUntil.Add(MaxMaintenanceServiceExitWait)) ||
 		i.ExpiresAt.After(r.ObservedAt.Add(5*time.Minute)) ||
 		record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(r.ObservedAt) ||
+		!record.RecordedAt.Before(provider.ValidUntil) ||
 		record.RecordedAt.After(time.Now().UTC()) || !record.RecordedAt.Before(i.ExpiresAt) {
 		return false
 	}

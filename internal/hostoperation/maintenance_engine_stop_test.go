@@ -100,10 +100,22 @@ func TestMaintenanceEngineStopJournalBindsRecoveryAndOrderedInvocations(t *testi
 	if s.checkJournal() != nil || noMaintenanceFence(root) {
 		t.Fatal("completed engine stop cleared fence")
 	}
-	if until, err := s.engineStopDeadline(intent.RecordedAt); err != nil || until != intent.ExpiresAt {
+	// The engine stop has its own controller provider check (owner decision
+	// 2026-12-20): the host bounds it by the signed request and the route
+	// bytes, not by the services' clean-exit capabilities.
+	var route maintenanceRouteBytesRecord
+	if !decodeAutomationRecord(s.routeBytesFile.data, &route) {
+		t.Fatal("route fixture")
+	}
+	expected := s.request.request.ValidUntil
+	if route.Route.ValidUntil.Before(expected) {
+		expected = route.Route.ValidUntil
+	}
+	expected = expected.Truncate(time.Second)
+	if until, err := s.engineStopDeadline(intent.RecordedAt); err != nil || until != expected {
 		t.Fatal("bounded engine deadline refused", err)
 	}
-	if _, err := s.engineStopDeadline(intent.ExpiresAt); err == nil {
+	if _, err := s.engineStopDeadline(expected); err == nil {
 		t.Fatal("expired engine stop admitted")
 	}
 	for name, alter := range map[string]func(*maintenanceEngineStopIntentRecord){
@@ -114,8 +126,10 @@ func TestMaintenanceEngineStopJournalBindsRecoveryAndOrderedInvocations(t *testi
 		"wrong manager":  func(v *maintenanceEngineStopIntentRecord) { v.Manager = "org.freedesktop.systemd1" },
 		"wrong order":    func(v *maintenanceEngineStopIntentRecord) { v.Units[0], v.Units[1] = v.Units[1], v.Units[0] },
 		"expired":        func(v *maintenanceEngineStopIntentRecord) { v.ExpiresAt = v.RecordedAt.Truncate(time.Second) },
-		"extended":       func(v *maintenanceEngineStopIntentRecord) { v.ExpiresAt = v.ExpiresAt.Add(time.Second) },
-		"old":            func(v *maintenanceEngineStopIntentRecord) { v.RecordedAt = v.RecordedAt.Add(-time.Hour) },
+		"extended": func(v *maintenanceEngineStopIntentRecord) {
+			v.ExpiresAt = v.RecordedAt.Add(MaintenanceRequestLifetime + 2*time.Second).Truncate(time.Second)
+		},
+		"old": func(v *maintenanceEngineStopIntentRecord) { v.RecordedAt = v.RecordedAt.Add(-time.Hour) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := intent

@@ -57,13 +57,14 @@ func (s *maintenanceSession) validEngineStopIntent(r maintenanceEngineStopIntent
 	if s.engineFiles.SHA256() == "" || s.providerBoundaryFile == nil || r.Schema != "HostMaintenanceEngineStopIntentV1" || r.OperationID != s.intent.OperationID || !s.journalHasRequest(r.RequestSHA256) || r.ProviderBoundarySHA256 != maintenanceDigest(s.providerBoundaryFile.data) || r.EngineSHA256 != s.engineFiles.SHA256() || r.Units != s.engineStopUnits() || len(r.Manager) > 128 || !maintenanceManagerPattern.MatchString(r.Manager) || !maintenanceEngineTime(r.RecordedAt) || r.ExpiresAt.Location() != time.UTC || r.ExpiresAt.Nanosecond() != 0 || !r.RecordedAt.Before(r.ExpiresAt) {
 		return false
 	}
-	var provider maintenanceProviderBoundaryRecord
-	if !decodeAutomationRecord(s.providerBoundaryFile.data, &provider) || r.ExpiresAt.After(provider.ValidUntil) {
+	// The engine stop has its own controller provider check and is bounded by
+	// one signed request (at most MaintenanceRequestLifetime).
+	if r.ExpiresAt.After(r.RecordedAt.Add(MaintenanceRequestLifetime)) {
 		return false
 	}
 	for index, files := range s.serviceStopFiles {
 		var stopped maintenanceServiceStoppedRecord
-		if files[2] == nil || r.ServicesSHA256[index] != maintenanceDigest(files[2].data) || !decodeAutomationRecord(files[2].data, &stopped) || r.RecordedAt.Before(stopped.RecordedAt) || r.ExpiresAt.After(stopped.Receipt.Signal.Intent.ExpiresAt) {
+		if files[2] == nil || r.ServicesSHA256[index] != maintenanceDigest(files[2].data) || !decodeAutomationRecord(files[2].data, &stopped) || r.RecordedAt.Before(stopped.RecordedAt) {
 			return false
 		}
 	}

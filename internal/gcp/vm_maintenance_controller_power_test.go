@@ -83,6 +83,12 @@ func prepareStoppedPowerFixture(f maintenanceSessionFixture, s *maintenanceContr
 	if err := s.stopServices(s.requestUntil); err != nil {
 		return err
 	}
+	// The engine stop's own provider check (verifyProviderForEngineStop).
+	s.mu.Lock()
+	engine := boundary
+	engine.ObservedAt, engine.CompletedAt = f.clock(), f.clock()
+	s.engineBoundary = &engine
+	s.mu.Unlock()
 	if err := s.stopEngine(s.requestUntil); err != nil {
 		return err
 	}

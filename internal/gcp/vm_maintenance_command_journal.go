@@ -45,15 +45,18 @@ type maintenanceControllerSession struct {
 	preparationUntil                          time.Time
 	// refusal is the fixed name of the first step that refused, reported by
 	// a failed restart (never provider text).
-	refusal                         string
-	failed, finished                bool
-	fenceAcknowledged               bool
-	paused                          *hostmongo.PBMPITRMaintenanceState
-	drained                         *hostmongo.PBMPITRDrainObservation
-	bridged                         *hostoperation.PITRVerificationInput
-	pitrBytes                       *hostoperation.PITRByteVerification
-	routeBytes                      *vmmaintenance.RouteBytes
-	providerBoundary                *vmmaintenance.ProviderBoundary
+	refusal           string
+	failed, finished  bool
+	fenceAcknowledged bool
+	paused            *hostmongo.PBMPITRMaintenanceState
+	drained           *hostmongo.PBMPITRDrainObservation
+	bridged           *hostoperation.PITRVerificationInput
+	pitrBytes         *hostoperation.PITRByteVerification
+	routeBytes        *vmmaintenance.RouteBytes
+	providerBoundary  *vmmaintenance.ProviderBoundary
+	// engineBoundary is the engine stop's own fresh provider check, made
+	// after the services stopped (owner decision 2026-12-20).
+	engineBoundary                  *vmmaintenance.ProviderBoundary
 	pitrRecordedAt, routeRecordedAt time.Time
 	providerJournalSHA256           string
 	servicesStopped                 *hostoperation.MaintenanceServicesStopped

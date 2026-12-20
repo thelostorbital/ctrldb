@@ -144,16 +144,39 @@ func writeServiceStopFixture(t *testing.T, s *maintenanceSession, index, count i
 
 func TestMaintenanceServiceStopJournalRequiresOriginalOrderedIncarnations(t *testing.T) {
 	s, root, _, provider := serviceStopJournalFixture(t)
-	until, err := s.serviceStopDeadline(provider.RecordedAt)
-	expected := provider.ValidUntil
-	if s.request.request.ValidUntil.Before(expected) {
-		expected = s.request.request.ValidUntil
+	var route maintenanceRouteBytesRecord
+	if !decodeAutomationRecord(s.routeBytesFile.data, &route) {
+		t.Fatal("route fixture")
 	}
-	if err != nil || !until.Equal(expected.Truncate(time.Second)) {
+	bounded := func(until time.Time) time.Time {
+		for _, bound := range []time.Time{s.request.request.ValidUntil, route.Route.ValidUntil} {
+			if bound.Before(until) {
+				until = bound
+			}
+		}
+		return until.Truncate(time.Second)
+	}
+	until, err := s.serviceSignalDeadline(provider.RecordedAt)
+	if err != nil || !until.Equal(bounded(provider.ValidUntil)) {
 		t.Fatal("fresh bounded recovery refused", err)
 	}
-	if _, err := s.serviceStopDeadline(provider.ValidUntil); err == nil {
+	if _, err := s.serviceSignalDeadline(provider.ValidUntil); err == nil {
 		t.Fatal("expired recovery admitted a signal")
+	}
+	// The clean-exit wait after a signal sent inside the provider check may
+	// outlast the check by MaxMaintenanceServiceExitWait, within the request
+	// and the route bytes (owner decision 2026-12-20).
+	exit, err := s.serviceExitDeadline(provider.RecordedAt)
+	if err != nil || !exit.Equal(bounded(provider.ValidUntil.Add(MaxMaintenanceServiceExitWait))) || exit.Before(until) {
+		t.Fatal("clean-exit wait not bounded by the request", err)
+	}
+	if provider.ValidUntil.Before(exit) {
+		if _, err := s.serviceExitDeadline(provider.ValidUntil); err != nil {
+			t.Fatal("clean-exit wait ended with the provider check", err)
+		}
+	}
+	if _, err := s.serviceExitDeadline(exit); err == nil {
+		t.Fatal("clean-exit wait outlived its bound")
 	}
 	first, signal, stopped := writeServiceStopFixture(t, s, 0, 3)
 	second, _, _ := writeServiceStopFixture(t, s, 1, 3)
@@ -182,8 +205,9 @@ func TestMaintenanceServiceStopJournalRequiresOriginalOrderedIncarnations(t *tes
 			"wrong provider":   func(v *maintenanceServiceStopIntentRecord) { v.ProviderBoundarySHA256 = strings.Repeat("0", 64) },
 			"expired deadline": func(v *maintenanceServiceStopIntentRecord) { v.Intent.ExpiresAt = v.RecordedAt.Truncate(time.Second) },
 			"long deadline": func(v *maintenanceServiceStopIntentRecord) {
-				v.Intent.ExpiresAt = provider.ValidUntil.Add(time.Second).Truncate(time.Second)
+				v.Intent.ExpiresAt = provider.ValidUntil.Add(MaxMaintenanceServiceExitWait + 2*time.Second).Truncate(time.Second)
 			},
+			"signal after the provider check": func(v *maintenanceServiceStopIntentRecord) { v.RecordedAt = provider.ValidUntil },
 		} {
 			t.Run(name+original.Intent.Service, func(t *testing.T) {
 				bad := original

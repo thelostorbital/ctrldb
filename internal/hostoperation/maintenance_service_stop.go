@@ -21,28 +21,66 @@ type MaintenanceServicesStopped struct {
 	ObservedAt             time.Time                        `json:"observedAt"`
 }
 
+// MaxMaintenanceServiceExitWait bounds how long after the provider check a
+// signalled service may take to exit cleanly. The provider check admits each
+// stop signal; the exit wait after it is bounded by the signed request, the
+// route bytes and this limit (owner decision 2026-12-20: live attempt 171 had
+// 35 s left inside the one-minute check, not enough for PBM and MongoDB to
+// stop on a real host).
+const MaxMaintenanceServiceExitWait = 2 * time.Minute
+
 // Caller holds s.mu. Historic journal validity is separate from evidence that
 // is still fresh enough to admit a new signal. A refresh may keep the same owner
 // alive; it cannot extend the recovery/provider byte evidence window.
-func (s *maintenanceSession) serviceStopDeadline(now time.Time) (time.Time, error) {
-	if s == nil || s.failed || s.providerBoundaryFile == nil || s.routeBytesFile == nil || !s.request.fresh(now) || s.checkJournal() != nil {
-		return time.Time{}, ErrMaintenanceRequest
-	}
-	var provider maintenanceProviderBoundaryRecord
-	var route maintenanceRouteBytesRecord
-	if !decodeAutomationRecord(s.providerBoundaryFile.data, &provider) || !decodeAutomationRecord(s.routeBytesFile.data, &route) ||
-		!provider.Boundary.ValidAt(now) || !route.Route.ValidAt(now) || !now.Before(provider.ValidUntil) {
+func (s *maintenanceSession) serviceSignalDeadline(now time.Time) (time.Time, error) {
+	provider, route, err := s.serviceStopEvidence(now)
+	if err != nil || !provider.Boundary.ValidAt(now) || !now.Before(provider.ValidUntil) {
 		return time.Time{}, ErrMaintenanceRequest
 	}
 	until := provider.ValidUntil
-	if s.request.request.ValidUntil.Before(until) {
-		until = s.request.request.ValidUntil
+	for _, bound := range []time.Time{s.request.request.ValidUntil, route.Route.ValidUntil} {
+		if bound.Before(until) {
+			until = bound
+		}
 	}
 	until = until.Truncate(time.Second)
 	if !now.Before(until) {
 		return time.Time{}, ErrMaintenanceRequest
 	}
 	return until, nil
+}
+
+// Caller holds s.mu. serviceExitDeadline bounds the clean-exit wait and its
+// custody rechecks once the signal was sent inside the provider check. It is
+// never used to admit a signal.
+func (s *maintenanceSession) serviceExitDeadline(now time.Time) (time.Time, error) {
+	provider, route, err := s.serviceStopEvidence(now)
+	if err != nil {
+		return time.Time{}, ErrMaintenanceRequest
+	}
+	until := provider.ValidUntil.Add(MaxMaintenanceServiceExitWait)
+	for _, bound := range []time.Time{s.request.request.ValidUntil, route.Route.ValidUntil} {
+		if bound.Before(until) {
+			until = bound
+		}
+	}
+	until = until.Truncate(time.Second)
+	if !now.Before(until) {
+		return time.Time{}, ErrMaintenanceRequest
+	}
+	return until, nil
+}
+
+// Caller holds s.mu.
+func (s *maintenanceSession) serviceStopEvidence(now time.Time) (maintenanceProviderBoundaryRecord, maintenanceRouteBytesRecord, error) {
+	var provider maintenanceProviderBoundaryRecord
+	var route maintenanceRouteBytesRecord
+	if s == nil || s.failed || s.providerBoundaryFile == nil || s.routeBytesFile == nil || !s.request.fresh(now) || s.checkJournal() != nil ||
+		!decodeAutomationRecord(s.providerBoundaryFile.data, &provider) || !decodeAutomationRecord(s.routeBytesFile.data, &route) ||
+		!route.Route.ValidAt(now) {
+		return provider, route, ErrMaintenanceRequest
+	}
+	return provider, route, nil
 }
 
 // stopServices is reached only through the separately signed fixed command.
@@ -62,8 +100,10 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		return fail()
 	}
 	s.mu.Lock()
-	until, err := s.serviceStopDeadline(time.Now().UTC())
-	if err != nil || s.serviceStopAttempted || s.engine != nil {
+	now := time.Now().UTC()
+	signalUntil, err := s.serviceSignalDeadline(now)
+	until, exitErr := s.serviceExitDeadline(now)
+	if err != nil || exitErr != nil || s.serviceStopAttempted || s.engine != nil {
 		s.mu.Unlock()
 		return fail()
 	}
@@ -113,7 +153,7 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	}
 	var stopped [2]hostdocker.ServiceStoppedReceipt
 	for index := range stopped {
-		stopped[index], err = waitMaintenanceServiceStopped(ctx, stops[index])
+		stopped[index], err = waitMaintenanceServiceStopped(ctx, stops[index], signalUntil)
 		if err != nil {
 			return fail()
 		}
@@ -123,8 +163,8 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now().UTC()
-	if _, err := s.serviceStopDeadline(now); err != nil || s.serviceStopFiles[0][2] == nil || s.serviceStopFiles[1][2] == nil {
+	now = time.Now().UTC()
+	if _, err := s.serviceExitDeadline(now); err != nil || s.serviceStopFiles[0][2] == nil || s.serviceStopFiles[1][2] == nil {
 		s.failed = true
 		return MaintenanceServicesStopped{}, ErrMaintenanceRequest
 	}
@@ -167,11 +207,16 @@ func (s *maintenanceSession) prepareServiceStop(ctx context.Context, index int, 
 	return stop, client, nil
 }
 
-func waitMaintenanceServiceStopped(ctx context.Context, stop hostdocker.ServiceStop) (hostdocker.ServiceStoppedReceipt, error) {
+// The signal must be acknowledged before signalUntil (the provider check);
+// only the wait for the clean exit may continue after it, to ctx's deadline.
+func waitMaintenanceServiceStopped(ctx context.Context, stop hostdocker.ServiceStop, signalUntil time.Time) (hostdocker.ServiceStoppedReceipt, error) {
 	fail := func() (hostdocker.ServiceStoppedReceipt, error) {
 		return hostdocker.ServiceStoppedReceipt{}, ErrMaintenanceRequest
 	}
-	if _, err := stop.Signal(ctx); err != nil {
+	signalCtx, cancel := context.WithDeadline(ctx, signalUntil)
+	signal, err := stop.Signal(signalCtx)
+	cancel()
+	if err != nil || !signal.AcknowledgedAt.Before(signalUntil) {
 		return fail()
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)

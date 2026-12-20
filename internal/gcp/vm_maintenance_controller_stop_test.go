@@ -108,6 +108,14 @@ func TestMaintenanceStopCommandsRequireCleanBoundReceipts(t *testing.T) {
 				if err := s.stopServices(s.requestUntil); err != nil {
 					return err
 				}
+				// The engine stop's own provider check (verifyProviderForEngineStop
+				// in the restart flow).
+				s.mu.Lock()
+				engine := provider
+				engine.ObservedAt, engine.CompletedAt = f.clock(), f.clock()
+				engine.ValidUntil = engine.CompletedAt.Add(30 * time.Second)
+				s.engineBoundary = &engine
+				s.mu.Unlock()
 				if tt.fault == "canceled after services" {
 					cancel()
 				}
@@ -142,10 +150,16 @@ func TestMaintenanceStopReceiptValidation(t *testing.T) {
 	}
 	original := hostoperation.MaintenanceServicesStopped{Schema: "HostMaintenanceServicesStoppedV1", OperationID: "op-example", ProviderBoundarySHA256: strings.Repeat("a", 64), PBM: service("pbm", "HostPBM", "-pbm", "c", "SIGINT"), MongoDB: service("mongodb", "HostMongo", "-mongod", "d", "SIGTERM"), ObservedAt: now}
 	valid := func(r hostoperation.MaintenanceServicesStopped) bool {
-		return validMaintenanceServicesStopped(r, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, now, until)
+		return validMaintenanceServicesStopped(r, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, now, now.Add(time.Second), until)
 	}
 	if !valid(original) {
 		t.Fatal("valid service receipt rejected")
+	}
+	// The provider check admits the signals; the clean-exit capability may
+	// outlive it (owner decision 2026-12-20). A signal acknowledged at or
+	// after the check's end is refused.
+	if validMaintenanceServicesStopped(original, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, now, now, until) {
+		t.Fatal("signal after the provider check accepted")
 	}
 	for _, mutate := range []func(*hostoperation.MaintenanceServicesStopped){
 		func(r *hostoperation.MaintenanceServicesStopped) { r.OperationID = "foreign" },

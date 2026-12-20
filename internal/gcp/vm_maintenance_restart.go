@@ -233,23 +233,32 @@ func (s *maintenanceControllerSession) restartDeadline() time.Time {
 }
 
 // restartStopChainAllowance is how long the held host request must still
-// last for the stop chain (stop-services, stop-engine and the finish that
-// runs on the held request once the engine is stopped) to need no renewal.
+// last for a stop stage to need no renewal: stop-services (whose clean-exit
+// wait may use the rest of the request) and the engine's provider check.
 const restartStopChainAllowance = 60 * time.Second
 
+// restartEngineStopAllowance covers stop-engine and the finish that runs on
+// the held request once the engine is stopped. It is shorter: the engine's
+// own provider check has just completed and a renewal would consume it.
+const restartEngineStopAllowance = 30 * time.Second
+
 // refreshRestartBeforeStop renews before a stop stage only when the held
-// request cannot cover the rest of the stop chain. Every stop exchange is
-// already bounded by the provider check, which lasts one minute after its
-// reads complete; a renewal signs from fresh ownership reads (about 45 s at
-// live provider speed) and cannot extend that bound. Live attempt 170
-// renewed with 79 s of the request left, and the provider check expired
-// before stop-services was sent.
+// request cannot cover the rest of that stage. Stop signals must be sent
+// inside the provider check, which lasts one minute after its reads
+// complete; a renewal signs from fresh ownership reads (about 45 s at live
+// provider speed) and cannot extend that bound. Live attempt 170 renewed with
+// 79 s of the request left, and the provider check expired before
+// stop-services was sent.
 func (s *maintenanceControllerSession) refreshRestartBeforeStop(owner *control.DeploymentOwnership) error {
+	return s.refreshRestartBeforeStopWithin(owner, restartStopChainAllowance)
+}
+
+func (s *maintenanceControllerSession) refreshRestartBeforeStopWithin(owner *control.DeploymentOwnership, allowance time.Duration) error {
 	if s == nil {
 		return errVMMaintenanceSession
 	}
 	s.mu.Lock()
-	covered := owner != nil && s.current() && !s.requestUntil.Before(s.last.Add(restartStopChainAllowance))
+	covered := owner != nil && s.current() && !s.requestUntil.Before(s.last.Add(allowance))
 	s.mu.Unlock()
 	if covered {
 		return nil
@@ -331,11 +340,23 @@ func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, own
 	if err := s.verifyRecoveryForStop(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON, maxBytes); err != nil {
 		return err
 	}
-	for _, stage := range []func(time.Time) error{s.stopServices, s.stopEngine} {
-		if err := s.refreshRestartBeforeStop(owner); err != nil {
+	// The pre-stop provider check admits the service signals; the engine stop
+	// gets its own fresh provider check once the services have exited (owner
+	// decision 2026-12-20).
+	for _, stage := range []struct {
+		allowance time.Duration
+		run       func(time.Time) error
+	}{
+		{restartStopChainAllowance, s.stopServices},
+		{restartStopChainAllowance, func(time.Time) error {
+			return s.verifyProviderForEngineStop(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON)
+		}},
+		{restartEngineStopAllowance, s.stopEngine},
+	} {
+		if err := s.refreshRestartBeforeStopWithin(owner, stage.allowance); err != nil {
 			return err
 		}
-		if err := stage(s.restartDeadline()); err != nil {
+		if err := stage.run(s.restartDeadline()); err != nil {
 			return err
 		}
 	}

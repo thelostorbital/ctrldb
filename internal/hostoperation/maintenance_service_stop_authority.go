@@ -39,9 +39,12 @@ func (a *maintenanceServiceStopAuthority) BeforeServiceStop(ctx context.Context,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The signal itself needs a current provider check; the capability's
+	// expiry (a.until) bounds only the clean-exit wait that follows.
 	now := time.Now().UTC()
-	until, err := s.serviceStopDeadline(now)
-	if err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
+	_, signalErr := s.serviceSignalDeadline(now)
+	until, err := s.serviceExitDeadline(now)
+	if signalErr != nil || err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
 		return ErrMaintenanceRequest
 	}
 	record := maintenanceServiceStopIntentRecord{"HostMaintenanceServiceStopIntentV1", s.intent.OperationID, s.request.SHA256(),
@@ -80,7 +83,7 @@ func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Cont
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	until, err := s.serviceStopDeadline(time.Now().UTC())
+	until, err := s.serviceExitDeadline(time.Now().UTC())
 	if err != nil || ctx.Err() != nil || a.until.After(until) || !time.Now().UTC().Before(a.until) || s.serviceStopFiles[a.index][0] == nil {
 		return ErrMaintenanceRequest
 	}

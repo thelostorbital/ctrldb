@@ -40,6 +40,13 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 	// refused names an admission refusal, which happens before a session (and
 	// its own refusal name) exists. Fixed text only.
 	var refused string
+	// refuse records the first named refusal before a session exists.
+	refuse := func(stage string) error {
+		if refused == "" {
+			refused = stage
+		}
+		return errVMMaintenanceSession
+	}
 	fail := func() ([]byte, error) {
 		if refused != "" {
 			return nil, refusalError{errVMMaintenanceSession, refused}
@@ -89,41 +96,50 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 	evidence, err := control.DuringVMMaintenanceStage(ctx, owner, approval, until, func(callCtx context.Context) error {
 		provider, err := reads.admission(callCtx)
 		if err != nil {
-			refused = refusalStage("admission", err)
-			return errVMMaintenanceSession
+			return refuse(refusalStage("admission", err))
 		}
 		var admission struct {
 			Schema, ApprovalSHA256, ReviewSHA256, ServiceEvidenceSHA256 string
 			ValidUntil                                                  time.Time
 		}
 		if err != nil || json.Unmarshal(provider, &admission) != nil || admission.Schema != "OriginalVMMaintenanceAdmissionV1" || admission.ApprovalSHA256 != approval.Scope().EnvelopeSHA256 || admission.ReviewSHA256 != h.digest || admission.ServiceEvidenceSHA256 != h.review.ServiceEvidenceSHA256 || !clock().UTC().Before(admission.ValidUntil) || !h.current(clock().UTC()) {
-			return errVMMaintenanceSession
+			return refuse("admission result")
 		}
 		var issued bool
 		access, issuedEvidence, issued = credential.current()
 		if now := clock().UTC(); !issued || !originalMaintenanceAccessMatches(h.basis, access, now, vmmaintenance.MaxRestartDuration) || issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, now) {
-			return errVMMaintenanceSession
+			return refuse("host access after admission")
 		}
 		if after == nil && access.ExpiresAt.Before(until) {
 			until = access.ExpiresAt
 		}
-		signed, err := owner.SignedVMMaintenanceHostRequest(callCtx, approval, key, h.basis.boot.grant.SessionKeySHA256())
+		// The admission's host evidence lasts at most 30 s, so the first
+		// request is signed from the newest verified renewal without another
+		// provider round trip (live attempts 172 and 173 renewed here and
+		// outlived it).
+		signed, err := owner.SignedNewestVMMaintenanceHostRequest(callCtx, approval, key, h.basis.boot.grant.SessionKeySHA256())
+		if err != nil {
+			return refuse("request signing")
+		}
 		var envelope hostoperation.MaintenanceEnvelope
 		var request hostoperation.MaintenanceRequest
-		if err != nil || !canonicalGrowthRecord(signed, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) || !clock().UTC().Before(admission.ValidUntil) {
-			return errVMMaintenanceSession
+		if !canonicalGrowthRecord(signed, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) {
+			return refuse("signed request")
+		}
+		if !clock().UTC().Before(admission.ValidUntil) {
+			return refuse("admission expired after signing")
 		}
 		parsed, err := hostoperation.ParseMaintenanceRequest(envelope.Request, clock().UTC())
 		if err != nil {
-			return errVMMaintenanceSession
+			return refuse("signed request")
 		}
 		journal, err = prepareMaintenanceCommandJournal(h.basis.source.directory, approval, signed, provider, clock().UTC(), until)
 		if err != nil {
-			return errVMMaintenanceSession
+			return refuse("command journal")
 		}
 		var callbacks atomic.Int32
 		if issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, clock().UTC()) {
-			return errVMMaintenanceSession
+			return refuse("host access before session")
 		}
 		// The stream ends at until: the credential's expiry for a session alone,
 		// the restart's time limit for a restart, whose open stream may
@@ -132,18 +148,24 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		defer stopStream()
 		err = reads.during(streamCtx, public, signed, func(sessionCtx context.Context, wire *hosttransport.MaintenanceSession) error {
 			if callbacks.Add(1) != 1 || sessionCtx == nil || wire == nil {
-				return errVMMaintenanceSession
+				return refuse("session open")
 			}
 			defer func() { _ = wire.Close() }()
 			challenge, err := wire.Challenge()
+			if err != nil || sessionCtx.Err() != nil {
+				return refuse("session challenge")
+			}
 			now := clock().UTC()
-			if err != nil || sessionCtx.Err() != nil || now.Before(started) || !now.Before(admission.ValidUntil) || !h.current(now) || !maintenanceJournalUnchanged(journal) || journal.write("challenge", challenge) != nil {
-				return errVMMaintenanceSession
+			if now.Before(started) || !now.Before(admission.ValidUntil) {
+				return refuse("admission expired before challenge")
+			}
+			if !h.current(now) || !maintenanceJournalUnchanged(journal) || journal.write("challenge", challenge) != nil {
+				return refuse("challenge record")
 			}
 			session = &maintenanceControllerSession{preparationCredential: issuedEvidence, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, preparationUntil: until, last: now}
 			if issuedEvidence != nil {
 				if !issuedEvidence.admits(h, approval, access, clock().UTC()) || journal.write("credential-admission", struct{ Schema, JournalSHA256 string }{"VMMaintenanceCredentialEvidenceV1", issuedEvidence.digest}) != nil {
-					return errVMMaintenanceSession
+					return refuse("credential record")
 				}
 			}
 			workErr := work(session)
@@ -157,6 +179,11 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			return nil
 		})
 		if err != nil || callbacks.Load() != 1 || session == nil || callCtx.Err() != nil {
+			// A session names its own refusal; before it exists, name the
+			// connection.
+			if session == nil {
+				return refuse(refusalStage("session connection", err))
+			}
 			return errVMMaintenanceSession
 		}
 		if after == nil {

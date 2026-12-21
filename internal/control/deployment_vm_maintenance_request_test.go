@@ -215,6 +215,31 @@ func TestVMMaintenanceHostRequestUsesLiveApprovedOwner(t *testing.T) {
 			if _, err := hostoperation.ParseMaintenanceRequest(envelope.Request, clock.Now()); err != nil {
 				t.Fatal("signed request not fresh", err)
 			}
+			// The newest-renewal request makes no new observation: it carries
+			// exactly the renewal the owner already holds, within its expiry.
+			held, ok := owner.Newest()
+			if !ok {
+				t.Fatal("owner holds no current renewal")
+			}
+			newest, err := owner.SignedNewestVMMaintenanceHostRequest(ctx, a, key, pin)
+			if err != nil {
+				t.Fatal("signed newest owner request", err)
+			}
+			var newestEnvelope hostoperation.MaintenanceEnvelope
+			var newestRequest hostoperation.MaintenanceRequest
+			if json.Unmarshal(newest, &newestEnvelope) != nil || !ed25519.Verify(public, hostoperation.MaintenanceSigningBytes(newestEnvelope.Request), newestEnvelope.Signature) ||
+				json.Unmarshal(newestEnvelope.Request, &newestRequest) != nil {
+				t.Fatal("controller did not sign the exact newest request")
+			}
+			if after, ok := owner.Newest(); !ok || after.SHA256() != held.SHA256() || string(newestRequest.Lock) != string(held.handle.Bytes) || newestRequest.ValidUntil.After(held.ValidUntil()) {
+				t.Fatal("newest request observed again or exceeds the held renewal")
+			}
+			if _, err := hostoperation.ParseMaintenanceRequest(newestEnvelope.Request, clock.Now()); err != nil {
+				t.Fatal("newest request not fresh", err)
+			}
+			if signed, err := owner.SignedNewestVMMaintenanceHostRequest(ctx, a, key, hex.EncodeToString(make([]byte, 32))); err == nil || signed != nil {
+				t.Fatal("foreign enrollment pin signed a newest request")
+			}
 			if signed, err := owner.SignedVMMaintenanceHostRequest(ctx, a, key, hex.EncodeToString(make([]byte, 32))); err == nil || signed != nil {
 				t.Fatal("foreign enrollment pin signed")
 			}

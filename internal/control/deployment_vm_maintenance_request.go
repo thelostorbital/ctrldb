@@ -20,6 +20,13 @@ import (
 // Callers must retain this owner through all stages, including both halves of a
 // restart. The host independently verifies the original enrollment and lock.
 func (b *DeploymentOwnership) VMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval) ([]byte, error) {
+	return b.vmMaintenanceHostRequest(ctx, a, false)
+}
+
+// newest serializes the owner's newest verified renewal (Newest) instead of
+// observing again, so it makes no actor or provider request. The request is
+// bounded by that renewal's own expiry.
+func (b *DeploymentOwnership) vmMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, newest bool) ([]byte, error) {
 	fail := func() ([]byte, error) {
 		return nil, invalidBootstrapRecord("VM maintenance host request requires current reviewed owner")
 	}
@@ -35,7 +42,16 @@ func (b *DeploymentOwnership) VMMaintenanceHostRequest(ctx context.Context, a De
 	if !matched || !a.ValidAt(b.clock().UTC()) {
 		return fail()
 	}
-	e, err := b.Observe(ctx)
+	var e OwnershipEvidence
+	var err error
+	if newest {
+		var held bool
+		if e, held = b.Newest(); !held {
+			return fail()
+		}
+	} else {
+		e, err = b.Observe(ctx)
+	}
 	now := b.clock().UTC()
 	if err != nil || ctx.Err() != nil || !e.FreshAt(now) || !a.ValidAt(now) || !matchesDeploymentScope(e.handle.Record, a.Scope()) {
 		return fail()
@@ -72,6 +88,20 @@ func (b *DeploymentOwnership) VMMaintenanceHostRequest(ctx context.Context, a De
 // original enrollment, independently of the signer supplied here. A
 // signed envelope still requires live host-side owner and resource checks.
 func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, key crypto.Signer, expectedPin string) ([]byte, error) {
+	return b.signedVMMaintenanceHostRequest(ctx, a, key, expectedPin, false)
+}
+
+// SignedNewestVMMaintenanceHostRequest signs a request built from the owner's
+// newest verified renewal without observing again. A session's first request
+// is signed after its admission, whose host evidence lasts at most 30 s; a
+// renewal at live provider speed (10–60 s) outlived it (live attempts 172 and
+// 173). The actor's heartbeats keep that renewal current; the session renews
+// the request itself through SignedVMMaintenanceHostRequest once fenced.
+func (b *DeploymentOwnership) SignedNewestVMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, key crypto.Signer, expectedPin string) ([]byte, error) {
+	return b.signedVMMaintenanceHostRequest(ctx, a, key, expectedPin, true)
+}
+
+func (b *DeploymentOwnership) signedVMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, key crypto.Signer, expectedPin string, newest bool) ([]byte, error) {
 	fail := func() ([]byte, error) {
 		return nil, invalidBootstrapRecord("VM maintenance signing requires original controller enrollment")
 	}
@@ -82,7 +112,7 @@ func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context
 	if err != nil || pin != expectedPin {
 		return fail()
 	}
-	request, err := b.VMMaintenanceHostRequest(ctx, a)
+	request, err := b.vmMaintenanceHostRequest(ctx, a, newest)
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}

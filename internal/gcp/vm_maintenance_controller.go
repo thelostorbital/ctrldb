@@ -37,7 +37,15 @@ func duringOwnedOriginalVMMaintenanceSession(ctx context.Context, h *originalVMM
 // The admission takes the host credential (it may be issued only then); the
 // session checks that credential and its evidence once the admission returns.
 func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, credential *maintenanceHostCredential, clock func() time.Time, reads maintenanceControllerReads, work, after func(*maintenanceControllerSession) error) ([]byte, error) {
-	fail := func() ([]byte, error) { return nil, errVMMaintenanceSession }
+	// refused names an admission refusal, which happens before a session (and
+	// its own refusal name) exists. Fixed text only.
+	var refused string
+	fail := func() ([]byte, error) {
+		if refused != "" {
+			return nil, refusalError{errVMMaintenanceSession, refused}
+		}
+		return nil, errVMMaintenanceSession
+	}
 	if ctx == nil || ctx.Err() != nil || h == nil || owner == nil || credential == nil || clock == nil || work == nil || reads.admission == nil || reads.during == nil {
 		return fail()
 	}
@@ -80,6 +88,10 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 	var issuedEvidence *maintenanceCredentialEvidence
 	evidence, err := control.DuringVMMaintenanceStage(ctx, owner, approval, until, func(callCtx context.Context) error {
 		provider, err := reads.admission(callCtx)
+		if err != nil {
+			refused = refusalStage("admission", err)
+			return errVMMaintenanceSession
+		}
 		var admission struct {
 			Schema, ApprovalSHA256, ReviewSHA256, ServiceEvidenceSHA256 string
 			ValidUntil                                                  time.Time

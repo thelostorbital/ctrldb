@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -156,6 +157,11 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 		return nil
 	})
 	now := c.clock().UTC()
+	// An admission refusal precedes the session, so no session names it.
+	var named refusalError
+	if err != nil && parent.refusalName() == "" && errors.As(err, &named) {
+		return nil, named
+	}
 	if err != nil || parent == nil || len(verified) == 0 || len(session) == 0 || ctx.Err() != nil ||
 		!now.Before(finalUntil) || now.Before(finalHealthAt) || now.Sub(finalHealthAt) > maintenanceFinalHealthWindow ||
 		!maintenanceJournalUnchanged(parent.journal) {

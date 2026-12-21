@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -41,22 +42,22 @@ func (v originalVMMaintenanceQuiescence) current(b *diskGrowthBasis, now time.Ti
 }
 
 func observeOriginalVMMaintenanceQuiescence(ctx context.Context, b *diskGrowthBasis, access hosttransport.Request, clock func() time.Time, read growthGuestReads) (originalVMMaintenanceQuiescence, error) {
-	fail := func() (originalVMMaintenanceQuiescence, error) {
-		return originalVMMaintenanceQuiescence{}, errVMMaintenanceQuiescence
+	fail := func(stage string) (originalVMMaintenanceQuiescence, error) {
+		return originalVMMaintenanceQuiescence{}, refusalError{errVMMaintenanceQuiescence, stage}
 	}
 	if ctx == nil || ctx.Err() != nil || b == nil || clock == nil || read.identity == nil || read.profile == nil || read.pin == nil || read.connect == nil || access.HostKey == nil || access.Signer == nil {
-		return fail()
+		return fail("inputs")
 	}
 	started := clock().UTC()
 	if !b.current(started) {
-		return fail()
+		return fail("history")
 	}
 	cfg := b.boot.grant.Configuration()
 	controlRead := hosttransport.ControlReadTarget{Control: cfg.Control, InstanceID: b.source.host.Instance.ID, Instance: b.source.host.Instance.Name, Zone: b.source.host.Zone, ServiceAccount: cfg.Resources.ServiceAccount}
 	if !iamValidUTC(access.ExpiresAt) || access.ExpiresAt.Nanosecond() != 0 || !started.Before(access.ExpiresAt) || access.ExpiresAt.Sub(started) > 5*time.Minute ||
 		!controlRead.Valid() || access.ControlRead == nil || *access.ControlRead != controlRead ||
 		access.SessionKeySHA256 != b.boot.grant.SessionKeySHA256() || access.Stack != b.source.inputs.StackDirectory || access.ReleaseSHA256 != b.source.inputs.Executor.BundleSHA256 {
-		return fail()
+		return fail("access")
 	}
 	s := b.source
 	pinTarget := BootstrapHostKeyTarget{Account: s.inputs.Account, Project: s.inputs.Project, Zone: s.host.Zone, InstanceID: s.host.Instance.ID, Name: s.host.Instance.Name, Nonce: s.inputs.Nonce, CreatedAt: s.host.Instance.CreatedAt}
@@ -67,7 +68,7 @@ func observeOriginalVMMaintenanceQuiescence(ctx context.Context, b *diskGrowthBa
 		}
 	}
 	if !started.Before(until) {
-		return fail()
+		return fail("window")
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
@@ -80,38 +81,41 @@ func observeOriginalVMMaintenanceQuiescence(ctx context.Context, b *diskGrowthBa
 	}
 	number, err := read.identity(ctx)
 	if err != nil || number != s.number || !current() {
-		return fail()
+		return fail("identity")
 	}
 	profile, err := read.profile(ctx)
 	if err != nil || !current() || !profile.FreshFor(pinTarget.Account, pinTarget.Project, last) || profile.Username() != access.User || profile.observedAt.Before(started) {
-		return fail()
+		return fail("OS Login profile")
 	}
 	pin, err := read.pin(ctx, pinTarget)
 	if err != nil || !current() || !pin.FreshFor(pinTarget, last) || pin.observedAt.Before(started) {
-		return fail()
+		return fail("host key")
 	}
 	key, err := pin.PublicKey()
 	if err != nil || !bytes.Equal(key.Marshal(), access.HostKey.Marshal()) {
-		return fail()
+		return fail("host key")
 	}
 	conn, err := read.connect(ctx)
 	if err != nil || conn == nil {
 		if conn != nil {
 			_ = conn.Close()
 		}
-		return fail()
+		return fail("connect")
 	}
 	if !current() || !pin.FreshFor(pinTarget, last) || !profile.FreshFor(pinTarget.Account, pinTarget.Project, last) {
 		_ = conn.Close()
-		return fail()
+		return fail("evidence after connect")
 	}
 	inspected, err := hosttransport.InspectAutomationQuiescence(ctx, conn, access, b.boot.grant, b.boot.storage.SHA256())
-	if err != nil || !current() || inspected.ObservedAt().Before(started) || !inspected.Matches(b.boot.grant, b.boot.storage.SHA256(), last) || inspected.CompletedRuns() < 1 {
-		return fail()
+	if err != nil {
+		return fail(quiescenceInspectionStage(err))
+	}
+	if !current() || inspected.ObservedAt().Before(started) || !inspected.Matches(b.boot.grant, b.boot.storage.SHA256(), last) || inspected.CompletedRuns() < 1 {
+		return fail("inspection evidence")
 	}
 	number, err = read.identity(ctx)
 	if err != nil || number != s.number || !current() || !pin.FreshFor(pinTarget, last) || !profile.FreshFor(pinTarget.Account, pinTarget.Project, last) || !inspected.Matches(b.boot.grant, b.boot.storage.SHA256(), last) {
-		return fail()
+		return fail("identity after inspection")
 	}
 	for _, bound := range []time.Time{pin.validUntil, profile.validUntil, inspected.ValidUntil()} {
 		if bound.Before(until) {
@@ -125,16 +129,30 @@ func observeOriginalVMMaintenanceQuiescence(ctx context.Context, b *diskGrowthBa
 		ObservedAt, ValidUntil                                             time.Time
 	}{"OriginalVMMaintenanceQuiescenceV1", b.sourceSHA, b.recovery.digest, profile.SHA256(), backupHash(key.Marshal()), pinTarget, inspected.JSON(), started, until})
 	if err != nil || !current() || !last.Before(until) {
-		return fail()
+		return fail("document")
 	}
 	result := originalVMMaintenanceQuiescence{
 		inspection: inspected, sourceSHA: b.sourceSHA, recoverySHA: b.recovery.digest,
 		observedAt: started, validUntil: until, document: document, documentSHA: backupHash(document), inspectionSHA: backupHash(inspected.JSON()),
 	}
 	if !result.current(b, clock().UTC()) {
-		return fail()
+		return fail("result")
 	}
 	return result, nil
+}
+
+// quiescenceInspectionStage names the transport and host checks that refused
+// an automation quiescence inspection, by number only.
+func quiescenceInspectionStage(err error) string {
+	var step hosttransport.AutomationQuiescenceStepError
+	if !errors.As(err, &step) {
+		return "inspection"
+	}
+	stage := fmt.Sprintf("inspection > transport step %d", step.Step)
+	if step.HostStep > 0 {
+		stage += fmt.Sprintf(" > host step %d", step.HostStep)
+	}
+	return stage
 }
 
 func (c *ReadClient) readOriginalVMMaintenanceQuiescence(ctx context.Context, b *diskGrowthBasis, access hosttransport.Request) (originalVMMaintenanceQuiescence, error) {

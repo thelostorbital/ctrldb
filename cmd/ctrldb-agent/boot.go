@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -108,7 +109,14 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 	if mode == "automation-quiescence" {
 		observation, err := hostoperation.InspectEnrolledAutomationQuiescence(ctx, root, releaseKey, releaseVersion, *pin)
 		if err != nil {
-			return fail("host automation is not proven quiescent; preserve records and investigate")
+			code := fail("host automation is not proven quiescent; preserve records and investigate")
+			// The exit status names the refusing host check by number
+			// (AutomationQuiescenceExitBase + step); it carries no host text.
+			var step hostoperation.AutomationQuiescenceStepError
+			if errors.As(err, &step) && step.Step > 0 && step.Step <= hostoperation.MaxAutomationQuiescenceStep {
+				return hostoperation.AutomationQuiescenceExitBase + step.Step
+			}
+			return code
 		}
 		if json.NewEncoder(output).Encode(observation) != nil {
 			return fail("automation quiescence output failed")

@@ -49,6 +49,9 @@ type Session struct {
 	done   chan struct{}
 	once   sync.Once
 	err    error // published by closing done
+	// exit is the remote command's exit status, or -1 when it ended without
+	// one (signal, transport failure, cancellation); published by done.
+	exit int
 }
 
 // Dial opens the pinned host connection for one dispatch. The dispatch
@@ -167,6 +170,13 @@ func openCommand(parent context.Context, conn net.Conn, r Request, command strin
 	session := &Session{input: input, output: output, conn: conn, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		result := remote.Wait()
+		session.exit = -1
+		var exited *ssh.ExitError
+		if result == nil {
+			session.exit = 0
+		} else if errors.As(result, &exited) {
+			session.exit = exited.ExitStatus()
+		}
 		if result != nil || ctx.Err() != nil {
 			session.err = errSession
 		}
@@ -195,6 +205,16 @@ func (s *Session) Wait() error {
 	}
 	<-s.done
 	return s.err
+}
+
+// ExitStatus waits for the command and returns its exit status, or -1 when it
+// ended without one. It carries no remote diagnostic text.
+func (s *Session) ExitStatus() int {
+	if s == nil {
+		return -1
+	}
+	<-s.done
+	return s.exit
 }
 
 type limitedDiagnostics struct {

@@ -98,7 +98,12 @@ func TestAutomationQuiescenceRequiresGateCompletedHistoryAndLivePBMChecks(t *tes
 			case "canceled":
 				cancel()
 			}
-			result, err := observeQuiescentAutomation(ctx, gate, root, desired, reader)
+			result, step, err := observeQuiescentAutomationStep(ctx, gate, root, desired, reader)
+			// Each refusal names its fixed host step for live diagnosis.
+			wantStep := map[string]int{"": 0, "pending command without PBM lock": 12, "storage unavailable": 13, "storage drift": 15, "active backup": 14, "second lock read": 16, "enrollment drift": 18, "history changes": 17, "closed gate": 11, "canceled": 11}[fault]
+			if step != wantStep {
+				t.Fatalf("refusal step %d want %d", step, wantStep)
+			}
 			if fault == "" {
 				if err != nil || result.CompletedRuns != 1 || reader.storageReads != 2 || reader.availabilityReads != 2 || reader.rechecks != 2 {
 					t.Fatal("quiescence checks incomplete", err)

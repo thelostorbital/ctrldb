@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -171,5 +172,45 @@ func TestControllerChannelEndReasonUsesFixedNames(t *testing.T) {
 	channel.ended("send-failed")
 	if channel.EndReason() != "access-step-failed" {
 		t.Fatal("first reason not kept", channel.EndReason())
+	}
+}
+
+// A host observation is judged fresh at its arrival, not after it waited in
+// the queue behind a slow ownership renewal (live attempt 174 refused a backup
+// observation that arrived on time but was processed 30 s later).
+func TestControllerFrameObservationTimeIsArrival(t *testing.T) {
+	before := time.Now().UTC()
+	frame, err := readControllerFrame(bytes.NewReader(frameBytes(t, ControllerFrame{Kind: "admission", Document: []byte(`{}`)})))
+	after := time.Now().UTC()
+	if err != nil || frame.received.Before(before) || frame.received.After(after) || frame.received.Location() != time.UTC {
+		t.Fatal("frame arrival not stamped", err)
+	}
+	if raw, err := json.Marshal(frame); err != nil || strings.Contains(string(raw), "received") {
+		t.Fatal("arrival time encoded", string(raw))
+	}
+	later := after.Add(40 * time.Second)
+	if got := frame.ObservationTime(later); !got.Equal(frame.received) {
+		t.Fatal("queued frame judged at processing time", got)
+	}
+	if got := frame.ObservationTime(before.Add(-time.Second)); !got.Equal(before.Add(-time.Second)) {
+		t.Fatal("arrival after now used", got)
+	}
+	if got := (ControllerFrame{}).ObservationTime(later); !got.Equal(later) {
+		t.Fatal("unstamped frame not judged at now", got)
+	}
+
+	desired, claim, receipt, now := backupReportFixture(t)
+	raw, _ := json.Marshal(backupProgressReport(claim, receipt, 1, "done", now))
+	queued := ControllerFrame{Kind: "backup-observation", Document: raw, received: now.Add(time.Second)}
+	processed := now.Add(40 * time.Second)
+	if _, err := (BackupObservationState{}).Next(raw, claim, receipt, desired, "rs0", now.Add(time.Hour), processed); err == nil {
+		t.Fatal("fixture: a 40 s old observation should be stale at processing time")
+	}
+	if _, err := (BackupObservationState{}).Next(raw, claim, receipt, desired, "rs0", now.Add(time.Hour), queued.ObservationTime(processed)); err != nil {
+		t.Fatal("observation fresh on arrival refused after queueing", err)
+	}
+	late := ControllerFrame{Kind: "backup-observation", Document: raw, received: now.Add(31 * time.Second)}
+	if _, err := (BackupObservationState{}).Next(raw, claim, receipt, desired, "rs0", now.Add(time.Hour), late.ObservationTime(processed)); err == nil {
+		t.Fatal("observation already stale on arrival accepted")
 	}
 }

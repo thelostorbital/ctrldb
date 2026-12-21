@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 )
 
 const maxControllerFrame = 64 << 10
@@ -22,6 +23,23 @@ type ControllerFrame struct {
 	Kind      string `json:"kind"`
 	Document  []byte `json:"document"`
 	Signature []byte `json:"signature"`
+	// received is when the controller read this frame off the stream. It is
+	// local evidence only and never encoded.
+	received time.Time
+}
+
+// ObservationTime is the time against which a host observation in this frame
+// is judged fresh: when the frame arrived if that is known and not after now,
+// otherwise now. The controller reads host frames only between ownership
+// steps, so a report can wait in the queue while a slow provider renewal
+// runs; it was as fresh as it was on arrival (live attempt 174: a backup
+// observation queued 30 s behind a 17 s lock renewal was refused as stale).
+// Ownership, admission and deadline checks still use the processing time.
+func (f ControllerFrame) ObservationTime(now time.Time) time.Time {
+	if f.received.IsZero() || f.received.After(now) {
+		return now
+	}
+	return f.received
 }
 
 func readControllerFrame(input io.Reader) (ControllerFrame, error) {
@@ -45,6 +63,7 @@ func readControllerFrame(input io.Reader) (ControllerFrame, error) {
 	if err != nil || !bytes.Equal(raw, canonical) || frame.Kind == "" || len(frame.Document) == 0 {
 		return ControllerFrame{}, errControllerChannel
 	}
+	frame.received = time.Now().UTC()
 	return frame, nil
 }
 func writeControllerFrame(output io.Writer, kind string, value any) error {

@@ -146,7 +146,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 }
 
 func writeSignedControllerFrame(output io.Writer, kind string, document, signature []byte) error {
-	raw, err := json.Marshal(ControllerFrame{kind, document, signature})
+	raw, err := json.Marshal(ControllerFrame{Kind: kind, Document: document, Signature: signature})
 	if err != nil || len(raw) == 0 || len(raw) > maxControllerFrame {
 		return errControllerChannel
 	}

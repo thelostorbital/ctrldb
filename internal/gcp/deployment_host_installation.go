@@ -37,6 +37,15 @@ type deploymentHostInstaller struct {
 	outcome      hosttransport.BootstrapOutcome
 	verification hosttransport.BootstrapVerification
 	dispatch     *hosttransport.BootstrapReview
+	// signLast makes authorizeFor run the full revalidation itself, after the
+	// host key is present and immediately before signing, so nothing slow sits
+	// between the five-minute certificate and its connection. signedFresh
+	// marks a certificate signed straight after that revalidation; the next
+	// pre-dispatch record and connection use it instead of revalidating again.
+	// Live attempt 175: two full revalidations after signing took 2 m 47 s at
+	// provider speed and the 128 MB upload ran out of certificate time.
+	signLast    bool
+	signedFresh bool
 }
 
 // installHost continues only this process's original VM and verified host grant.
@@ -141,6 +150,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err = s.revalidate(ctx); err != nil {
 		return err
 	}
+	s.signLast = true
 	if err = s.authorize(ctx); err != nil {
 		return err
 	}
@@ -162,9 +172,6 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	// Revalidation can outlast the installation certificate. Obtain a separate
 	// bounded read-only session, retaining the original dispatch and receipt.
 	original := s.request
-	if err = s.revalidate(ctx); err != nil {
-		return err
-	}
 	if err = s.authorizeFor(ctx, "readback-"); err != nil {
 		return err
 	}
@@ -241,6 +248,17 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	if err != nil {
 		return err
 	}
+	s.signedFresh = false
+	if s.signLast {
+		if err = s.revalidate(ctx); err != nil {
+			return err
+		}
+		// The revalidation may take minutes; observe the host key again so its
+		// evidence is as fresh as the login profile read next.
+		if pin, err = c.ObserveBootstrapHostKey(ctx, s.pin); err != nil {
+			return err
+		}
+	}
 	// Read the OS Login profile only once the host key is present: profile
 	// evidence lives one minute, and the first-boot wait can take longer.
 	profile, err := c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
@@ -307,12 +325,17 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 		expires = end
 	}
 	s.request = hosttransport.BootstrapRequest{OperationID: s.env.stageOperation().OperationID, Project: s.inputs.Project, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, BootstrapSHA256: s.inputs.Executor.BootstrapSHA256, SSH: hosttransport.Request{ControlRead: controlRead, User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: s.host, Signer: signer, ExpiresAt: expires.UTC().Truncate(time.Second)}}
+	s.signedFresh = s.signLast
 	return nil
 }
 
 func (s *deploymentHostInstaller) connect(ctx context.Context) (net.Conn, error) {
-	if err := s.revalidate(ctx); err != nil {
-		return nil, err
+	fresh := s.signedFresh
+	s.signedFresh = false
+	if !fresh {
+		if err := s.revalidate(ctx); err != nil {
+			return nil, err
+		}
 	}
 	c := s.env.stageClient()
 	current, err := c.ObserveBootstrapHostKey(ctx, s.pin)
@@ -331,8 +354,10 @@ func (s *deploymentHostInstaller) BeforeBootstrap(ctx context.Context, r hosttra
 	if s.dispatch != nil || r.Schema != "HostBootstrapDispatchV1" || r.OperationID != s.request.OperationID || r.Project != s.inputs.Project || r.Zone != s.inputs.Zone || r.InstanceID != s.pin.InstanceID || r.Stack != s.inputs.StackDirectory || r.BootstrapSHA256 != e.BootstrapSHA256 || r.BundleSHA256 != e.BundleSHA256 || r.ArchiveSHA256 != e.ArchiveSHA256 || r.ExpiresAt != s.request.SSH.ExpiresAt {
 		return errDeploymentHostInstallation
 	}
-	if err := s.revalidate(ctx); err != nil {
-		return err
+	if !s.signedFresh {
+		if err := s.revalidate(ctx); err != nil {
+			return err
+		}
 	}
 	if err := s.journal.write("dispatch", r); err != nil {
 		return err

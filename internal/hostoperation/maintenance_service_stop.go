@@ -21,12 +21,14 @@ type MaintenanceServicesStopped struct {
 	ObservedAt             time.Time                        `json:"observedAt"`
 }
 
-// MaxMaintenanceServiceExitWait bounds how long after the provider check a
-// signalled service may take to exit cleanly. The provider check admits each
-// stop signal; the exit wait after it is bounded by the signed request, the
-// route bytes and this limit (owner decision 2026-12-20: live attempt 171 had
-// 35 s left inside the one-minute check, not enough for PBM and MongoDB to
-// stop on a real host).
+// MaxMaintenanceServiceExitWait bounds how long after the provider check the
+// services may take to stop. The provider check admits PBM's stop signal
+// (owner decision 2026-12-20: live attempt 171 had 35 s left inside the
+// one-minute check, not enough for PBM and MongoDB to stop on a real host).
+// MongoDB's signal follows PBM's clean exit and the host's own owner,
+// paused-PITR and engine rechecks, inside this same bound (owner decision
+// 2026-12-22: attempts 176 and 177 ran out of the one-minute check before
+// signalling). The signed request and the route bytes bound it too.
 const MaxMaintenanceServiceExitWait = 2 * time.Minute
 
 // Caller holds s.mu. Historic journal validity is separate from evidence that
@@ -157,8 +159,8 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		}
 	}
 	var stopped [2]hostdocker.ServiceStoppedReceipt
-	for index := range stopped {
-		stopped[index], err = waitMaintenanceServiceStopped(ctx, stops[index], signalUntil)
+	for index, signalBy := range [2]time.Time{signalUntil, until} {
+		stopped[index], err = waitMaintenanceServiceStopped(ctx, stops[index], signalBy)
 		if err != nil {
 			return fail()
 		}
@@ -212,8 +214,9 @@ func (s *maintenanceSession) prepareServiceStop(ctx context.Context, index int, 
 	return stop, client, nil
 }
 
-// The signal must be acknowledged before signalUntil (the provider check);
-// only the wait for the clean exit may continue after it, to ctx's deadline.
+// The signal must be acknowledged before signalUntil (the provider check for
+// PBM, the exit deadline for MongoDB); the clean-exit wait runs to ctx's
+// deadline.
 func waitMaintenanceServiceStopped(ctx context.Context, stop hostdocker.ServiceStop, signalUntil time.Time) (hostdocker.ServiceStoppedReceipt, error) {
 	fail := func() (hostdocker.ServiceStoppedReceipt, error) {
 		return hostdocker.ServiceStoppedReceipt{}, ErrMaintenanceRequest

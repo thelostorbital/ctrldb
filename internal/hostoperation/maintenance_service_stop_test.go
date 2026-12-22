@@ -209,6 +209,12 @@ func TestMaintenanceServiceStopJournalRequiresOriginalOrderedIncarnations(t *tes
 			},
 			"signal after the provider check": func(v *maintenanceServiceStopIntentRecord) { v.RecordedAt = provider.ValidUntil },
 		} {
+			// Only PBM's signal is gated by the provider check; MongoDB's
+			// follows PBM's clean exit within the exit deadline (owner
+			// decision 2026-12-22).
+			if index == 1 && name == "signal after the provider check" {
+				continue
+			}
 			t.Run(name+original.Intent.Service, func(t *testing.T) {
 				bad := original
 				alter(&bad)

@@ -19,10 +19,12 @@ import (
 // The authenticated host verifies original container creation and clean exits.
 // The controller additionally binds that response to this operation, recovery
 // boundary, configured stack and command time before permitting engine stop.
-// The provider check admits each stop signal (both must be acknowledged
-// before it expires); the clean-exit wait may continue for at most
-// hostoperation.MaxMaintenanceServiceExitWait after it, within the signed
-// request (owner decision 2026-12-20: live attempt 171 left the host 35 s).
+// The provider check admits PBM's stop signal, which must be acknowledged
+// before it expires; MongoDB's signal follows PBM's clean exit and the host's
+// own owner, paused-PITR and engine rechecks. Both stops end at most
+// hostoperation.MaxMaintenanceServiceExitWait after the check, within the
+// signed request (owner decisions 2026-12-20 and 2026-12-22: live attempts
+// 171, 176 and 177 ran out of the one-minute check).
 func (s *maintenanceControllerSession) stopServices(until time.Time) error {
 	if s == nil {
 		return s.refuseReceiptCommand()
@@ -189,7 +191,7 @@ func validMaintenanceServicesStopped(r hostoperation.MaintenanceServicesStopped,
 		maintenanceTimeBetween(r.ObservedAt, started, now) &&
 		now.Before(r.PBM.Signal.Intent.ExpiresAt) && now.Before(r.MongoDB.Signal.Intent.ExpiresAt) &&
 		validMaintenanceServiceStopped(r.PBM, "pbm", stack+"-pbm", started, r.ObservedAt, signalBy, deadline) &&
-		validMaintenanceServiceStopped(r.MongoDB, "mongodb", stack+"-mongod", started, r.ObservedAt, signalBy, deadline) &&
+		validMaintenanceServiceStopped(r.MongoDB, "mongodb", stack+"-mongod", started, r.ObservedAt, deadline, deadline) &&
 		!r.MongoDB.Signal.AcknowledgedAt.Before(r.PBM.ObservedAt) &&
 		r.PBM.Signal.Intent.Running.Creation.ContainerID != r.MongoDB.Signal.Intent.Running.Creation.ContainerID &&
 		r.PBM.Signal.Intent.Running.Creation.DaemonID == r.MongoDB.Signal.Intent.Running.Creation.DaemonID &&

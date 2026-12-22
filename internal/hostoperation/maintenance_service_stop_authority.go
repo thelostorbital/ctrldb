@@ -39,12 +39,15 @@ func (a *maintenanceServiceStopAuthority) BeforeServiceStop(ctx context.Context,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// The signal itself needs a current provider check; the capability's
-	// expiry (a.until) bounds only the clean-exit wait that follows.
+	// PBM's signal needs a current provider check. MongoDB's follows PBM's
+	// clean exit, after the owner, paused-PITR, engine and PBM-stopped checks
+	// above, within the capability's expiry (a.until), which also bounds the
+	// clean-exit waits (owner decision 2026-12-22, after live attempts 176 and
+	// 177 ran out of the one-minute check before signalling).
 	now := time.Now().UTC()
 	_, signalErr := s.serviceSignalDeadline(now)
 	until, err := s.serviceExitDeadline(now)
-	if signalErr != nil || err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
+	if (a.index == 0 && signalErr != nil) || err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
 		return ErrMaintenanceRequest
 	}
 	record := maintenanceServiceStopIntentRecord{"HostMaintenanceServiceStopIntentV1", s.intent.OperationID, s.request.SHA256(),

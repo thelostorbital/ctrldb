@@ -71,12 +71,15 @@ func (s *maintenanceSession) stopEngine(ctx context.Context) (MaintenanceEngineS
 			client.Close()
 		}
 	}()
-	if s.revalidate(ctx) != nil || s.serviceStops[0].RecheckStopped(ctx) != nil || s.serviceStops[1].RecheckStopped(ctx) != nil {
+	// BeforeStop reads the live owner before the first unit stop; the whole
+	// engine stop must answer inside its one-minute provider check, so the
+	// checks around it read local custody only (live attempt 176).
+	if s.revalidateLocal(ctx) != nil || s.serviceStops[0].RecheckStopped(ctx) != nil || s.serviceStops[1].RecheckStopped(ctx) != nil {
 		return fail()
 	}
 	authority := &maintenanceEngineStopAuthority{session: s, until: until}
 	units, err := s.engine.StopUnits(ctx, authority)
-	if err != nil || len(units) != 2 || s.revalidate(ctx) != nil || ctx.Err() != nil {
+	if err != nil || len(units) != 2 || s.revalidateLocal(ctx) != nil || ctx.Err() != nil {
 		return fail()
 	}
 	s.mu.Lock()

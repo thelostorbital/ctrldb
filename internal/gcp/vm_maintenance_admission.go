@@ -37,6 +37,11 @@ type vmMaintenanceAdmissionReads struct {
 	// provider check before the start); it replaces compute there.
 	stopped    func(context.Context, *originalVMMaintenanceHistory) (string, error)
 	quiescence func(context.Context, *diskGrowthBasis) (originalVMMaintenanceQuiescence, error)
+	// beforeVMRead, when set, runs in a provider check after the cost and
+	// recovery reads and before the VM read that starts its one-minute
+	// validity: a restart renews its signed host request there, so no
+	// renewal falls between that read and the stop it admits.
+	beforeVMRead func() error
 }
 
 // This is a bounded read-only preflight for a reviewed original stop/restart.

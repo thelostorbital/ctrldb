@@ -25,9 +25,15 @@ type maintenanceEngineStopAuthority struct {
 // Caller holds a.mu, never s.mu. Docker reads are available only before the
 // first acknowledged native stop. The native primitive independently verifies
 // both systemd invocations around callbacks and every subsequent StopUnit.
-func (a *maintenanceEngineStopAuthority) revalidate(ctx context.Context, services bool) error {
+// With owner, the live owner is read again (about 9 s on a real host, live
+// attempt 176): before the engine stop and before each unit stop. The
+// callbacks that follow those at once recheck local custody only.
+func (a *maintenanceEngineStopAuthority) revalidate(ctx context.Context, services, owner bool) error {
 	s := a.session
-	if s == nil || ctx == nil || ctx.Err() != nil || s.native == nil || s.engine == nil || s.revalidate(ctx) != nil {
+	if s == nil || ctx == nil || ctx.Err() != nil || s.native == nil || s.engine == nil {
+		return ErrMaintenanceRequest
+	}
+	if (owner && s.revalidate(ctx) != nil) || (!owner && s.revalidateLocal(ctx) != nil) {
 		return ErrMaintenanceRequest
 	}
 	s.mu.Lock()
@@ -56,7 +62,7 @@ func (a *maintenanceEngineStopAuthority) BeforeStop(ctx context.Context, digest,
 		return ErrMaintenanceRequest
 	}
 	a.beforeAttempted = true
-	if a.revalidate(ctx, true) != nil {
+	if a.revalidate(ctx, true, true) != nil {
 		return ErrMaintenanceRequest
 	}
 	s := a.session
@@ -98,7 +104,7 @@ func (a *maintenanceEngineStopAuthority) BeforeStopUnit(ctx context.Context, uni
 		return ErrMaintenanceRequest
 	}
 	a.unitAttempted[index] = true
-	if a.revalidate(ctx, index == 0) != nil {
+	if a.revalidate(ctx, index == 0, true) != nil {
 		return ErrMaintenanceRequest
 	}
 	s := a.session
@@ -154,7 +160,7 @@ func (a *maintenanceEngineStopAuthority) RevalidateStop(ctx context.Context) err
 		}
 	}
 	s.mu.Unlock()
-	return a.revalidate(ctx, !queued)
+	return a.revalidate(ctx, !queued, false)
 }
 
 func (a *maintenanceEngineStopAuthority) RecordStopQueued(ctx context.Context, receipt hostsystemd.StopReceipt) error {

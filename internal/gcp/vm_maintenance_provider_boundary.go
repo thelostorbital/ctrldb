@@ -102,6 +102,11 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	if recovery.validUntil.Before(until) {
 		until = recovery.validUntil
 	}
+	if reads.beforeVMRead != nil {
+		if err := reads.beforeVMRead(); err != nil || !current() || !recovery.current(h, previous) {
+			return vmmaintenance.ProviderBoundary{}, refusalError{errVMMaintenanceAdmission, "provider check before VM read"}
+		}
+	}
 	if stopped {
 		stoppedSHA, computeErr = reads.stopped(ctx, h)
 	} else {
@@ -164,11 +169,19 @@ func (c *ReadClient) InspectOriginalVMMaintenanceProviderBoundary(ctx context.Co
 // and throughout the observation; it does not reuse a previous provider result.
 func (c *ReadClient) inspectOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *originalVMMaintenanceHistory,
 	approval control.DeploymentApproval, running, retained []byte, stopped bool) (vmmaintenance.ProviderBoundary, error) {
+	return c.inspectOriginalVMMaintenanceProviderBoundaryBefore(ctx, h, approval, running, retained, stopped, nil)
+}
+
+// inspectOriginalVMMaintenanceProviderBoundaryBefore runs beforeVMRead (when
+// set) just before the VM read; see vmMaintenanceAdmissionReads.beforeVMRead.
+func (c *ReadClient) inspectOriginalVMMaintenanceProviderBoundaryBefore(ctx context.Context, h *originalVMMaintenanceHistory,
+	approval control.DeploymentApproval, running, retained []byte, stopped bool, beforeVMRead func() error) (vmmaintenance.ProviderBoundary, error) {
 	if c == nil || c.boundary == nil || c.clock == nil {
 		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
 	}
 	return observeOriginalVMMaintenanceProviderBoundary(ctx, h, approval, running, retained, c.clock, c.evidenceTTL, stopped,
 		vmMaintenanceAdmissionReads{cost: func(ctx context.Context, h *originalVMMaintenanceHistory, workload growthMonthlyWorkload, month time.Time) (originalVMMaintenanceCost, error) {
 			return c.readOriginalVMMaintenanceCost(ctx, h.basis, workload, month)
-		}, recovery: c.readOriginalVMMaintenanceRecovery, compute: c.readOriginalVMMaintenanceCompute, stopped: c.readOriginalVMMaintenanceStoppedInstance})
+		}, recovery: c.readOriginalVMMaintenanceRecovery, compute: c.readOriginalVMMaintenanceCompute, stopped: c.readOriginalVMMaintenanceStoppedInstance,
+			beforeVMRead: beforeVMRead})
 }

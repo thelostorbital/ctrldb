@@ -25,8 +25,8 @@ type maintenanceProviderBoundaryRecord struct {
 }
 
 // The authenticated command supplies current provider checks only after the
-// complete byte receipt is durable. Recheck native quiescence under the retained
-// gate; a separate service-stop authority must later consume this evidence.
+// complete byte receipt is durable. A separate service-stop authority must
+// later consume this evidence and recheck native quiescence before any signal.
 func (s *maintenanceSession) recordProviderBoundary(ctx context.Context, boundary vmmaintenance.ProviderBoundary) error {
 	fail := func() error {
 		if s != nil {
@@ -51,8 +51,10 @@ func (s *maintenanceSession) recordProviderBoundary(ctx context.Context, boundar
 	}
 	routeSHA := maintenanceDigest(s.routeBytesFile.data)
 	s.mu.Unlock()
-	if !boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, time.Now().UTC()) ||
-		s.recheckPITRStopBoundary(ctx) != nil || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
+	// Recording grants nothing by itself: stopServices rechecks paused PITR,
+	// the owner and the database before it signals. Repeating those checks here
+	// took 18 s of the one-minute provider check (live attempt 176).
+	if ctx.Err() != nil || !boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, time.Now().UTC()) {
 		return fail()
 	}
 	s.mu.Lock()

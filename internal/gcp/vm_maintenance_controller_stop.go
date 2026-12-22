@@ -128,7 +128,9 @@ func (s *maintenanceControllerSession) verifyProviderForEngineStop(c *ReadClient
 	var boundary vmmaintenance.ProviderBoundary
 	var boundaryErr error
 	if err := s.whileRenewing(owner, func() error {
-		boundary, boundaryErr = c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained, false)
+		boundary, boundaryErr = c.inspectOriginalVMMaintenanceProviderBoundaryBefore(s.ctx, h, s.approval, running, retained, false, func() error {
+			return s.refreshRestartWithin(owner, restartBeforeVMReadAllowance)
+		})
 		return boundaryErr
 	}); err != nil {
 		return s.refuseAt("provider check before engine stop", boundaryErr)

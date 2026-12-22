@@ -67,9 +67,10 @@ func (a *maintenanceServiceStopAuthority) BeforeServiceStop(ctx context.Context,
 	return nil
 }
 
-// After the signal the database may already be stopped. This callback therefore
-// retains owner, native host, engine and journal custody without issuing another
-// MongoDB read. The full paused-PITR check precedes EACH service signal above.
+// The docker gate calls this straight after BeforeServiceStop, which has just
+// read the live owner; it rechecks native host, engine and journal custody
+// without a second owner read (about 9 s on a real host, live attempt 176) or
+// a MongoDB read. The full paused-PITR and owner check precedes EACH signal.
 func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Context, intent hostdocker.ServiceStopIntent) error {
 	if a == nil {
 		return ErrMaintenanceRequest
@@ -78,7 +79,7 @@ func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Cont
 	defer a.mu.Unlock()
 	s := a.session
 	if s == nil || ctx == nil || ctx.Err() != nil || a.intent == nil || *a.intent != intent || a.index < 0 || a.index > 1 || s.engine == nil ||
-		(a.index == 1 && a.previous.RecheckStopped(ctx) != nil) || s.revalidate(ctx) != nil || s.engine.Revalidate(ctx) != nil {
+		(a.index == 1 && a.previous.RecheckStopped(ctx) != nil) || s.revalidateLocal(ctx) != nil || s.engine.Revalidate(ctx) != nil {
 		return ErrMaintenanceRequest
 	}
 	s.mu.Lock()

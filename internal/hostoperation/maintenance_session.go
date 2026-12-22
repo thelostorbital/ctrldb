@@ -238,12 +238,38 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fail := func() error { s.failed = true; return ErrMaintenanceRequest }
-	if s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+	if s.revalidateLocalLocked(ctx) != nil {
 		return fail()
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
 	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || s.checkJournal() != nil {
 		return fail()
+	}
+	return nil
+}
+
+// revalidateLocal is revalidate without the live owner read: the retained
+// gate, native custody, a fresh signed request, enrollment, activation and the
+// journal. The owner read takes about 9 s on a real host (live attempt 176),
+// so a step that is followed at once by an effect's own full revalidate uses
+// this instead of reading the owner twice inside one provider check.
+func (s *maintenanceSession) revalidateLocal(ctx context.Context) error {
+	if s == nil {
+		return ErrMaintenanceRequest
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.revalidateLocalLocked(ctx) != nil {
+		s.failed = true
+		return ErrMaintenanceRequest
+	}
+	return nil
+}
+
+// Caller holds s.mu.
+func (s *maintenanceSession) revalidateLocalLocked(ctx context.Context) error {
+	if ctx == nil || s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+		return ErrMaintenanceRequest
 	}
 	return nil
 }

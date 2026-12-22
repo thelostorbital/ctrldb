@@ -116,6 +116,26 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		strings.Join(slices.Sorted(slices.Values(calls)), ",") != "compute,cost,recovery" {
 		t.Fatal("fresh provider boundary missing or attempted to reacquire the host gate", err, calls)
 	}
+	// A restart renews its host request after the slow reads and just before
+	// the VM read that starts the one-minute validity (live attempt 176); a
+	// failed renewal refuses the check before the VM read.
+	for _, renewal := range []error{nil, errors.New("renewal refused")} {
+		calls = nil
+		hooked := reads(&calls)
+		hooked.beforeVMRead = func() error { record(&calls, "renew"); return renewal }
+		result, err := observeOriginalVMMaintenanceProviderBoundary(context.Background(), h, approval, cost.RunningJSON(), cost.RetainedJSON(), clock, 5*time.Minute, false, hooked)
+		callsMu.Lock()
+		got := slices.Clone(calls)
+		callsMu.Unlock()
+		if renewal == nil {
+			if err != nil || len(got) != 4 || strings.Join(slices.Sorted(slices.Values(got[:2])), ",") != "cost,recovery" || got[2] != "renew" || got[3] != "compute" ||
+				!result.Matches(h.digest, approval.Scope().EnvelopeSHA256, b.recovery.digest, clock()) {
+				t.Fatal("renewal not placed just before the VM read", err, got)
+			}
+		} else if err == nil || result != (vmmaintenance.ProviderBoundary{}) || slices.Contains(got, "compute") {
+			t.Fatal("failed renewal reached the VM read", err, got)
+		}
+	}
 	calls = nil
 	receipt, until, err := observeOriginalVMMaintenanceAdmission(context.Background(), h, approval, cost.RunningJSON(), cost.RetainedJSON(), clock, 5*time.Minute, reads(&calls))
 	var report struct {

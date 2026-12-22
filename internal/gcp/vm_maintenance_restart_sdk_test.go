@@ -178,6 +178,9 @@ func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, 
 			_, err := ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
 			return err
 		}
+		if !resume {
+			liveHostCommandDelay(command.Kind)
+		}
 		at := f.clock()
 		result := hostoperation.MaintenanceCommandResult{Schema: "HostMaintenanceCommandResultV1", OperationID: command.OperationID,
 			RequestSHA256: command.RequestSHA256, ChallengeNonce: command.ChallengeNonce, Sequence: sequence,

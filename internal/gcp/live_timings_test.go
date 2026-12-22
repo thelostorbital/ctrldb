@@ -130,6 +130,31 @@ func liveTimingsDelay(ctx context.Context, d time.Duration) bool {
 // withLiveTimings runs one test at live provider speeds. Such a test takes
 // minutes of real time, so it runs only when selected alone (a cloud plan
 // whose testRegex names exactly this test).
+// liveHostCommandSeconds is how long a real host takes to answer each restart
+// preparation command. Measured from the host receipts of live attempt 176
+// (22 Dec 2026), where one owner read on the host took about 9 s. The stops
+// and the provider check record are modelled from the checks the host makes
+// after the 22 Dec trim: the record checks local custody only; stop-services
+// rechecks the database (4 s), then paused PITR and the owner before each
+// signal (14 s each) with PBM's exit between them (3 s), so the second signal
+// is acknowledged after about 35 s; stop-engine reads the owner three times
+// and stops two units. The emulated host acknowledges at the end of this
+// time. Fake hosts otherwise answer at once, which hid live attempts 171 and
+// 176 (the host ran out of the one-minute provider check before signalling).
+var liveHostCommandSeconds = map[string]float64{
+	"begin": 10, "refresh": 9, "pause-pitr": 47, "drain-pitr": 12, "bridge-pitr": 12, "pitr-bytes": 6,
+	"route-bytes": 18, "provider-boundary": 2, "stop-services": 35, "stop-engine": 35,
+}
+
+// liveHostCommandDelay waits as long as a real host takes to answer kind,
+// only under live timings.
+func liveHostCommandDelay(kind string) {
+	if liveEmulationLatencyNanos.Load() <= 0 {
+		return
+	}
+	time.Sleep(time.Duration(liveHostCommandSeconds[kind] * float64(time.Second)))
+}
+
 func withLiveTimings(t *testing.T) {
 	t.Helper()
 	if !selectedAlone(t) {

@@ -111,7 +111,12 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	s.mu.Unlock()
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
-	if s.recheckPITRStopBoundary(ctx) != nil || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
+	// Each signal's authority (BeforeServiceStop) rechecks paused PITR, the
+	// owner and the engine immediately before that signal. An owner check on
+	// a real host takes about 9 s and the signals must be acknowledged inside
+	// the one-minute provider check, so nothing before them repeats it (live
+	// attempt 176 spent the window on repeated checks and sent no signal).
+	if s.database.recheck(ctx) != nil {
 		return fail()
 	}
 	c := s.native.proof.Configuration()
@@ -177,7 +182,7 @@ func (s *maintenanceSession) prepareServiceStop(ctx context.Context, index int, 
 	fail := func() (hostdocker.ServiceStop, *hostdocker.Client, error) {
 		return hostdocker.ServiceStop{}, nil, ErrMaintenanceRequest
 	}
-	if s.engine == nil || index < 0 || index > 1 || s.revalidate(ctx) != nil || s.engine.Revalidate(ctx) != nil {
+	if s.engine == nil || index < 0 || index > 1 || s.revalidateLocal(ctx) != nil || s.engine.Revalidate(ctx) != nil {
 		return fail()
 	}
 	client, err := s.engine.OpenEngine(ctx)
@@ -190,7 +195,7 @@ func (s *maintenanceSession) prepareServiceStop(ctx context.Context, index int, 
 			client.Close()
 		}
 	}()
-	if client.VerifyConfiguration(ctx, files) != nil || s.revalidate(ctx) != nil || s.engine.Revalidate(ctx) != nil {
+	if client.VerifyConfiguration(ctx, files) != nil || s.revalidateLocal(ctx) != nil || s.engine.Revalidate(ctx) != nil {
 		return fail()
 	}
 	authority := &maintenanceServiceStopAuthority{session: s, index: index, until: until, previous: previous}

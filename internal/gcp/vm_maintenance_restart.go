@@ -243,6 +243,14 @@ func (s *maintenanceControllerSession) restartDeadline() time.Time {
 // wait may use the rest of the request) and the engine's provider check.
 const restartStopChainAllowance = 60 * time.Second
 
+// restartBeforeVMReadAllowance is how much of the signed host request must
+// remain when a pre-stop provider check reaches its VM read; less, and the
+// request is renewed there. It covers the VM read (about 13 s live), the
+// check's host record and the stop chain, so the stop that follows needs no
+// renewal inside the one-minute check (live attempt 176 renewed after the
+// check and left the host 18 s to signal).
+const restartBeforeVMReadAllowance = restartStopChainAllowance + 30*time.Second
+
 // restartEngineStopAllowance covers stop-engine and the finish that runs on
 // the held request once the engine is stopped. It is shorter: the engine's
 // own provider check has just completed and a renewal would consume it.
@@ -273,9 +281,19 @@ func (s *maintenanceControllerSession) refreshRestartBeforeStopWithin(owner *con
 }
 
 func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.DeploymentOwnership) error {
+	return s.refreshRestartWithin(owner, restartRequestRenewalMargin)
+}
+
+// refreshRestartWithin renews the signed host request when less than margin
+// of it remains. Renewals run one at a time (renewal): a provider check
+// renews before its VM read while the background loop of whileRenewing may
+// also renew, and the second must see the first's request.
+func (s *maintenanceControllerSession) refreshRestartWithin(owner *control.DeploymentOwnership, margin time.Duration) error {
 	if s == nil {
 		return errVMMaintenanceSession
 	}
+	s.renewal.Lock()
+	defer s.renewal.Unlock()
 	s.mu.Lock()
 	if owner == nil || !s.current() {
 		s.mu.Unlock()
@@ -286,7 +304,7 @@ func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.Dep
 	// Renew with most of the request's ~110 s still left: signing reads the
 	// lock owner, which at live provider speed can take tens of seconds, and
 	// the old request must still be current when the refresh is sent.
-	needed := s.requestUntil.Sub(s.last) < restartRequestRenewalMargin && s.requestUntil.Before(s.approval.ValidUntil())
+	needed := s.requestUntil.Sub(s.last) < margin && s.requestUntil.Before(s.approval.ValidUntil())
 	s.mu.Unlock()
 	if !needed {
 		return nil

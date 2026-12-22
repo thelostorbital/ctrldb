@@ -27,13 +27,16 @@ import (
 // it. The owner monitor encloses its entire lifetime, including provider reads
 // between commands. A concrete coordinator must validate each stage's receipt.
 type maintenanceControllerSession struct {
-	preparationCredential                     *maintenanceCredentialEvidence
-	owner                                     *control.DeploymentOwnership
-	recoveryPhase                             *maintenanceRecoveryPhase
-	history                                   *originalVMMaintenanceHistory
-	request                                   hostoperation.ParsedMaintenanceRequest
-	sequence                                  uint64
-	mu                                        sync.Mutex
+	preparationCredential *maintenanceCredentialEvidence
+	owner                 *control.DeploymentOwnership
+	recoveryPhase         *maintenanceRecoveryPhase
+	history               *originalVMMaintenanceHistory
+	request               hostoperation.ParsedMaintenanceRequest
+	sequence              uint64
+	mu                    sync.Mutex
+	// renewal serializes request renewals (refreshRestartWithin); it is
+	// taken before mu and never while mu is held.
+	renewal                                   sync.Mutex
 	ctx                                       context.Context
 	wire                                      *hosttransport.MaintenanceSession
 	journal                                   *deploymentWriteJournalFiles

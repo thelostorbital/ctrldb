@@ -5,9 +5,12 @@ package hostoperation
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/walltime"
@@ -27,11 +30,43 @@ type maintenanceResumeRefresh struct {
 
 func resumeRefreshName(index int) string { return fmt.Sprintf("request-refresh.%03d.json", index+1) }
 
-// Semantic replay only. The caller separately pins every file. Stage hashes
-// place each refresh between concrete stage records without changing indexes.
+// requests replays the request chain. The caller separately pins every file.
+// Each refresh record embeds a whole request (about 70 KB for a real plan), a
+// restart collects dozens, and every custody check replays them twice, so an
+// unchanged journal reuses the chain verified from the same bytes.
 func (j *maintenanceResumeJournal) requests() ([]ParsedMaintenanceRequest, error) {
+	if j == nil {
+		return nil, ErrMaintenanceRequest
+	}
+	digest := j.dataSHA256()
+	if j.replayedSHA != digest {
+		replayed, err := j.replayRequests()
+		if err != nil {
+			return nil, ErrMaintenanceRequest
+		}
+		j.replayed, j.replayedSHA = replayed, digest
+	}
+	return slices.Clone(j.replayed), nil
+}
+
+// dataSHA256 covers every stage and refresh record in order.
+func (j *maintenanceResumeJournal) dataSHA256() string {
+	h := sha256.New()
+	for _, files := range [][]enrollmentFileRecord{j.records, j.refreshes} {
+		_, _ = fmt.Fprintf(h, "%d\n", len(files))
+		for _, file := range files {
+			_, _ = fmt.Fprintf(h, "%d\n", len(file.data))
+			_, _ = h.Write(file.data)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Semantic replay only. Stage hashes place each refresh between concrete stage
+// records without changing indexes.
+func (j *maintenanceResumeJournal) replayRequests() ([]ParsedMaintenanceRequest, error) {
 	fail := func() ([]ParsedMaintenanceRequest, error) { return nil, ErrMaintenanceRequest }
-	if j == nil || len(j.records) == 0 || len(j.refreshes) > 64 {
+	if len(j.records) == 0 || len(j.refreshes) > 64 {
 		return fail()
 	}
 	var first maintenanceResumeRecord

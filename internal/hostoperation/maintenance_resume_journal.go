@@ -45,6 +45,10 @@ type maintenanceResumeJournal struct {
 	records           []enrollmentFileRecord
 	refreshes         []enrollmentFileRecord
 	failed, closed    bool
+	// replayed is the request chain already verified from exactly the bytes
+	// whose digest is replayedSHA (requests).
+	replayed    []ParsedMaintenanceRequest
+	replayedSHA string
 }
 
 func resumeStepName(index int) string {

@@ -125,7 +125,9 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	if err != nil || files.SHA256() != c.EngineSHA256 {
 		return fail()
 	}
-	manager, err := hostsystemd.Open(ctx)
+	// The engine stop, a later command, uses this connection too; the session
+	// closes it.
+	manager, err := hostsystemd.OpenRetained(ctx)
 	if err != nil {
 		return fail()
 	}

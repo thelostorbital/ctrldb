@@ -253,12 +253,46 @@ func defaultBus(t *testing.T) *fakeBus {
 func openFixture(t *testing.T, b *fakeBus) *Client {
 	t.Helper()
 	wire, _ := wireFixture(t, b)
-	c, err := openConnection(context.Background(), wire)
+	c, err := openConnection(context.Background(), context.Background(), wire)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
 	return c
+}
+
+// A maintenance session runs each command under its own context and keeps one
+// manager connection between them.
+func TestRetainedConnectionOutlivesTheCommandThatOpenedIt(t *testing.T) {
+	for _, retained := range []bool{true, false} {
+		wire, _ := wireFixture(t, defaultBus(t))
+		command, finish := context.WithCancel(context.Background())
+		lifetime := command
+		if retained {
+			lifetime = context.WithoutCancel(command)
+		}
+		c, err := openConnection(command, lifetime, wire)
+		if err != nil {
+			finish()
+			t.Fatal(err)
+		}
+		if err := c.verifyOwner(context.Background(), false); err != nil {
+			finish()
+			t.Fatal("open connection refused", err)
+		}
+		finish()
+		if !retained {
+			select {
+			case <-c.state.conn.Context().Done():
+			case <-time.After(10 * time.Second):
+				t.Fatal("ordinary connection outlived its context")
+			}
+		}
+		if err := c.verifyOwner(context.Background(), false); (err == nil) != retained {
+			t.Fatal("wrong connection lifetime", retained, err)
+		}
+		c.Close()
+	}
 }
 
 func TestDiscoveryUsesAuthenticatedManagerAndOnlyReadMethods(t *testing.T) {
@@ -296,7 +330,7 @@ func TestDiscoveryRejectsWrongManagerIdentity(t *testing.T) {
 				b.owner = service
 			}
 			wire, _ := wireFixture(t, b)
-			if c, err := openConnection(context.Background(), wire); err == nil {
+			if c, err := openConnection(context.Background(), context.Background(), wire); err == nil {
 				c.Close()
 				t.Fatal("unverified manager accepted")
 			}
@@ -366,7 +400,7 @@ func TestAuthenticationCancellationClosesWire(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reached := make(chan struct{})
 	go func() { var one [1]byte; _, _ = server.Read(one[:]); close(reached); cancel() }()
-	if c, err := openConnection(ctx, wire); err == nil {
+	if c, err := openConnection(ctx, ctx, wire); err == nil {
 		c.Close()
 		t.Fatal("canceled authentication accepted")
 	}

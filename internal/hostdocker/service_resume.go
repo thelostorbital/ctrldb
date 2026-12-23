@@ -126,6 +126,21 @@ func (s *serviceResumeState) inspectStopped(ctx context.Context) error {
 	return nil
 }
 
+// continuesStop requires a running container's previous finish time to be the
+// original clean stop: no other run happened in between.
+func (s *serviceResumeState) continuesStop(data []byte) bool {
+	obj, err := object(data, inspectKeys)
+	if err != nil {
+		return false
+	}
+	observed, err := readState(obj["State"])
+	if err != nil {
+		return false
+	}
+	finished, err := time.Parse(time.RFC3339Nano, observed.FinishedAt)
+	return err == nil && finished.Equal(s.stopped.ProviderFinishedAt)
+}
+
 // Start sends one POST by full container ID after reobserving its original
 // clean exit. Acknowledgement is not readiness or permission to release a lock.
 func (s ServiceResume) Start(ctx context.Context) (result ServiceResumeReceipt, err error) {
@@ -205,7 +220,7 @@ func (s ServiceResume) InspectRunning(ctx context.Context) (result ServiceResume
 		return result, errEngine
 	}
 	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, walltime.Now())
-	if err != nil || !current.ProviderStartedAt.After(state.stopped.ProviderFinishedAt) || current.ProviderStartedAt.Before(i.ObservedAt) || current.ProviderStartedAt.After(state.acknowledged.AcknowledgedAt) || state.authority.RevalidateServiceResume(ctx, i) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
+	if err != nil || !state.continuesStop(data) || !current.ProviderStartedAt.After(state.stopped.ProviderFinishedAt) || current.ProviderStartedAt.Before(i.ObservedAt) || current.ProviderStartedAt.After(state.acknowledged.AcknowledgedAt) || state.authority.RevalidateServiceResume(ctx, i) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
 		return ServiceResumedReceipt{}, errEngine
 	}
 	result = ServiceResumedReceipt{"HostServiceResumedV1", state.acknowledged, current}
@@ -244,7 +259,7 @@ func (s ServiceResume) RecheckRunning(ctx context.Context) (err error) {
 		return errEngine
 	}
 	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, walltime.Now())
-	if err != nil || current.PID != r.PID || !current.ProviderStartedAt.Equal(r.ProviderStartedAt) ||
+	if err != nil || !state.continuesStop(data) || current.PID != r.PID || !current.ProviderStartedAt.Equal(r.ProviderStartedAt) ||
 		state.authority.RevalidateServiceResume(ctx, state.acknowledged.Intent) != nil ||
 		ctx.Err() != nil || !time.Now().Before(state.until) {
 		return errEngine

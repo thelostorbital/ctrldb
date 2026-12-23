@@ -83,7 +83,7 @@ func resumeStopFixture(kind, name, digest string) ServiceStoppedReceipt {
 
 func TestServiceResumeRequiresOriginalCleanStopAndFreshAuthority(t *testing.T) {
 	for _, kind := range []string{"mongodb", "pbm"} {
-		for _, fault := range []string{"", "wrong ID", "changed process", "changed mount", "changed finish", "refused", "revalidate", "disconnect", "already running", "start record", "lost ownership", "old start", "future start", "running mount", "exit error", "running record", "cancel before", "cancel admission", "cancel record", "expired", "recheck PID", "recheck start", "recheck mount", "recheck owner", "recheck cancel", "recheck expiry", "observe extended", "observe PID", "observe start", "observe mount", "observe owner", "observe lost", "observe closed", "observe nil", "observe expired", "observe too long"} {
+		for _, fault := range []string{"", "wrong ID", "changed process", "changed mount", "changed finish", "refused", "revalidate", "disconnect", "already running", "start record", "lost ownership", "old start", "another run", "future start", "running mount", "exit error", "running record", "cancel before", "cancel admission", "cancel record", "expired", "recheck PID", "recheck start", "recheck mount", "recheck owner", "recheck cancel", "recheck expiry", "observe extended", "observe PID", "observe start", "observe mount", "observe owner", "observe lost", "observe closed", "observe nil", "observe expired", "observe too long"} {
 			t.Run(kind+"/"+fault, func(t *testing.T) {
 				mongo, pbm := serviceFixture(t), pbmServiceFixture(t)
 				body, name, digest, entrypoint, image := mongo.body, mongo.name, mongo.digest, "/usr/bin/mongod", host.MongoImageConfigDigest
@@ -130,8 +130,10 @@ func TestServiceResumeRequiresOriginalCleanStopAndFreshAuthority(t *testing.T) {
 							}
 						}
 						if posts > 0 {
-							state["Status"], state["Running"], state["Pid"], state["StartedAt"], state["FinishedAt"] = "running", true, 456, started.Format(time.RFC3339Nano), time.Time{}.Format(time.RFC3339Nano)
+							state["Status"], state["Running"], state["Pid"], state["StartedAt"], state["FinishedAt"] = "running", true, 456, started.Format(time.RFC3339Nano), stopped.ProviderFinishedAt.Format(time.RFC3339Nano)
 							switch fault {
+							case "another run":
+								state["FinishedAt"] = stopped.ProviderFinishedAt.Add(time.Second).Format(time.RFC3339Nano)
 							case "old start":
 								state["StartedAt"] = old.ProviderStartedAt.Format(time.RFC3339Nano)
 							case "future start":

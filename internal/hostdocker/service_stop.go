@@ -134,7 +134,7 @@ func (c *Client) reserveServiceMaintenance(ctx context.Context) error {
 
 func readMaintenanceService(data, body []byte, name, entrypoint, kind string, creation ServiceCreationReceipt, createdAt, now time.Time) (ServiceRunningReceipt, error) {
 	binding := CreationReceipt{ContainerID: creation.ContainerID, DaemonID: creation.DaemonID}
-	if verifyContainerRecipe(data, body, name, entrypoint, binding, "running") != nil {
+	if verifyContainerRecipeState(data, body, name, entrypoint, binding, "running", true) != nil {
 		return ServiceRunningReceipt{}, errEngine
 	}
 	obj, err := object(data, inspectKeys)

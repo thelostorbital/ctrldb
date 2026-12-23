@@ -48,8 +48,24 @@ type connectionState struct {
 }
 
 // Open never consults DBUS_* environment variables or a session bus. The caller
-// must independently bind this trusted host to its approved GCP instance.
+// must independently bind this trusted host to its approved GCP instance. The
+// connection closes when ctx ends, so ctx must cover every later use.
 func Open(ctx context.Context) (*Client, error) {
+	return open(ctx, ctx)
+}
+
+// OpenRetained is Open for a session of several commands: ctx bounds only the
+// connection's setup, and the connection then lasts until Close. Each later
+// call has its own context. Live attempt 180 opened it with the stop-services
+// command's context, so the stop-engine command found it closed.
+func OpenRetained(ctx context.Context) (*Client, error) {
+	if ctx == nil {
+		return nil, errManager
+	}
+	return open(ctx, context.WithoutCancel(ctx))
+}
+
+func open(ctx, lifetime context.Context) (*Client, error) {
 	if ctx == nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 {
 		return nil, errManager
 	}
@@ -59,13 +75,13 @@ func Open(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, errManager
 	}
-	return openConnection(ctx, conn)
+	return openConnection(ctx, lifetime, conn)
 }
 
 // Test seam uses an already connected synthetic wire. It is not a production
 // alternate address, credential or operating-system override.
-func openConnection(ctx context.Context, wire net.Conn) (*Client, error) {
-	if ctx == nil || wire == nil {
+func openConnection(ctx, lifetime context.Context, wire net.Conn) (*Client, error) {
+	if ctx == nil || lifetime == nil || wire == nil {
 		return nil, errManager
 	}
 	setup, cancel := context.WithTimeout(ctx, timeout)
@@ -79,7 +95,7 @@ func openConnection(ctx context.Context, wire net.Conn) (*Client, error) {
 	defer stop()
 	c := &Client{state: &connectionState{gate: make(chan struct{}, 1)}}
 	c.state.owner.Store("")
-	conn, err := dbus.NewConn(wire, dbus.WithContext(ctx), dbus.WithSignalHandler(&jobSignalHandler{state: c.state}), dbus.WithIncomingInterceptor(func(m *dbus.Message) {
+	conn, err := dbus.NewConn(wire, dbus.WithContext(lifetime), dbus.WithSignalHandler(&jobSignalHandler{state: c.state}), dbus.WithIncomingInterceptor(func(m *dbus.Message) {
 		if m.Type != dbus.TypeMethodReply && m.Type != dbus.TypeError {
 			return
 		}

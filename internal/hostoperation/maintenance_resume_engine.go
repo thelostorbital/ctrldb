@@ -99,7 +99,9 @@ func (s *maintenanceResumeSession) startEngine(ctx context.Context) (maintenance
 	s.mu.Unlock()
 	ctx, cancel := context.WithDeadline(ctx, s.request.request.ValidUntil)
 	defer cancel()
-	client, err := hostsystemd.Open(ctx)
+	// The service and health commands use this connection too; the session
+	// closes it.
+	client, err := hostsystemd.OpenRetained(ctx)
 	if err != nil {
 		return fail()
 	}

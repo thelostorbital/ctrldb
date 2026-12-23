@@ -32,8 +32,8 @@ func verifyContainerRecipe(data, body []byte, expectedName, entrypoint string, r
 
 // Maintenance may observe an explicitly stopped fixed service with its original
 // unless-stopped policy. Ordinary job completion continues to require policy no.
-func verifyContainerRecipeState(data, body []byte, expectedName, entrypoint string, r CreationReceipt, expectedStatus string, stoppedService bool) error {
-	if stoppedService && (expectedStatus != "exited" || (entrypoint != "/usr/bin/mongod" && entrypoint != "pbm-agent")) {
+func verifyContainerRecipeState(data, body []byte, expectedName, entrypoint string, r CreationReceipt, expectedStatus string, maintained bool) error {
+	if maintained && ((expectedStatus != "exited" && expectedStatus != "running") || (entrypoint != "/usr/bin/mongod" && entrypoint != "pbm-agent")) {
 		return errEngine
 	}
 	if expectedStatus != "created" && expectedStatus != "running" && expectedStatus != "exited" {
@@ -80,10 +80,12 @@ func verifyContainerRecipeState(data, body []byte, expectedName, entrypoint stri
 		return errEngine
 	}
 	if expectedStatus == "exited" {
-		if _, exited := observed.Exit(); (!exited && !stoppedService) || finish.IsZero() || finish.Before(start) || finish.After(time.Now()) {
+		if _, exited := observed.Exit(); (!exited && !maintained) || finish.IsZero() || finish.Before(start) || finish.After(time.Now()) {
 			return errEngine
 		}
-	} else if !finish.IsZero() {
+	} else if !finish.IsZero() && !(maintained && finish.Before(start)) {
+		// Docker keeps the previous run's finish time when a container starts
+		// again; only a service under maintenance may have run before.
 		return errEngine
 	}
 	if expectedStatus != "created" {
@@ -126,7 +128,7 @@ func verifyContainerRecipeState(data, body []byte, expectedName, entrypoint stri
 	if json.Unmarshal(expected["HostConfig"], &expectedHost) != nil {
 		return errEngine
 	}
-	if stoppedService {
+	if maintained {
 		var policy struct {
 			Name              string
 			MaximumRetryCount int

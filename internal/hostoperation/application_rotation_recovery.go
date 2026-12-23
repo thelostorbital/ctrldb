@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // PITRWindowEndByteVerification uses the same bounded object-read fields as a
@@ -113,7 +114,7 @@ func (s *ApplicationRotationCustody) ObserveRecovery(ctx context.Context) (Appli
 	s.native.mu.Lock()
 	before := s.native.observation
 	s.native.mu.Unlock()
-	result, err := readApplicationRotationRecovery(bounded, d.desired, d.id, records.LatestBackup, d.pitrSpan, reader, time.Now)
+	result, err := readApplicationRotationRecovery(bounded, d.desired, d.id, records.LatestBackup, d.pitrSpan, reader, walltime.Now)
 	if err != nil {
 		return fail()
 	}
@@ -124,7 +125,7 @@ func (s *ApplicationRotationCustody) ObserveRecovery(ctx context.Context) (Appli
 	s.native.mu.Lock()
 	after := s.native.observation
 	s.native.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	result.Health, err = bindDatabaseHealth(before, after, result.Health, now)
 	if err != nil || !now.Before(result.ValidUntil) || bounded.Err() != nil {
 		return fail()

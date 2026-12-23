@@ -8,8 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"os"
-	"time"
 )
 
 type jobEvidence struct {
@@ -37,7 +37,7 @@ func renderJobSequence(first hostdocker.Job, scripts []string) ([]hostdocker.Job
 		seen[id] = true
 		request := first.Request()
 		request.ScriptID = id
-		job, err := hostdocker.RenderJob(request, time.Now().UTC())
+		job, err := hostdocker.RenderJob(request, walltime.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +78,7 @@ func (j *EngineJob) Next(ctx context.Context) (*EngineJob, error) {
 		return nil, err
 	}
 	next := s.jobs[s.index+1]
-	capability, err := s.inputs.AuthorizeCreation(ctx, attempt, next, time.Now().UTC())
+	capability, err := s.inputs.AuthorizeCreation(ctx, attempt, next, walltime.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (s *engineJob) admitNextLocked(ctx context.Context) (Attempt, error) {
 	r := s.owner
 	c := s.inputs.claim
 	installed := r.installed.state
-	if !a.scriptVerified || a.completed == nil || a.cleaned == nil || !a.cleaned.ContainerAbsent || a.cleaned.Completion != *a.completed || a.completed.ExitCode != 0 || a.staged != s.inputs || a.job.SHA256() != s.job.SHA256() || installed.jobIndex != s.index || !installed.validEngineStepLocked() || s.inputs.verifyLocked(ctx, time.Now().UTC()) != nil {
+	if !a.scriptVerified || a.completed == nil || a.cleaned == nil || !a.cleaned.ContainerAbsent || a.cleaned.Completion != *a.completed || a.completed.ExitCode != 0 || a.staged != s.inputs || a.job.SHA256() != s.job.SHA256() || installed.jobIndex != s.index || !installed.validEngineStepLocked() || s.inputs.verifyLocked(ctx, walltime.Now()) != nil {
 		return Attempt{}, errEngineInstall
 	}
 	for _, e := range []jobEvidence{a.completionEvidence, a.cleanupEvidence} {
@@ -130,7 +130,7 @@ func (s *engineJob) admitNextLocked(ctx context.Context) (Attempt, error) {
 	if writeStageRecord(c.root, "engine.job."+next.Request().ScriptID+".intent.json", intent) != nil {
 		return Attempt{}, errEngineInstall
 	}
-	attempt, err := c.startOrderedStepLocked(ctx, next.Request().ScriptID, time.Now().UTC(), s.job.Request().ScriptID, s.index+1)
+	attempt, err := c.startOrderedStepLocked(ctx, next.Request().ScriptID, walltime.Now(), s.job.Request().ScriptID, s.index+1)
 	if err != nil {
 		return Attempt{}, err
 	}

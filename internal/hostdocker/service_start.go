@@ -6,6 +6,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // The same durable authority that recorded creation must authorize startup.
@@ -83,7 +85,7 @@ func (s CreatedMongoService) Start(ctx context.Context) (StartedMongoService, er
 	if err != nil {
 		return StartedMongoService{}, errEngine
 	}
-	result := ServiceStartReceipt{"HostMongoServiceStartV1", receipt, observation.createdAt, time.Now().UTC(), true}
+	result := ServiceStartReceipt{"HostMongoServiceStartV1", receipt, observation.createdAt, walltime.Now(), true}
 	recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer stop()
 	if authority.RecordServiceStarted(recordCtx, result) != nil {

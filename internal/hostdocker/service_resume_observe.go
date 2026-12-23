@@ -5,6 +5,8 @@ package hostdocker
 import (
 	"context"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ServiceResumeObservationAuthority supplies new, read-only custody for the
@@ -32,7 +34,7 @@ func (s ServiceResume) ReobserveRunning(ctx context.Context, until time.Time, au
 			state.client.Close()
 		}
 	}()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if !state.attempted || !state.observed || state.running.Schema == "" || authority == nil ||
 		ctx.Err() != nil || until.Location() != time.UTC || until.Nanosecond() != 0 ||
 		!now.Before(until) || until.Sub(now) > 5*time.Minute {
@@ -49,7 +51,7 @@ func (s ServiceResume) ReobserveRunning(ctx context.Context, until time.Time, au
 	if err != nil {
 		return errEngine
 	}
-	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, time.Now().UTC())
+	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, walltime.Now())
 	if err != nil || current.PID != r.PID || !current.ProviderStartedAt.Equal(r.ProviderStartedAt) ||
 		authority.RevalidateResumedObservation(ctx, receipt, until) != nil || ctx.Err() != nil || !time.Now().Before(until) {
 		return errEngine

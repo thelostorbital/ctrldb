@@ -14,6 +14,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ControllerChannel owns one authenticated operation transport. Enrollment must
@@ -108,11 +110,11 @@ func (p *PreparedInitialization) OpenControllerChannel(parent context.Context, c
 	if err != nil || frame.Kind != "admission" || ctx.Err() != nil {
 		return nil, errControllerChannel
 	}
-	admission, err := VerifyAdmission(trustedSessionKey, frame.Document, frame.Signature, time.Now().UTC())
+	admission, err := VerifyAdmission(trustedSessionKey, frame.Document, frame.Signature, walltime.Now())
 	if err != nil {
 		return nil, errControllerChannel
 	}
-	claim, err := p.Acquire(ctx, root, admission, releaseKey, time.Now().UTC())
+	claim, err := p.Acquire(ctx, root, admission, releaseKey, walltime.Now())
 	if err != nil {
 		return nil, errControllerChannel
 	}
@@ -176,7 +178,7 @@ func (c *ControllerChannel) receiveRefreshes() {
 			}
 			continue
 		}
-		if c.claim.RefreshControllerOwnership(c.ctx, frame.Document, frame.Signature, time.Now().UTC()) != nil {
+		if c.claim.RefreshControllerOwnership(c.ctx, frame.Document, frame.Signature, walltime.Now()) != nil {
 			c.ended("ownership-refresh-rejected")
 			return
 		}

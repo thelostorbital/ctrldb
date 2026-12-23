@@ -6,10 +6,10 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ServeRestoreRehearsal is the restore-target counterpart of ServeProtection:
@@ -69,14 +69,14 @@ func (c *ControllerChannel) ServeRestoreRehearsal(state *InitializedHost, config
 		}
 		var receipt any
 		if frame.Kind == "storage" {
-			permit, verr := VerifyPBMStorageStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+			permit, verr := VerifyPBMStorageStepPermit(key, frame.Document, frame.Signature, walltime.Now())
 			if verr != nil {
 				err = verr
 			} else {
 				receipt, err = state.StorageStep(c.ctx, storage, permit)
 			}
 		} else {
-			permit, verr := VerifyRestoreRehearsalPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+			permit, verr := VerifyRestoreRehearsalPermit(key, frame.Document, frame.Signature, walltime.Now())
 			if verr != nil || permit.permit.Kind != frame.Kind {
 				err = errControllerChannel
 			} else {

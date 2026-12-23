@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ApplicationRotationHandoverObservation contains measured connection evidence.
@@ -43,11 +44,11 @@ func (s *ApplicationRotationCustody) ObserveHandover(ctx context.Context) (Appli
 		return fail()
 	}
 	ack := *s.restart
-	history, err := loadRotationPublishedHistory(s.root, s.pin, s.request, time.Now().UTC())
-	if err != nil || !ack.matches(s.request, history, time.Now().UTC()) {
+	history, err := loadRotationPublishedHistory(s.root, s.pin, s.request, walltime.Now())
+	if err != nil || !ack.matches(s.request, history, walltime.Now()) {
 		return fail()
 	}
-	started := time.Now().UTC()
+	started := walltime.Now()
 	until := started.Add(time.Duration(s.request.request.Review.Lifecycle.WaitForRestartSeconds) * time.Second)
 	if s.request.request.ValidUntil.Before(until) {
 		until = s.request.request.ValidUntil
@@ -56,16 +57,16 @@ func (s *ApplicationRotationCustody) ObserveHandover(ctx context.Context) (Appli
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
-	result, err := collectRotationHandover(bounded, s.request, ack, s.observePublication, func(ctx context.Context, at time.Time) error { return s.waitForHandover(ctx, at) }, time.Now)
-	if err != nil || history.check(s.root) != nil || s.revalidate(bounded, s.request) != nil || history.check(s.root) != nil || bounded.Err() != nil || !time.Now().UTC().Before(result.ValidUntil) {
+	result, err := collectRotationHandover(bounded, s.request, ack, s.observePublication, func(ctx context.Context, at time.Time) error { return s.waitForHandover(ctx, at) }, walltime.Now)
+	if err != nil || history.check(s.root) != nil || s.revalidate(bounded, s.request) != nil || history.check(s.root) != nil || bounded.Err() != nil || !walltime.Now().Before(result.ValidUntil) {
 		return fail()
 	}
 	// The result remains evidence only. Later retirement must independently
 	// recheck users, recovery, both versions and continuous native custody.
-	if result.Converged && s.retainHandover(result, history, ack, started, time.Now().UTC()) != nil {
+	if result.Converged && s.retainHandover(result, history, ack, started, walltime.Now()) != nil {
 		return fail()
 	}
-	if bounded.Err() != nil || !time.Now().UTC().Before(result.ValidUntil) {
+	if bounded.Err() != nil || !walltime.Now().Before(result.ValidUntil) {
 		return fail()
 	}
 	return result, nil

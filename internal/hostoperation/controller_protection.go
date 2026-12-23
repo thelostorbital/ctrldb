@@ -7,11 +7,11 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
@@ -173,25 +173,25 @@ func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte
 	}
 	switch frame.Kind {
 	case "escrow":
-		permit, err := VerifyEscrowStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		permit, err := VerifyEscrowStepPermit(key, frame.Document, frame.Signature, walltime.Now())
 		if err != nil {
 			return nil, err
 		}
 		return state.EscrowStep(c.ctx, escrow, permit)
 	case "storage":
-		permit, err := VerifyPBMStorageStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		permit, err := VerifyPBMStorageStepPermit(key, frame.Document, frame.Signature, walltime.Now())
 		if err != nil {
 			return nil, err
 		}
 		return state.StorageStep(c.ctx, storage, permit)
 	case "access":
-		permit, err := VerifyAccessPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		permit, err := VerifyAccessPermit(key, frame.Document, frame.Signature, walltime.Now())
 		if err != nil {
 			return nil, err
 		}
 		return state.GrantAccess(c.ctx, access, permit)
 	case "backup":
-		permit, err := VerifyPBMBackupPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		permit, err := VerifyPBMBackupPermit(key, frame.Document, frame.Signature, walltime.Now())
 		if err != nil {
 			return nil, backupStageError{stage: "permit-verify"}
 		}

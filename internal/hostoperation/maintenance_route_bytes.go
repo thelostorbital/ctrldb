@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceRouteBytesName = "recovery-route-bytes.verified.json"
@@ -53,13 +54,13 @@ func (s *maintenanceSession) recordRouteBytes(ctx context.Context, proof vmmaint
 	bytesSHA := maintenanceDigest(s.bytesFile.data)
 	historySHA := maintenanceDigest(s.request.request.Review)
 	s.mu.Unlock()
-	if !proof.Matches(historySHA, bridge.InputSHA256, pitr.ReceiptSHA256, time.Now().UTC()) ||
+	if !proof.Matches(historySHA, bridge.InputSHA256, pitr.ReceiptSHA256, walltime.Now()) ||
 		s.recheckPITRStopBoundary(ctx) != nil || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
 		return fail()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if s.failed || ctx.Err() != nil || !s.request.fresh(now) || s.bytesFile == nil || s.routeBytesFile != nil || s.checkJournal() != nil ||
 		maintenanceDigest(s.bytesFile.data) != bytesSHA || !proof.Matches(maintenanceDigest(s.request.request.Review), bridge.InputSHA256, pitr.ReceiptSHA256, now) {
 		s.failed = true
@@ -115,7 +116,7 @@ func (s *maintenanceSession) validRouteBytesRecord(record maintenanceRouteBytesR
 		record.Schema != "HostMaintenanceRouteBytesV1" || record.OperationID != s.intent.OperationID ||
 		!s.journalHasRequest(record.RequestSHA256) || record.PITRBytesSHA256 != maintenanceDigest(s.bytesFile.data) ||
 		record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC ||
-		record.RecordedAt.Before(pitr.RecordedAt) || record.RecordedAt.After(time.Now().UTC()) ||
+		record.RecordedAt.Before(pitr.RecordedAt) || record.RecordedAt.After(walltime.Now()) ||
 		record.Route.ObservedAt.Before(pitr.RecordedAt) ||
 		record.Route.ValidUntil.After(pitr.Receipt.ValidUntil) || record.Route.ValidUntil.After(s.request.review.ValidUntil) ||
 		bridge.Input.Window.Chunks < 1 || bridge.Input.Window.Chunks > 19997 || record.Route.Objects-3 < bridge.Input.Window.Chunks ||

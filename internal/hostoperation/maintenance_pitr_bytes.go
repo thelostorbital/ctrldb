@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceBytesName = "pitr-bytes.verified.json"
@@ -59,7 +61,7 @@ func (s *maintenanceSession) recordPITRBytes(ctx context.Context, input PITRVeri
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed || s.bridgeFile == nil || s.bytesFile != nil || s.checkJournal() != nil || maintenanceDigest(s.bridgeFile.data) != bridgeSHA || !s.request.fresh(time.Now().UTC()) {
+	if s.failed || s.bridgeFile == nil || s.bytesFile != nil || s.checkJournal() != nil || maintenanceDigest(s.bridgeFile.data) != bridgeSHA || !s.request.fresh(walltime.Now()) {
 		s.failed = true
 		return ErrMaintenanceRequest
 	}
@@ -68,7 +70,7 @@ func (s *maintenanceSession) recordPITRBytes(ctx context.Context, input PITRVeri
 		s.failed = true
 		return ErrMaintenanceRequest
 	}
-	record := maintenanceBytesRecord{"HostMaintenancePITRBytesV1", s.intent.OperationID, s.request.SHA256(), bridgeSHA, input.SHA256(), receipt, maintenanceDigest(raw), time.Now().UTC()}
+	record := maintenanceBytesRecord{"HostMaintenancePITRBytesV1", s.intent.OperationID, s.request.SHA256(), bridgeSHA, input.SHA256(), receipt, maintenanceDigest(raw), walltime.Now()}
 	if !s.validBytesRecord(record, bridge) {
 		s.failed = true
 		return ErrMaintenanceRequest
@@ -109,7 +111,7 @@ func (s *maintenanceSession) validBytesRecord(record maintenanceBytesRecord, bri
 	if s == nil || s.bridgeFile == nil || s.backupBucket == "" || s.backupPrefix == "" || record.Schema != "HostMaintenancePITRBytesV1" || record.OperationID != s.intent.OperationID ||
 		!s.journalHasRequest(record.RequestSHA256) || record.BridgeSHA256 != maintenanceDigest(s.bridgeFile.data) || record.InputSHA256 != bridge.InputSHA256 ||
 		record.Receipt.InputSHA256 != record.InputSHA256 || record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC ||
-		record.RecordedAt.Before(bridge.RecordedAt) || record.RecordedAt.After(time.Now().UTC()) || record.Receipt.ObservedAt.Before(bridge.RecordedAt) ||
+		record.RecordedAt.Before(bridge.RecordedAt) || record.RecordedAt.After(walltime.Now()) || record.Receipt.ObservedAt.Before(bridge.RecordedAt) ||
 		!record.Receipt.Matches(bridge.Input, record.RecordedAt) {
 		return false
 	}

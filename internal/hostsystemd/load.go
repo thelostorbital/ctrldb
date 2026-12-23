@@ -15,6 +15,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // LoadAuthority is supplied by the exclusive installed host operation. It must
@@ -119,7 +120,7 @@ func (n Namespace) loadInstalled(ctx context.Context, files host.EngineFiles, au
 			referenced = call.Err == nil && len(call.Body) == 0 && !c.state.untrusted.Load()
 		}
 		verified := referenced && checkDefinition(ctx, c, files, name, directory) == nil && n.installedState(ctx, files, directory) == nil
-		receipt := LoadReceipt{"HostUnitLoadV1", n.digest, owner, name, string(object), referenced, verified, time.Now().UTC()}
+		receipt := LoadReceipt{"HostUnitLoadV1", n.digest, owner, name, string(object), referenced, verified, walltime.Now()}
 		recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		err := authority.RecordLoaded(recordCtx, receipt)
 		recordCancel()

@@ -15,6 +15,17 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 )
 
+// savedCopy is what a journal reads back. The host compares it with the live
+// value using ==, so the fakes here do too.
+func savedCopy[T any](value T) T {
+	var saved T
+	raw, err := json.Marshal(value)
+	if err != nil || json.Unmarshal(raw, &saved) != nil {
+		panic("record fixture does not encode")
+	}
+	return saved
+}
+
 type stopJournal struct {
 	fault                  string
 	intent                 ServiceStopIntent
@@ -32,27 +43,27 @@ func (j *stopJournal) BeforeServiceStop(_ context.Context, i ServiceStopIntent) 
 }
 func (j *stopJournal) RevalidateServiceStop(_ context.Context, i ServiceStopIntent) error {
 	j.checks++
-	if !j.written.Load() || i != j.intent || j.fault == "revalidate" || (j.fault == "lost ownership" && j.checks > 1) {
+	if !j.written.Load() || i != savedCopy(j.intent) || j.fault == "revalidate" || (j.fault == "lost ownership" && j.checks > 1) {
 		return errEngine
 	}
 	return nil
 }
 func (j *stopJournal) RevalidateServiceStopped(_ context.Context, i ServiceStopIntent) error {
-	if j.stops != 1 || i != j.intent || j.fault == "revalidate" {
+	if j.stops != 1 || i != savedCopy(j.intent) || j.fault == "revalidate" {
 		return errEngine
 	}
 	return nil
 }
 func (j *stopJournal) RecordServiceStopSignal(_ context.Context, r ServiceStopSignalReceipt) error {
 	j.signals++
-	if r.Intent != j.intent || j.fault == "signal record" {
+	if r != savedCopy(r) || r.Intent != j.intent || j.fault == "signal record" {
 		return errEngine
 	}
 	return nil
 }
 func (j *stopJournal) RecordServiceStopped(_ context.Context, r ServiceStoppedReceipt) error {
 	j.stops++
-	if r.Signal.Intent != j.intent || j.fault == "stop record" {
+	if r != savedCopy(r) || r.Signal.Intent != j.intent || j.fault == "stop record" {
 		return errEngine
 	}
 	return nil
@@ -67,7 +78,7 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 				if kind == "pbm" {
 					body, name, entrypoint, image, digest, signal, schema = pbmService.body, pbmService.name, "pbm-agent", host.PBMImageConfigDigest, pbmService.digest, "SIGINT", "HostPBMServiceCreationV1"
 				}
-				created, started := time.Now().UTC().Add(-time.Hour), time.Now().UTC().Add(-time.Minute)
+				created, started := time.Now().UTC().Round(0).Add(-time.Hour), time.Now().UTC().Round(0).Add(-time.Minute)
 				journal := &stopJournal{fault: fault}
 				var posts, reads atomic.Int32
 				var finished, rechecking atomic.Bool

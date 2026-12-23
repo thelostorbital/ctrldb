@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -82,7 +83,7 @@ func ObservePBM(ctx context.Context, id Identity, ca []byte, password host.Secre
 	if ctx == nil || ctx.Err() != nil {
 		return Snapshot{}, errObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return Snapshot{}, errObservation
 	}
@@ -104,7 +105,7 @@ func ObservePBM(ctx context.Context, id Identity, ca []byte, password host.Secre
 	if err != nil || verifyHello(first, id) != nil {
 		return Snapshot{}, errObservation
 	}
-	if _, err := clusterClock(first, time.Now().UTC()); err != nil {
+	if _, err := clusterClock(first, walltime.Now()); err != nil {
 		return Snapshot{}, errObservation
 	}
 	// No projection: unknown/duplicate registry fields must also be rejected.
@@ -117,7 +118,7 @@ func ObservePBM(ctx context.Context, id Identity, ca []byte, password host.Secre
 	if err != nil || verifyHello(last, id) != nil || ctx.Err() != nil {
 		return Snapshot{}, errObservation
 	}
-	return parseSnapshot(result, last, id, time.Now().UTC())
+	return parseSnapshot(result, last, id, walltime.Now())
 }
 
 // A caller deadline takes precedence over Client.Timeout. Keep each command

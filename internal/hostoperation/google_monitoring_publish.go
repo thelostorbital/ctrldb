@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	monitoring "google.golang.org/api/monitoring/v3"
 	"google.golang.org/api/option"
 )
@@ -21,7 +22,7 @@ import (
 // The supported REST client preserves the existing single HTTP mutation and
 // strict response contract. No ADC, retry, batching or fallback is introduced.
 func googleWriteMonitoringSeries(ctx context.Context, client *http.Client, token escrowToken, project string, body []byte) error {
-	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || token.value == "" || !projectPattern.MatchString(project) || len(body) == 0 || len(body) > 1<<20 || time.Now().UTC().Add(30*time.Second).After(token.expires) {
+	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || token.value == "" || !projectPattern.MatchString(project) || len(body) == 0 || len(body) > 1<<20 || walltime.Now().Add(30*time.Second).After(token.expires) {
 		return errMonitoringPublish
 	}
 	var request monitoring.CreateTimeSeriesRequest
@@ -56,7 +57,7 @@ type googleMonitoringPublishHTTP struct {
 }
 
 func (t *googleMonitoringPublishHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request == nil || request.URL == nil || request.Body == nil || t.sent || request.Context().Err() != nil || time.Now().UTC().Add(30*time.Second).After(t.token.expires) || request.Method != http.MethodPost || request.URL.Scheme != "https" || request.URL.Host != "monitoring.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != t.path || (request.Host != "" && request.Host != request.URL.Host) {
+	if request == nil || request.URL == nil || request.Body == nil || t.sent || request.Context().Err() != nil || walltime.Now().Add(30*time.Second).After(t.token.expires) || request.Method != http.MethodPost || request.URL.Scheme != "https" || request.URL.Host != "monitoring.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != t.path || (request.Host != "" && request.Host != request.URL.Host) {
 		return nil, errMonitoringPublish
 	}
 	q, err := url.ParseQuery(request.URL.RawQuery)

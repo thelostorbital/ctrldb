@@ -19,6 +19,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceIntentName = "operation.intent.json"
@@ -118,7 +119,7 @@ func maintenanceAutomationMatches(reviewSHA string, records automationRecordSet)
 // started after a durable stop. On failure, any written fence remains.
 func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string, request ParsedMaintenanceRequest) (*maintenanceSession, error) {
 	fail := func() (*maintenanceSession, error) { return nil, ErrMaintenanceRequest }
-	if ctx == nil || ctx.Err() != nil || root == nil || !request.fresh(time.Now().UTC()) || (request.review.Action != "stop" && request.review.Action != "restart") {
+	if ctx == nil || ctx.Err() != nil || root == nil || !request.fresh(walltime.Now()) || (request.review.Action != "stop" && request.review.Action != "restart") {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, request.request.ValidUntil)
@@ -138,10 +139,10 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, root, request, pin, session.metadata, session.api)
-	if err != nil || !owner.fresh(owner.target, time.Now().UTC()) {
+	if err != nil || !owner.fresh(owner.target, walltime.Now()) {
 		return fail()
 	}
-	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, enrollment, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || !request.matchesEnrollment(proof, enrollment) || currentBootAuthorized(root, activation, proof) != nil {
 		return fail()
 	}
@@ -155,7 +156,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	session.database = d
-	services, err := loadMaintenanceServices(root, proof, enrollment, time.Now().UTC())
+	services, err := loadMaintenanceServices(root, proof, enrollment, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -172,7 +173,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 	if activation.revalidate(root) != nil || revalidateBootEnrollment(root, enrollment) != nil || gate.check(ctx) != nil || !noMaintenanceFence(root) {
 		return fail()
 	}
-	intent := MaintenanceIntent{"HostMaintenanceIntentV1", request.review.OperationID, request.review.Action, request.SHA256(), proof.SHA256(), owner.generation, request.request.LockGeneration, records.Digest, time.Now().UTC()}
+	intent := MaintenanceIntent{"HostMaintenanceIntentV1", request.review.OperationID, request.review.Action, request.SHA256(), proof.SHA256(), owner.generation, request.request.LockGeneration, records.Digest, walltime.Now()}
 	if err := session.writeIntent(ctx, intent); err != nil {
 		return fail()
 	}
@@ -181,11 +182,11 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 }
 
 func (s *maintenanceSession) writeIntent(ctx context.Context, intent MaintenanceIntent) error {
-	if s == nil || intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256 || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.RequestLockGeneration != s.request.request.LockGeneration || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
+	if s == nil || intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256 || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(walltime.Now()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.RequestLockGeneration != s.request.request.LockGeneration || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
 		return ErrMaintenanceRequest
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
-	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || !noMaintenanceFence(s.root) {
+	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) || s.gate.check(ctx) != nil || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || !noMaintenanceFence(s.root) {
 		return ErrMaintenanceRequest
 	}
 	intent.LockGeneration = owner.generation
@@ -203,7 +204,7 @@ func (s *maintenanceSession) writeIntent(ctx context.Context, intent Maintenance
 		return ErrMaintenanceRequest
 	}
 	defer func() { _ = dir.Close() }()
-	if !noMaintenanceFence(s.root) || s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil {
+	if !noMaintenanceFence(s.root) || s.gate.check(ctx) != nil || !s.request.fresh(walltime.Now()) || !owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil {
 		return ErrMaintenanceRequest
 	}
 	info, err := dir.Stat(".")
@@ -243,7 +244,7 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 		return fail()
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
-	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || s.checkJournal() != nil {
+	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || s.checkJournal() != nil {
 		return fail()
 	}
 	return nil
@@ -269,7 +270,7 @@ func (s *maintenanceSession) revalidateLocal(ctx context.Context) error {
 
 // Caller holds s.mu.
 func (s *maintenanceSession) revalidateLocalLocked(ctx context.Context) error {
-	if ctx == nil || s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.recheck(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+	if ctx == nil || s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.recheck(ctx) != nil || !s.request.fresh(walltime.Now()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
 		return ErrMaintenanceRequest
 	}
 	return nil
@@ -418,7 +419,7 @@ func (s *maintenanceSession) checkJournal() error {
 			return ErrMaintenanceRequest
 		}
 		var refresh MaintenanceRefreshRecord
-		if json.Unmarshal(raw, &refresh) != nil || refresh.Schema != "HostMaintenanceRefreshV1" || refresh.OperationID != s.intent.OperationID || refresh.ApprovalSHA256 != s.request.request.ApprovalSHA256 || refresh.AcquisitionSHA256 != s.request.request.AcquisitionSHA256 || refresh.PreviousRequestSHA256 != previousSHA || !hashPattern.MatchString(refresh.RequestSHA256) || refresh.RequestSHA256 == previousSHA || !hashPattern.MatchString(refresh.PreviousLockSHA256) || !hashPattern.MatchString(refresh.LockSHA256) || !validBootNumber(refresh.LockGeneration) || refresh.PreviousGeneration != previousGeneration || (refresh.PreviousLockSHA256 == refresh.LockSHA256) != (refresh.PreviousGeneration == refresh.LockGeneration) || refresh.RecordedAt.IsZero() || refresh.RecordedAt.Location() != time.UTC || refresh.RecordedAt.Before(previousAt) || refresh.RecordedAt.After(time.Now().UTC()) || (i > 0 && refresh.PreviousLockSHA256 != previousLockSHA) {
+		if json.Unmarshal(raw, &refresh) != nil || refresh.Schema != "HostMaintenanceRefreshV1" || refresh.OperationID != s.intent.OperationID || refresh.ApprovalSHA256 != s.request.request.ApprovalSHA256 || refresh.AcquisitionSHA256 != s.request.request.AcquisitionSHA256 || refresh.PreviousRequestSHA256 != previousSHA || !hashPattern.MatchString(refresh.RequestSHA256) || refresh.RequestSHA256 == previousSHA || !hashPattern.MatchString(refresh.PreviousLockSHA256) || !hashPattern.MatchString(refresh.LockSHA256) || !validBootNumber(refresh.LockGeneration) || refresh.PreviousGeneration != previousGeneration || (refresh.PreviousLockSHA256 == refresh.LockSHA256) != (refresh.PreviousGeneration == refresh.LockGeneration) || refresh.RecordedAt.IsZero() || refresh.RecordedAt.Location() != time.UTC || refresh.RecordedAt.Before(previousAt) || refresh.RecordedAt.After(walltime.Now()) || (i > 0 && refresh.PreviousLockSHA256 != previousLockSHA) {
 			return ErrMaintenanceRequest
 		}
 		previousSHA, previousLockSHA, previousGeneration, previousAt = refresh.RequestSHA256, refresh.LockSHA256, refresh.LockGeneration, refresh.RecordedAt

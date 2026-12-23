@@ -5,6 +5,7 @@ package hostsystemd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -47,7 +48,18 @@ func (j *stopJournal) RevalidateStop(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
+
+// The host compares each saved receipt with the live one using ==.
+func stopReceiptSurvivesSaving(r StopReceipt) bool {
+	var saved StopReceipt
+	raw, err := json.Marshal(r)
+	return err == nil && json.Unmarshal(raw, &saved) == nil && saved == r
+}
+
 func (j *stopJournal) RecordStopQueued(_ context.Context, r StopReceipt) error {
+	if !stopReceiptSurvivesSaving(r) {
+		return errors.New("queued receipt differs from its saved copy")
+	}
 	j.queued = append(j.queued, r)
 	if j.refuseQueue {
 		return errors.New("journal write failed")
@@ -58,6 +70,9 @@ func (j *stopJournal) RecordStopQueued(_ context.Context, r StopReceipt) error {
 	return nil
 }
 func (j *stopJournal) RecordStopCompleted(_ context.Context, r StopReceipt) error {
+	if !stopReceiptSurvivesSaving(r) {
+		return errors.New("completed receipt differs from its saved copy")
+	}
 	j.completed = append(j.completed, r)
 	if j.revokeAfterOne {
 		j.revoked = true

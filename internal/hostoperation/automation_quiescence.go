@@ -11,6 +11,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // AutomationQuiescenceObservation is a read-only host observation, not an
@@ -52,7 +53,7 @@ func observeQuiescentAutomationStep(ctx context.Context, gate *automationGate, r
 	if gate.check(ctx) != nil || reader == nil || reader.Recheck(ctx) != nil {
 		return fail(11)
 	}
-	before, err := observeCompletedAutomationRecords(root, desired, time.Now().UTC())
+	before, err := observeCompletedAutomationRecords(root, desired, walltime.Now())
 	if err != nil {
 		return fail(12)
 	}
@@ -70,7 +71,7 @@ func observeQuiescentAutomationStep(ctx context.Context, gate *automationGate, r
 	if reader.CheckAvailability(ctx, current.Epoch) != nil {
 		return fail(16)
 	}
-	after, err := observeCompletedAutomationRecords(root, desired, time.Now().UTC())
+	after, err := observeCompletedAutomationRecords(root, desired, walltime.Now())
 	if err != nil || before != after {
 		return fail(17)
 	}
@@ -132,7 +133,7 @@ func InspectEnrolledAutomationQuiescence(ctx context.Context, root *os.Root, rel
 	if err != nil {
 		return fail(4)
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if gate.check(ctx) != nil || now.Before(d.before.ObservedAt) || now.Before(after.ObservedAt) || !now.Before(d.before.ValidUntil) || !now.Before(after.ValidUntil) {
 		return fail(5)
 	}

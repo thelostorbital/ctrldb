@@ -9,9 +9,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 func (a *creationAuthority) RecordCompleted(ctx context.Context, r hostdocker.CompletionReceipt, stdout []byte) error {
@@ -39,7 +39,7 @@ func (a *creationAuthority) RecordCompleted(ctx context.Context, r hostdocker.Co
 	// RecordResult performs fresh claim ownership verification and canonical
 	// output validation before writing. A later failure leaves the claim blocked
 	// with partial durable evidence; it does not permit replay of this attempt.
-	if err := a.attempt.RecordResult(ctx, stdout, r.ExitCode, time.Now().UTC()); err != nil {
+	if err := a.attempt.RecordResult(ctx, stdout, r.ExitCode, walltime.Now()); err != nil {
 		return err
 	}
 	c := a.staged.claim

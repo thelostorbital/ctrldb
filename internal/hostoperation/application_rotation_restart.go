@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const applicationRotationRestartDomain = "CtrlDB Host Application Rotation Restart V1\n"
@@ -136,12 +138,12 @@ func (s *ApplicationRotationCustody) AcceptRestartAcknowledgement(ctx context.Co
 	if s.restart != nil || s.revalidate(ctx, s.request) != nil {
 		return fail()
 	}
-	history, err := loadRotationPublishedHistory(s.root, s.pin, s.request, time.Now().UTC())
+	history, err := loadRotationPublishedHistory(s.root, s.pin, s.request, walltime.Now())
 	if err != nil || history.preparation.AuthorizationSHA256 != s.native.proof.SHA256() || !history.matchesOriginal(s.history) {
 		return fail()
 	}
 	ack, err := verifyApplicationRotationRestart(s.root, s.pin, raw)
-	if err != nil || !ack.matches(s.request, history, time.Now().UTC()) || s.revalidate(ctx, s.request) != nil || history.check(s.root) != nil || !ack.matches(s.request, history, time.Now().UTC()) {
+	if err != nil || !ack.matches(s.request, history, walltime.Now()) || s.revalidate(ctx, s.request) != nil || history.check(s.root) != nil || !ack.matches(s.request, history, walltime.Now()) {
 		return fail()
 	}
 	s.clearRecoveryEvidence()

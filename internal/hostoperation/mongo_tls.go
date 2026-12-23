@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type mongoTLSReceipt struct {
@@ -26,7 +28,7 @@ type mongoTLSReceipt struct {
 // the original staged inputs. No DNS lookup, ambient proxy or public target is
 // involved; this does not prove application-side VPC/firewall connectivity.
 func (s *StagedMongoInputs) verifyTLSLocked(ctx context.Context) (mongoTLSReceipt, error) {
-	if s == nil || s.inputs == nil || ctx == nil || s.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+	if s == nil || s.inputs == nil || ctx == nil || s.verifyLocked(ctx, walltime.Now(), true) != nil {
 		return mongoTLSReceipt{}, errMongoInputs
 	}
 	file, err := s.inputs.claim.root.Open("tls/mongod/ca.pem")
@@ -45,10 +47,10 @@ func (s *StagedMongoInputs) verifyTLSLocked(ctx context.Context) (mongoTLSReceip
 			return mongoTLSReceipt{}, errMongoInputs
 		}
 	}
-	if s.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+	if s.verifyLocked(ctx, walltime.Now(), true) != nil {
 		return mongoTLSReceipt{}, errMongoInputs
 	}
-	return mongoTLSReceipt{s.certificate, s.address.String(), true, true, time.Now().UTC()}, nil
+	return mongoTLSReceipt{s.certificate, s.address.String(), true, true, walltime.Now()}, nil
 }
 func mongoTLSConfig(ca []byte, certificate, serverName string) (*tls.Config, error) {
 	if !validImageDigest("sha256:" + certificate) {

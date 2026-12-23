@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceProviderBoundaryName = "provider-boundary.verified.json"
@@ -54,12 +55,12 @@ func (s *maintenanceSession) recordProviderBoundary(ctx context.Context, boundar
 	// Recording grants nothing by itself: stopServices rechecks paused PITR,
 	// the owner and the database before it signals. Repeating those checks here
 	// took 18 s of the one-minute provider check (live attempt 176).
-	if ctx.Err() != nil || !boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, time.Now().UTC()) {
+	if ctx.Err() != nil || !boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, walltime.Now()) {
 		return fail()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed || ctx.Err() != nil || !s.request.fresh(time.Now().UTC()) || s.routeBytesFile == nil || s.providerBoundaryFile != nil || s.checkJournal() != nil || maintenanceDigest(s.routeBytesFile.data) != routeSHA {
+	if s.failed || ctx.Err() != nil || !s.request.fresh(walltime.Now()) || s.routeBytesFile == nil || s.providerBoundaryFile != nil || s.checkJournal() != nil || maintenanceDigest(s.routeBytesFile.data) != routeSHA {
 		s.failed = true
 		return ErrMaintenanceRequest
 	}
@@ -75,7 +76,7 @@ func (s *maintenanceSession) recordProviderBoundary(ctx context.Context, boundar
 		}
 	}
 	record := maintenanceProviderBoundaryRecord{"HostMaintenanceProviderBoundaryV1", s.intent.OperationID, s.request.SHA256(), routeSHA,
-		boundary, maintenanceDigest(raw), time.Now().UTC(), until}
+		boundary, maintenanceDigest(raw), walltime.Now(), until}
 	if !s.validProviderBoundaryRecord(record, route) {
 		s.failed = true
 		return ErrMaintenanceRequest
@@ -96,7 +97,7 @@ func (s *maintenanceSession) recordProviderBoundary(ctx context.Context, boundar
 func (s *maintenanceSession) validProviderBoundaryRecord(record maintenanceProviderBoundaryRecord, route maintenanceRouteBytesRecord) bool {
 	if s == nil || s.routeBytesFile == nil || record.Schema != "HostMaintenanceProviderBoundaryV1" || record.OperationID != s.intent.OperationID ||
 		!s.journalHasRequest(record.RequestSHA256) || record.RouteBytesSHA256 != maintenanceDigest(s.routeBytesFile.data) ||
-		record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(route.RecordedAt) || record.RecordedAt.After(time.Now().UTC()) ||
+		record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(route.RecordedAt) || record.RecordedAt.After(walltime.Now()) ||
 		record.Boundary.ObservedAt.Before(route.RecordedAt) || record.ValidUntil.Location() != time.UTC || !record.RecordedAt.Before(record.ValidUntil) ||
 		!route.Route.ValidAt(record.RecordedAt) || !record.Boundary.Matches(maintenanceDigest(s.request.request.Review), s.request.request.ApprovalSHA256, s.request.review.RecoverySHA256, record.RecordedAt) {
 		return false

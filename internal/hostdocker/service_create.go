@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // MongoServiceAuthority must consume the claim's approval, revalidate host,
@@ -88,7 +90,7 @@ func (c *Client) CreateMongoService(ctx context.Context, service MongoService, a
 	if field(obj, "Warnings", &values) == nil {
 		warnings = len(values)
 	}
-	receipt := ServiceCreationReceipt{"HostMongoServiceCreationV1", c.daemonID, id, service.digest, service.name, time.Now().UTC(), warnings}
+	receipt := ServiceCreationReceipt{"HostMongoServiceCreationV1", c.daemonID, id, service.digest, service.name, walltime.Now(), warnings}
 	recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer stop()
 	if authority.RecordServiceCreated(recordCtx, receipt) != nil || warnings != 0 {

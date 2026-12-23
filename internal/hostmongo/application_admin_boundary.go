@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -36,7 +37,7 @@ func ObserveApplicationAdministrativeBoundary(ctx context.Context, id Identity, 
 	if ctx == nil || ctx.Err() != nil || !validAdministrativeUsers(operation, users) {
 		return result, errApplicationAccess
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return result, errApplicationAccess
 	}
@@ -102,7 +103,7 @@ func observeApplicationBoundaryWithRetirements(ctx context.Context, admin *mongo
 		}
 		return 0
 	})
-	started := time.Now().UTC()
+	started := walltime.Now()
 	until := started.Add(30 * time.Second)
 	bounded, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
@@ -114,7 +115,7 @@ func observeApplicationBoundaryWithRetirements(ctx context.Context, admin *mongo
 		}
 		previous = digest
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if bounded.Err() != nil || now.Before(started) || !now.Before(until) {
 		return fail()
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	storage "google.golang.org/api/storage/v1"
@@ -64,7 +65,7 @@ func googleHostLockMedia(ctx context.Context, client *http.Client, token escrowT
 }
 
 func googleHostLockObjectAdmitted(ctx context.Context, client *http.Client, token escrowToken, path string, target hostlock.Target) bool {
-	return ctx != nil && ctx.Err() == nil && client != nil && client.Transport != nil && target.Valid() && path == "b/"+url.PathEscape(target.Bucket)+"/o/"+url.PathEscape(target.ObjectName()) && token.value != "" && time.Now().UTC().Add(30*time.Second).Before(token.expires)
+	return ctx != nil && ctx.Err() == nil && client != nil && client.Transport != nil && target.Valid() && path == "b/"+url.PathEscape(target.Bucket)+"/o/"+url.PathEscape(target.ObjectName()) && token.value != "" && walltime.Now().Add(30*time.Second).Before(token.expires)
 }
 
 // No ADC, quota project or retry is introduced: the attached-account token is
@@ -97,7 +98,7 @@ func (t *googleHostLockObjectHTTP) RoundTrip(request *http.Request) (*http.Respo
 	}
 	prefix := "/storage/v1/b/" + t.target.Bucket + "/o/"
 	escapedObject, objectPath := strings.CutPrefix(request.URL.EscapedPath(), prefix)
-	if t.sent || request.Context().Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(t.token.expires) || request.Method != http.MethodGet || request.Body != nil || request.URL.Scheme != "https" || request.URL.Host != "storage.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || !objectPath || escapedObject == "" || strings.Contains(escapedObject, "/") || request.URL.Path != prefix+t.target.ObjectName() || (request.Host != "" && request.Host != request.URL.Host) {
+	if t.sent || request.Context().Err() != nil || !walltime.Now().Add(30*time.Second).Before(t.token.expires) || request.Method != http.MethodGet || request.Body != nil || request.URL.Scheme != "https" || request.URL.Host != "storage.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || !objectPath || escapedObject == "" || strings.Contains(escapedObject, "/") || request.URL.Path != prefix+t.target.ObjectName() || (request.Host != "" && request.Host != request.URL.Host) {
 		return nil, hostlock.ErrUnavailable
 	}
 	q, err := url.ParseQuery(request.URL.RawQuery)

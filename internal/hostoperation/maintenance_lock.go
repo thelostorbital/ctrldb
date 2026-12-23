@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // This observation proves a current provider read, not maintenance admission.
@@ -33,14 +34,14 @@ func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resourc
 	fail := func() (maintenanceLockObservation, error) {
 		return maintenanceLockObservation{}, hostlock.ErrHeldUnavailable
 	}
-	if ctx == nil || ctx.Err() != nil || review.Project != target.Project || review.Environment != target.Environment || !previous.MatchesReview(review, time.Now().UTC()) || !validBootNumber(previousGeneration) {
+	if ctx == nil || ctx.Err() != nil || review.Project != target.Project || review.Environment != target.Environment || !previous.MatchesReview(review, walltime.Now()) || !validBootNumber(previousGeneration) {
 		return fail()
 	}
 	snapshot, err := readHostLockSnapshot(ctx, target, resources, metadata, api)
 	if err != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	held, err := hostlock.ParseHeld(snapshot.raw, target.Project, target.Environment, now)
 	if err != nil || !held.MatchesReview(review, now) || !held.Continues(previous, now) || (held.SHA256() == previous.SHA256()) != (snapshot.object.Generation.String() == previousGeneration) {
 		return fail()
@@ -50,7 +51,7 @@ func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resourc
 		until = held.ValidUntil()
 	}
 	result := maintenanceLockObservation{target, held, review, snapshot.object.Generation.String(), snapshot.observedAt, until}
-	if !result.fresh(target, time.Now().UTC()) {
+	if !result.fresh(target, walltime.Now()) {
 		return fail()
 	}
 	return result, nil

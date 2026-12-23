@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceResumeHealthProbe struct {
@@ -108,7 +110,7 @@ func (p *maintenanceProtocol) executeResumeHost(ctx context.Context, releaseKey 
 		if s.revalidate(ctx) != nil || s.journal == nil || len(s.journal.records) != 14 || !s.completionAttempted {
 			return nil, ErrMaintenanceRequest
 		}
-		if _, err := verifyCompletedMaintenanceResume(ctx, s.journal, s.history, s.expected, time.Now().UTC()); err != nil {
+		if _, err := verifyCompletedMaintenanceResume(ctx, s.journal, s.history, s.expected, walltime.Now()); err != nil {
 			return nil, ErrMaintenanceRequest
 		}
 		return struct {

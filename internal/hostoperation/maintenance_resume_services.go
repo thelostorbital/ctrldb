@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Index order here is MongoDB, PBM (the reverse of clean shutdown).
@@ -99,7 +100,7 @@ func (a *maintenanceServiceResumeAuthority) check(ctx context.Context) error {
 	s := a.session
 	if !s.servicesAttempted || s.serviceClients[a.index] != a.client ||
 		s.engineRunning == nil || s.revalidate(ctx) != nil || s.engineRunning.Revalidate(ctx) != nil ||
-		a.until.After(s.request.request.ValidUntil) || s.journal == nil || !s.serviceResumeBootStage(time.Now().UTC()) {
+		a.until.After(s.request.request.ValidUntil) || s.journal == nil || !s.serviceResumeBootStage(walltime.Now()) {
 		return ErrMaintenanceRequest
 	}
 	var original maintenanceServiceStoppedRecord
@@ -129,7 +130,7 @@ func (a *maintenanceServiceResumeAuthority) BeforeServiceResume(ctx context.Cont
 		!intent.ObservedAt.Before(intent.ExpiresAt) || len(a.session.journal.records) != 2+3*a.index {
 		return ErrMaintenanceRequest
 	}
-	if a.session.journal.append(ctx, maintenanceResumeSteps[2+3*a.index], intent, time.Now().UTC()) != nil {
+	if a.session.journal.append(ctx, maintenanceResumeSteps[2+3*a.index], intent, walltime.Now()) != nil {
 		return ErrMaintenanceRequest
 	}
 	copy := intent
@@ -180,7 +181,7 @@ func (a *maintenanceServiceResumeAuthority) RecordServiceResume(ctx context.Cont
 		!decodeAutomationRecord(record.Payload, &persisted) || persisted != *a.intent {
 		return ErrMaintenanceRequest
 	}
-	if a.session.journal.append(ctx, maintenanceResumeSteps[3+3*a.index], receipt, time.Now().UTC()) != nil {
+	if a.session.journal.append(ctx, maintenanceResumeSteps[3+3*a.index], receipt, walltime.Now()) != nil {
 		return ErrMaintenanceRequest
 	}
 	copy := receipt
@@ -217,7 +218,7 @@ func (a *maintenanceServiceResumeAuthority) RecordServiceResumed(ctx context.Con
 		len(a.session.journal.records) != 4+3*a.index {
 		return ErrMaintenanceRequest
 	}
-	return a.session.journal.append(ctx, maintenanceResumeSteps[4+3*a.index], receipt, time.Now().UTC())
+	return a.session.journal.append(ctx, maintenanceResumeSteps[4+3*a.index], receipt, walltime.Now())
 }
 
 var _ hostdocker.ServiceResumeAuthority = (*maintenanceServiceResumeAuthority)(nil)

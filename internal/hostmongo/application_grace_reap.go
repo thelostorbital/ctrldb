@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -71,10 +72,10 @@ func (p ApplicationGraceReap) valid(now time.Time) bool {
 // TLS. Passwords and retirement metadata are unchanged; exact metadata and UUIDs
 // are read before and after. It never retries or compensates an ambiguous write.
 func ReapApplicationGrace(ctx context.Context, id Identity, ca []byte, password host.Secret, desired ApplicationGraceReap, authority ApplicationGraceReapAuthority) (result ApplicationGraceReaped, err error) {
-	if ctx == nil || ctx.Err() != nil || authority == nil || !desired.valid(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || authority == nil || !desired.valid(walltime.Now()) {
 		return result, errApplicationAccess
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return result, errApplicationAccess
 	}
@@ -94,7 +95,7 @@ func ReapApplicationGrace(ctx context.Context, id Identity, ca []byte, password 
 
 func reapApplicationGrace(ctx context.Context, admin *mongo.Database, id Identity, desired ApplicationGraceReap, authority ApplicationGraceReapAuthority) (ApplicationGraceReaped, error) {
 	fail := func() (ApplicationGraceReaped, error) { return ApplicationGraceReaped{}, errApplicationAccess }
-	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(walltime.Now()) {
 		return fail()
 	}
 	desired.Users = slices.Clone(desired.Users)
@@ -116,7 +117,7 @@ func reapApplicationGrace(ctx context.Context, admin *mongo.Database, id Identit
 	if err != nil {
 		return fail()
 	}
-	i := ApplicationGraceReapIntent{hex.EncodeToString(digest[:]), id.ReplicaSet, id.MemberDNS, desired.Old.RotationOperationID, desired.Old.LockAfter, old, next, connections, boundary, time.Now().UTC()}
+	i := ApplicationGraceReapIntent{hex.EncodeToString(digest[:]), id.ReplicaSet, id.MemberDNS, desired.Old.RotationOperationID, desired.Old.LockAfter, old, next, connections, boundary, walltime.Now()}
 	if authority.BeforeApplicationGraceReap(ctx, i) != nil || ctx.Err() != nil {
 		return fail()
 	}
@@ -129,7 +130,7 @@ func reapApplicationGrace(ctx context.Context, admin *mongo.Database, id Identit
 		return fail()
 	}
 	old, next, _, err = observeGraceReap(ctx, admin, id, desired, authority)
-	if err != nil || !sameApplicationUserState(old, i.Old) || !sameApplicationUserState(next, i.New) || authority.RevalidateApplicationGraceReap(ctx, i) != nil || ctx.Err() != nil || !time.Now().UTC().Before(boundary.ValidUntil) {
+	if err != nil || !sameApplicationUserState(old, i.Old) || !sameApplicationUserState(next, i.New) || authority.RevalidateApplicationGraceReap(ctx, i) != nil || ctx.Err() != nil || !walltime.Now().Before(boundary.ValidUntil) {
 		return fail()
 	}
 	command := bson.D{{Key: "updateUser", Value: desired.Old.User.Name}, {Key: "roles", Value: bson.A{}}, {Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}, {Key: "wtimeout", Value: int32(5000)}}}}
@@ -164,7 +165,7 @@ func observeGraceReap(ctx context.Context, admin *mongo.Database, id Identity, d
 	fail := func() (ApplicationUserState, ApplicationUserState, ApplicationConnections, error) {
 		return ApplicationUserState{}, ApplicationUserState{}, ApplicationConnections{}, errApplicationAccess
 	}
-	if ctx.Err() != nil || !desired.valid(time.Now().UTC()) {
+	if ctx.Err() != nil || !desired.valid(walltime.Now()) {
 		return fail()
 	}
 	old, err := observeApplicationRetirementUser(ctx, admin, desired.Old)

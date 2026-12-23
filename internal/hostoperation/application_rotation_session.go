@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ApplicationRotationCustody retains the original native host and the shared
@@ -62,7 +63,7 @@ func retainEnrolledApplicationRotation(ctx, parent context.Context, root *os.Roo
 	if ctx == nil || ctx.Err() != nil || parent == nil || parent.Err() != nil || root == nil {
 		return nil, ErrApplicationRotationRequest
 	}
-	request, err := VerifyApplicationRotationEnvelope(root, pin, envelope, time.Now().UTC())
+	request, err := VerifyApplicationRotationEnvelope(root, pin, envelope, walltime.Now())
 	if err != nil {
 		return nil, ErrApplicationRotationRequest
 	}
@@ -87,11 +88,11 @@ func retainEnrolledApplicationRotation(ctx, parent context.Context, root *os.Roo
 		return nil, ErrApplicationRotationRequest
 	}
 	s.owner = owner
-	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, enrollment, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || root.Name() != proof.Configuration().StackDirectory || currentBootAuthorized(root, activation, proof) != nil || !noMaintenanceFence(root, proof.SHA256()) {
 		return nil, ErrApplicationRotationRequest
 	}
-	history, err := loadApplicationAccessHistory(root, proof, enrollment, request.request.Review.Observation.OriginalReceiptSHA256, time.Now().UTC())
+	history, err := loadApplicationAccessHistory(root, proof, enrollment, request.request.Review.Observation.OriginalReceiptSHA256, walltime.Now())
 	if err != nil || !request.matchesHistory(proof, enrollment, history) {
 		return nil, ErrApplicationRotationRequest
 	}
@@ -123,7 +124,7 @@ func (s *ApplicationRotationCustody) Revalidate(ctx context.Context) error {
 
 // Caller holds mu. Only Refresh may present a different, authenticated request.
 func (s *ApplicationRotationCustody) revalidate(ctx context.Context, request ParsedApplicationRotationRequest) error {
-	if ctx == nil || ctx.Err() != nil || s.ctx == nil || s.ctx.Err() != nil || !request.fresh(time.Now().UTC()) || s.checkLocal(ctx) != nil {
+	if ctx == nil || ctx.Err() != nil || s.ctx == nil || s.ctx.Err() != nil || !request.fresh(walltime.Now()) || s.checkLocal(ctx) != nil {
 		return ErrApplicationRotationRequest
 	}
 	bounded, cancel := context.WithDeadline(ctx, request.request.ValidUntil)
@@ -132,11 +133,11 @@ func (s *ApplicationRotationCustody) revalidate(ctx context.Context, request Par
 	// even if the caller passed an unrelated context to Revalidate or Refresh.
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
-	if s.native.revalidate(bounded) != nil || !s.owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) {
+	if s.native.revalidate(bounded) != nil || !s.owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	next, err := observeEnrolledApplicationRotation(bounded, s.root, request, s.pin, s.metadata, s.api)
-	if err != nil || !rotationOwnerContinues(s.owner, next, request, time.Now().UTC()) || s.native.revalidate(bounded) != nil || s.checkLocal(bounded) != nil || !rotationOwnerContinues(s.owner, next, request, time.Now().UTC()) {
+	if err != nil || !rotationOwnerContinues(s.owner, next, request, walltime.Now()) || s.native.revalidate(bounded) != nil || s.checkLocal(bounded) != nil || !rotationOwnerContinues(s.owner, next, request, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	s.owner = next
@@ -145,8 +146,8 @@ func (s *ApplicationRotationCustody) revalidate(ctx context.Context, request Par
 
 func (s *ApplicationRotationCustody) checkLocal(ctx context.Context) error {
 	if s == nil || s.failed || s.closed || ctx == nil || ctx.Err() != nil || s.ctx == nil || s.ctx.Err() != nil || s.root == nil || s.native == nil || s.native.proof == nil || s.metadata == nil || s.api == nil ||
-		s.retirement.check(s.root) != nil || s.graceScheduling.check(s.root) != nil || s.checkGraceReadiness(ctx) != nil || s.gate.check(ctx) != nil || !graceDispatchesQuiescent(s.root) || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
-		s.history.revalidate(s.root) != nil || !s.request.matchesHistory(s.native.proof, s.enrollment, s.history) || currentBootAuthorized(s.root, s.activation, s.native.proof) != nil || !noMaintenanceFence(s.root, s.native.proof.SHA256()) || s.preparation != nil && s.preparation.check(s.root) != nil || s.handover != nil && s.handover.check(s.root, s.request, time.Now().UTC()) != nil {
+		s.retirement.check(s.root) != nil || s.graceScheduling.check(s.root) != nil || s.checkGraceReadiness(ctx) != nil || s.gate.check(ctx) != nil || !graceDispatchesQuiescent(s.root) || !s.request.fresh(walltime.Now()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
+		s.history.revalidate(s.root) != nil || !s.request.matchesHistory(s.native.proof, s.enrollment, s.history) || currentBootAuthorized(s.root, s.activation, s.native.proof) != nil || !noMaintenanceFence(s.root, s.native.proof.SHA256()) || s.preparation != nil && s.preparation.check(s.root) != nil || s.handover != nil && s.handover.check(s.root, s.request, walltime.Now()) != nil {
 		return ErrApplicationRotationRequest
 	}
 	return nil

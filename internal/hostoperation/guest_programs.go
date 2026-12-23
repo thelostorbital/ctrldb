@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // These fixed guest programs run on the original VM over the pinned SSH
@@ -124,7 +125,7 @@ func checkControlRead(ctx context.Context, target ControlReadTarget, metadata, a
 	}
 	// Bracket the object read with the original bucket identity so a replaced
 	// bucket of the same name cannot satisfy the check.
-	if readAutomationBucket(ctx, api, token, bucketPath, c) != nil || ctx.Err() != nil || !time.Now().UTC().Before(token.expires) {
+	if readAutomationBucket(ctx, api, token, bucketPath, c) != nil || ctx.Err() != nil || !walltime.Now().Before(token.expires) {
 		return errControlRead
 	}
 	return nil

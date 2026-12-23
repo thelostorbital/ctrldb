@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const applicationRotationEvidenceDomain = "CtrlDB Host Application Rotation Evidence V1\n"
@@ -175,10 +176,10 @@ func (s *ApplicationRotationCustody) AcceptControllerEvidence(ctx context.Contex
 		return fail()
 	}
 	evidence, err := verifyApplicationRotationEvidenceEnvelope(s.root, s.pin, raw)
-	if err != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, time.Now().UTC()) {
+	if err != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, walltime.Now()) {
 		return fail()
 	}
-	if s.revalidate(ctx, s.request) != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, time.Now().UTC()) {
+	if s.revalidate(ctx, s.request) != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, walltime.Now()) {
 		return fail()
 	}
 	s.retirementEvidence = nil

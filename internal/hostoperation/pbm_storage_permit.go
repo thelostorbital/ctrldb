@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errStoragePermit = errors.New("PBM storage protection permit rejected")
@@ -72,7 +74,7 @@ func validStoragePermit(p PBMStorageProtectionPermit, now time.Time) bool {
 }
 
 func (v *SignedPBMStorageProtection) VerifyPBMStorageProtection(ctx context.Context, request PBMStorageProtectionRequest) (string, error) {
-	if v == nil || ctx == nil || ctx.Err() != nil || request != v.permit.Request || !validStoragePermit(v.permit, time.Now().UTC()) {
+	if v == nil || ctx == nil || ctx.Err() != nil || request != v.permit.Request || !validStoragePermit(v.permit, walltime.Now()) {
 		return "", errStoragePermit
 	}
 	return v.permit.ProtectionSHA256, nil

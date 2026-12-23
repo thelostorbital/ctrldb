@@ -5,9 +5,9 @@ package hostoperation
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Read concrete native state under retained publication/handover custody. This
@@ -16,7 +16,7 @@ func readRotationRetirement(ctx context.Context, d *enrolledDatabase, h applicat
 	fail := func() (hostmongo.ApplicationRotationRetirement, error) {
 		return hostmongo.ApplicationRotationRetirement{}, ErrApplicationRotationRequest
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx == nil || ctx.Err() != nil || d == nil || d.proof == nil || handover == nil || !request.fresh(now) {
 		return fail()
 	}
@@ -26,7 +26,7 @@ func readRotationRetirement(ctx context.Context, d *enrolledDatabase, h applicat
 	if h.revalidate(d.root) != nil || d.recheck(ctx) != nil || ctx.Err() != nil {
 		return fail()
 	}
-	report, err := handover.report(d.root, request, time.Now().UTC())
+	report, err := handover.report(d.root, request, walltime.Now())
 	if err != nil || handover.publication.preparation.AuthorizationSHA256 != d.proof.SHA256() {
 		return fail()
 	}
@@ -40,7 +40,7 @@ func readRotationRetirement(ctx context.Context, d *enrolledDatabase, h applicat
 		return fail()
 	}
 	desired.NewBefore, err = hostmongo.ObserveApplicationUser(ctx, d.id, d.ca, d.password, desired.New)
-	if err != nil || !rotationSameUser(newExpected, desired.NewBefore) || desired.NewBefore.State != "active" || desired.NewBefore.ObservedAt.Before(report.ObservedAt) || ctx.Err() != nil || d.recheck(ctx) != nil || h.revalidate(d.root) != nil || handover.check(d.root, request, time.Now().UTC()) != nil || ctx.Err() != nil {
+	if err != nil || !rotationSameUser(newExpected, desired.NewBefore) || desired.NewBefore.State != "active" || desired.NewBefore.ObservedAt.Before(report.ObservedAt) || ctx.Err() != nil || d.recheck(ctx) != nil || h.revalidate(d.root) != nil || handover.check(d.root, request, walltime.Now()) != nil || ctx.Err() != nil {
 		return fail()
 	}
 	return desired, nil

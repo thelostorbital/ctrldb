@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const applicationRotationRetirementEvidenceDomain = "CtrlDB Host Application Rotation Retirement Evidence V1\n"
@@ -180,15 +181,15 @@ func (s *ApplicationRotationCustody) AcceptRetirementEvidence(ctx context.Contex
 	if s.recovery == nil || s.handover == nil || s.revalidate(ctx, s.request) != nil {
 		return fail()
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	if err != nil {
 		return fail()
 	}
 	evidence, err := verifyApplicationRotationRetirementEvidenceEnvelope(s.root, s.pin, raw)
-	if err != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, time.Now().UTC()) {
+	if err != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, walltime.Now()) {
 		return fail()
 	}
-	if s.revalidate(ctx, s.request) != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, time.Now().UTC()) {
+	if s.revalidate(ctx, s.request) != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, walltime.Now()) {
 		return fail()
 	}
 	s.evidence = nil

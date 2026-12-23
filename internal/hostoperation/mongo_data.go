@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errMongoData = errors.New("MongoDB data directory unavailable or changed; preserve host claim")
@@ -44,7 +45,7 @@ func (s *StagedMongoInputs) CreateDataDirectory(ctx context.Context, volume *hos
 	ctx, cancel := context.WithDeadline(ctx, c.record.Request.ExpiresAt)
 	defer cancel()
 	receipt := volume.Receipt()
-	if c.active != "" || s.verifyLocked(ctx, time.Now().UTC(), true) != nil || receipt.DeviceName != c.record.Request.DataDevice || receipt.FilesystemUUID != c.record.Request.FilesystemUUID || receipt.MountPoint != s.engine.DataMount() || volume.Revalidate(ctx) != nil {
+	if c.active != "" || s.verifyLocked(ctx, walltime.Now(), true) != nil || receipt.DeviceName != c.record.Request.DataDevice || receipt.FilesystemUUID != c.record.Request.FilesystemUUID || receipt.MountPoint != s.engine.DataMount() || volume.Revalidate(ctx) != nil {
 		return nil, errMongoData
 	}
 	root, err := os.OpenRoot(receipt.MountPoint)
@@ -70,8 +71,8 @@ func (s *StagedMongoInputs) CreateDataDirectory(ctx context.Context, volume *hos
 		Volume       hostvolume.Receipt `json:"volume"`
 		Directory    string             `json:"directory"`
 		CreatedAt    time.Time          `json:"createdAt"`
-	}{"HostMongoDataV1", c.Digest(), s.engine.SHA256(), receipt, "mongod", time.Now().UTC()}
-	if writeStageRecord(c.root, "mongo.data.intent.json", record) != nil || s.verifyLocked(ctx, time.Now().UTC(), true) != nil || volume.VerifyDirectory(ctx, state.mount) != nil {
+	}{"HostMongoDataV1", c.Digest(), s.engine.SHA256(), receipt, "mongod", walltime.Now()}
+	if writeStageRecord(c.root, "mongo.data.intent.json", record) != nil || s.verifyLocked(ctx, walltime.Now(), true) != nil || volume.VerifyDirectory(ctx, state.mount) != nil {
 		return nil, errMongoData
 	}
 	state.directory, state.identity, err = createMongoDirectory(root, state.uid, state.gid)
@@ -154,7 +155,7 @@ func verifyMongoDirectory(root *os.Root, file *os.File, identity os.FileInfo, ui
 	return nil
 }
 func (s *mongoData) verifyLocked(ctx context.Context, empty, record bool) error {
-	if s.closed || s.inputs.verifyLocked(ctx, time.Now().UTC(), true) != nil || s.volume.VerifyDirectory(ctx, s.mount) != nil || verifyMongoDirectory(s.root, s.directory, s.identity, s.uid, s.gid, empty) != nil || s.volume.VerifyDirectory(ctx, s.mount) != nil {
+	if s.closed || s.inputs.verifyLocked(ctx, walltime.Now(), true) != nil || s.volume.VerifyDirectory(ctx, s.mount) != nil || verifyMongoDirectory(s.root, s.directory, s.identity, s.uid, s.gid, empty) != nil || s.volume.VerifyDirectory(ctx, s.mount) != nil {
 		return errMongoData
 	}
 	if record && verifyEngineRecord(s.inputs.inputs.claim.root, "mongo.data.result.json", s.record, s.recordIdentity) != nil {

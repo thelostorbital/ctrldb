@@ -12,6 +12,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ReferenceInstalledEngine obtains new connection-owned references to exactly
@@ -104,7 +105,7 @@ func (c *Client) referenceInstalledEngine(ctx context.Context, files host.Engine
 			referenced = call.Err == nil && len(call.Body) == 0 && !c.state.untrusted.Load()
 		}
 		verified = referenced && loaded.checkIdentities() == nil && n.installedState(ctx, files, directory) == nil && checkDefinition(ctx, c, files, name, directory) == nil
-		receipt := LoadReceipt{Schema: "HostUnitLoadV1", EngineSHA256: n.digest, Manager: owner, Unit: name, ObjectPath: string(unitPath(name)), Referenced: referenced, SettingsVerified: verified, ObservedAt: time.Now().UTC()}
+		receipt := LoadReceipt{Schema: "HostUnitLoadV1", EngineSHA256: n.digest, Manager: owner, Unit: name, ObjectPath: string(unitPath(name)), Referenced: referenced, SettingsVerified: verified, ObservedAt: walltime.Now()}
 		recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		recordErr := a.RecordLoaded(recordCtx, receipt)
 		recordCancel()

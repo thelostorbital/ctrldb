@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 func (a *creationAuthority) BeforeStart(ctx context.Context, r hostdocker.CreationReceipt, createdAt time.Time) error {
@@ -28,7 +29,7 @@ func (a *creationAuthority) BeforeStart(ctx context.Context, r hostdocker.Creati
 	if a.created == nil || *a.created != r || r.Warnings != 0 {
 		return errors.New("container creation not durably verified")
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	c := a.staged.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()

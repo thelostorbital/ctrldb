@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -64,7 +65,7 @@ func BeginPBMStorageCreation(ctx context.Context, id Identity, ca []byte, passwo
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return nil, storageFailure("database-input")
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return nil, storageFailure("database-input")
 	}
@@ -155,7 +156,7 @@ func (s *PBMStorageCreation) prepare(ctx context.Context) error {
 	if err != nil || verifyHello(hello, s.id) != nil {
 		return storageFailure("database-hello")
 	}
-	epoch, err := clusterClock(hello, time.Now().UTC())
+	epoch, err := clusterClock(hello, walltime.Now())
 	if err != nil {
 		return storageFailure("database-clock")
 	}
@@ -194,12 +195,12 @@ func (s *PBMStorageCreation) insert(ctx context.Context) error {
 	if s.authority.RevalidatePBMStorageInsert(ctx, s.progress.Intent) != nil || ctx.Err() != nil {
 		return storageFailure("database-revalidate-before")
 	}
-	s.progress.InsertDispatched, s.progress.InsertDispatchedAt = true, time.Now().UTC()
+	s.progress.InsertDispatched, s.progress.InsertDispatchedAt = true, walltime.Now()
 	inserted, err := s.command(ctx, pbmStorageInsertCommand(s.raw))
 	// Retain an unambiguous acknowledgement even if its arrival is too late
 	// to complete the step. It never resets the consumed insertion attempt.
 	if err == nil && acknowledgedPBMInsert(inserted) {
-		s.progress.InsertAcknowledged, s.progress.InsertAcknowledgedAt = true, time.Now().UTC()
+		s.progress.InsertAcknowledged, s.progress.InsertAcknowledgedAt = true, walltime.Now()
 	}
 	if err != nil || !s.progress.InsertAcknowledged || ctx.Err() != nil {
 		return storageFailure("database-insert")
@@ -220,7 +221,7 @@ func (s *PBMStorageCreation) readback(ctx context.Context) (PBMStorageSnapshot, 
 	if err != nil {
 		return PBMStorageSnapshot{}, storageFailure("database-clock-after")
 	}
-	snapshot, err := parsePBMStorage(found, hello, s.id, s.desired, time.Now().UTC())
+	snapshot, err := parsePBMStorage(found, hello, s.id, s.desired, walltime.Now())
 	intent := s.progress.Intent
 	if err != nil || snapshot.ConfigID != intent.ConfigID || snapshot.DocumentSHA256 != intent.DocumentSHA256 || snapshot.Epoch != intent.Epoch || ctx.Err() != nil {
 		return PBMStorageSnapshot{}, storageFailure("database-verify")

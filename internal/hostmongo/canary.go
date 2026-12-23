@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -53,7 +54,7 @@ func WriteCanary(ctx context.Context, id Identity, ca []byte, password host.Secr
 	if ctx == nil || ctx.Err() != nil {
 		return receipt, errCanary
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return receipt, errCanary
 	}

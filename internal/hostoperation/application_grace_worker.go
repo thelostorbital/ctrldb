@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const graceWorkerDirectory = "application-grace-work"
@@ -174,7 +175,7 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 		if guard.check(ctx) != nil {
 			return fail()
 		}
-		return ApplicationGraceWorkerResult{Schema: "HostApplicationGraceWorkerV1", Status: "not-scheduled", ObservedAt: time.Now().UTC()}, nil
+		return ApplicationGraceWorkerResult{Schema: "HostApplicationGraceWorkerV1", Status: "not-scheduled", ObservedAt: walltime.Now()}, nil
 	}
 	raw, err := readEnrollmentFile(root, graceScheduleNames[0], 512<<10)
 	if err != nil {
@@ -188,11 +189,11 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 	if err != nil {
 		return fail()
 	}
-	history, err := loadApplicationAccessHistory(root, d.proof, d.records, original.request.Review.Observation.OriginalReceiptSHA256, time.Now().UTC())
+	history, err := loadApplicationAccessHistory(root, d.proof, d.records, original.request.Review.Observation.OriginalReceiptSHA256, walltime.Now())
 	if err != nil {
 		return fail()
 	}
-	schedule, err := loadApplicationGraceScheduledHistory(root, pin, d.proof.SHA256(), history, d.desired, time.Now().UTC())
+	schedule, err := loadApplicationGraceScheduledHistory(root, pin, d.proof.SHA256(), history, d.desired, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -201,11 +202,11 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 		return fail()
 	}
 	defer dirs.close()
-	journal, err := loadApplicationGraceDispatchJournal(dirs.dispatches, schedule.schedule.scope, time.Now().UTC())
+	journal, err := loadApplicationGraceDispatchJournal(dirs.dispatches, schedule.schedule.scope, walltime.Now())
 	if err != nil {
 		return fail()
 	}
-	use, err := readApplicationGraceHistory(ctx, dirs.connections, schedule.schedule.scope, time.Now().UTC())
+	use, err := readApplicationGraceHistory(ctx, dirs.connections, schedule.schedule.scope, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -214,9 +215,9 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 		return fail()
 	}
 	if journal.terminal {
-		return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", "scope-ended", schedule.schedule.scope.User, false, time.Now().UTC()}, nil
+		return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", "scope-ended", schedule.schedule.scope.User, false, walltime.Now()}, nil
 	}
-	a.started = time.Now().UTC()
+	a.started = walltime.Now()
 	if journal.begin(ctx, dirs.dispatches, a.started) != nil || a.check(ctx) != nil {
 		return fail()
 	}
@@ -226,10 +227,10 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 		return fail()
 	}
 	if old.State == "authorizationLocked" {
-		if journal.finish(dirs.dispatches, "scope-ended", "scope-ended", nil, time.Now().UTC()) != nil {
+		if journal.finish(dirs.dispatches, "scope-ended", "scope-ended", nil, walltime.Now()) != nil {
 			return fail()
 		}
-		return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", "scope-ended", old.User, false, time.Now().UTC()}, nil
+		return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", "scope-ended", old.User, false, walltime.Now()}, nil
 	}
 	if !rotationSameUser(old, schedule.result.Scheduled.Old) || old.ObservedAt.Before(a.started) {
 		return fail()
@@ -239,15 +240,15 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 		return fail()
 	}
 	c, err := hostmongo.ObserveApplicationConnections(ctx, d.id, d.ca, d.password, old.User)
-	if err != nil || c.StartedAt.Before(a.started) || use.observe(ctx, dirs.connections, c, time.Now().UTC()) != nil || a.check(ctx) != nil {
+	if err != nil || c.StartedAt.Before(a.started) || use.observe(ctx, dirs.connections, c, walltime.Now()) != nil || a.check(ctx) != nil {
 		return fail()
 	}
-	eligible, recent, err := use.eligibility(ctx, dirs.connections, time.Now().UTC())
+	eligible, recent, err := use.eligibility(ctx, dirs.connections, walltime.Now())
 	if err != nil {
 		return fail()
 	}
 	reason := ""
-	if !expected.LockAfter.Before(time.Now().UTC()) {
+	if !expected.LockAfter.Before(walltime.Now()) {
 		reason = "grace-period"
 	}
 	if !eligible {
@@ -257,17 +258,17 @@ func RunEnrolledApplicationGrace(ctx context.Context, root *os.Root, releaseKey 
 		reason = "recent-use"
 	}
 	if reason != "" {
-		if journal.finish(dirs.dispatches, "deferred", reason, nil, time.Now().UTC()) != nil {
+		if journal.finish(dirs.dispatches, "deferred", reason, nil, walltime.Now()) != nil {
 			return fail()
 		}
-		return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", reason, old.User, recent, time.Now().UTC()}, nil
+		return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", reason, old.User, recent, walltime.Now()}, nil
 	}
 	a.desired = hostmongo.ApplicationGraceReap{Users: schedule.schedule.desired.Users, Old: expected, New: schedule.schedule.desired.New, OldBefore: old, NewBefore: next}
 	reaped, err := hostmongo.ReapApplicationGrace(ctx, d.id, d.ca, d.password, a.desired, a)
 	if err != nil || a.reaped == nil || *a.reaped != reaped || a.check(ctx) != nil {
 		return fail()
 	}
-	return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", "locked", old.User, false, time.Now().UTC()}, nil
+	return ApplicationGraceWorkerResult{"HostApplicationGraceWorkerV1", "locked", old.User, false, walltime.Now()}, nil
 }
 
 type nativeGraceAuthority struct {
@@ -293,17 +294,17 @@ func (a *nativeGraceAuthority) check(ctx context.Context) error {
 	return nil
 }
 func (a *nativeGraceAuthority) ObserveApplicationGraceConnections(ctx context.Context, c hostmongo.ApplicationConnections) error {
-	if a.check(ctx) != nil || c.StartedAt.Before(a.started) || a.use.observe(ctx, a.dirs.connections, c, time.Now().UTC()) != nil {
+	if a.check(ctx) != nil || c.StartedAt.Before(a.started) || a.use.observe(ctx, a.dirs.connections, c, walltime.Now()) != nil {
 		return ErrApplicationRotationRequest
 	}
-	eligible, _, err := a.use.eligibility(ctx, a.dirs.connections, time.Now().UTC())
+	eligible, _, err := a.use.eligibility(ctx, a.dirs.connections, walltime.Now())
 	if err != nil || !eligible {
 		return ErrApplicationRotationRequest
 	}
 	return a.check(ctx)
 }
 func (a *nativeGraceAuthority) BeforeApplicationGraceReap(ctx context.Context, i hostmongo.ApplicationGraceReapIntent) error {
-	if a.check(ctx) != nil || a.journal.terminal || a.journal.current == nil || a.journal.mutation != nil || !a.matches(i, time.Now().UTC()) {
+	if a.check(ctx) != nil || a.journal.terminal || a.journal.current == nil || a.journal.mutation != nil || !a.matches(i, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	if a.journal.beforeMutation(ctx, a.dirs.dispatches, i) != nil {
@@ -312,20 +313,20 @@ func (a *nativeGraceAuthority) BeforeApplicationGraceReap(ctx context.Context, i
 	return a.RevalidateApplicationGraceReap(ctx, i)
 }
 func (a *nativeGraceAuthority) RevalidateApplicationGraceReap(ctx context.Context, i hostmongo.ApplicationGraceReapIntent) error {
-	if a.check(ctx) != nil || a.journal.mutation == nil || *a.journal.mutation != i || !a.matches(i, time.Now().UTC()) {
+	if a.check(ctx) != nil || a.journal.mutation == nil || *a.journal.mutation != i || !a.matches(i, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
-	eligible, _, err := a.use.eligibility(ctx, a.dirs.connections, time.Now().UTC())
+	eligible, _, err := a.use.eligibility(ctx, a.dirs.connections, walltime.Now())
 	if err != nil || !eligible {
 		return ErrApplicationRotationRequest
 	}
 	return nil
 }
 func (a *nativeGraceAuthority) RecordApplicationGraceReaped(ctx context.Context, r hostmongo.ApplicationGraceReaped) error {
-	if a == nil || a.reaped != nil || a.RevalidateApplicationGraceReap(ctx, r.Intent) != nil || !nativeGraceReapedMatches(a.schedule.schedule.scope, r, time.Now().UTC()) {
+	if a == nil || a.reaped != nil || a.RevalidateApplicationGraceReap(ctx, r.Intent) != nil || !nativeGraceReapedMatches(a.schedule.schedule.scope, r, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
-	if a.journal.finish(a.dirs.dispatches, "locked", "locked", &r, time.Now().UTC()) != nil {
+	if a.journal.finish(a.dirs.dispatches, "locked", "locked", &r, walltime.Now()) != nil {
 		return ErrApplicationRotationRequest
 	}
 	copy := r

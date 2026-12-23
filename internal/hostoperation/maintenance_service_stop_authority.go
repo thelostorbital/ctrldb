@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceServiceStopAuthority struct {
@@ -42,7 +43,7 @@ func (a *maintenanceServiceStopAuthority) BeforeServiceStop(ctx context.Context,
 	// The provider check admitted the stop command (admitServiceStop). Each
 	// signal follows the checks above, which end with a new owner read and host
 	// inspection, within the capability's expiry (a.until).
-	now := time.Now().UTC()
+	now := walltime.Now()
 	until, err := s.serviceExitDeadline(now)
 	if err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
 		return ErrMaintenanceRequest
@@ -84,8 +85,8 @@ func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Cont
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	until, err := s.serviceExitDeadline(time.Now().UTC())
-	if err != nil || ctx.Err() != nil || a.until.After(until) || !time.Now().UTC().Before(a.until) || s.serviceStopFiles[a.index][0] == nil {
+	until, err := s.serviceExitDeadline(walltime.Now())
+	if err != nil || ctx.Err() != nil || a.until.After(until) || !walltime.Now().Before(a.until) || s.serviceStopFiles[a.index][0] == nil {
 		return ErrMaintenanceRequest
 	}
 	var record maintenanceServiceStopIntentRecord
@@ -110,16 +111,16 @@ func (a *maintenanceServiceStopAuthority) RevalidateServiceStopped(ctx context.C
 		s.revalidateLocal(ctx) != nil || s.engine.Revalidate(ctx) != nil {
 		return ErrMaintenanceRequest
 	}
-	return a.stoppedEvidence(ctx, intent)
+	return a.stoppedEvidence(ctx, intent, walltime.Now())
 }
 
 // Caller holds a.mu.
-func (a *maintenanceServiceStopAuthority) stoppedEvidence(ctx context.Context, intent hostdocker.ServiceStopIntent) error {
+func (a *maintenanceServiceStopAuthority) stoppedEvidence(ctx context.Context, intent hostdocker.ServiceStopIntent, now time.Time) error {
 	s := a.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var record maintenanceServiceStoppedRecord
-	if !s.stopSessionCurrent(time.Now().UTC()) || ctx.Err() != nil || s.serviceStopFiles[a.index][2] == nil ||
+	if !s.stopSessionCurrent(now) || ctx.Err() != nil || s.serviceStopFiles[a.index][2] == nil ||
 		!decodeAutomationRecord(s.serviceStopFiles[a.index][2].data, &record) || record.Receipt.Signal.Intent != intent {
 		return ErrMaintenanceRequest
 	}
@@ -154,7 +155,7 @@ func (a *maintenanceServiceStopAuthority) RecordServiceStopSignal(ctx context.Co
 	if !decodeAutomationRecord(files[0].data, &intent) || intent.Intent != receipt.Intent {
 		return ErrMaintenanceRequest
 	}
-	record := maintenanceServiceStopSignalRecord{"HostMaintenanceServiceStopSignalV1", s.intent.OperationID, maintenanceDigest(files[0].data), receipt, time.Now().UTC()}
+	record := maintenanceServiceStopSignalRecord{"HostMaintenanceServiceStopSignalV1", s.intent.OperationID, maintenanceDigest(files[0].data), receipt, walltime.Now()}
 	if !validMaintenanceServiceSignal(record, intent, maintenanceDigest(files[0].data)) {
 		return ErrMaintenanceRequest
 	}
@@ -195,7 +196,7 @@ func (a *maintenanceServiceStopAuthority) RecordServiceStopped(ctx context.Conte
 	if !decodeAutomationRecord(files[1].data, &signal) || signal.Receipt != receipt.Signal {
 		return ErrMaintenanceRequest
 	}
-	record := maintenanceServiceStoppedRecord{"HostMaintenanceServiceStoppedV1", s.intent.OperationID, maintenanceDigest(files[1].data), receipt, time.Now().UTC()}
+	record := maintenanceServiceStoppedRecord{"HostMaintenanceServiceStoppedV1", s.intent.OperationID, maintenanceDigest(files[1].data), receipt, walltime.Now()}
 	if !validMaintenanceServiceStopped(record, signal, maintenanceDigest(files[1].data)) {
 		return ErrMaintenanceRequest
 	}

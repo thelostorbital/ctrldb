@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -69,7 +70,7 @@ func CreatePBMStorage(ctx context.Context, id Identity, ca []byte, password host
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return snapshot, storageFailure("database-input")
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return snapshot, storageFailure("database-input")
 	}

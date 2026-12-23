@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceResumeDirectory = "maintenance-resume"
@@ -206,7 +208,7 @@ func (s *maintenanceResumeSession) beginJournal(ctx context.Context) error {
 	}
 	request, err := json.Marshal(s.request.request)
 	if err != nil || journal.append(ctx, "intent", maintenanceResumeIntent{"HostMaintenanceResumeIntentV1", maintenanceDigest(s.history.stopped.stopSealFile.data),
-		s.native.proof.SHA256(), s.expected.engine.SHA256(), s.request.SHA256(), request}, time.Now().UTC()) != nil {
+		s.native.proof.SHA256(), s.expected.engine.SHA256(), s.request.SHA256(), request}, walltime.Now()) != nil {
 		s.mu.Lock()
 		s.failed = true
 		s.mu.Unlock()

@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const graceDispatchLimit = 16384
@@ -336,6 +337,6 @@ func observeCompletedGraceDispatches(root *os.Root, now time.Time) (string, erro
 	return maintenanceDigest(digest), nil
 }
 func graceDispatchesQuiescent(root *os.Root) bool {
-	_, err := observeCompletedGraceDispatches(root, time.Now().UTC())
+	_, err := observeCompletedGraceDispatches(root, walltime.Now())
 	return err == nil
 }

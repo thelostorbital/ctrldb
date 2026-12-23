@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -64,7 +65,7 @@ func ObservePBMPITRWindowEnd(ctx context.Context, id Identity, ca []byte, passwo
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return out, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return out, errBackupObservation
 	}

@@ -21,6 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/auth"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errApplicationAccess = errors.New("application access incomplete; preserve records and investigate")
@@ -129,7 +130,7 @@ func createApplicationUserOnHost(ctx context.Context, id Identity, ca []byte, ro
 	if ctx == nil || ctx.Err() != nil || !user.valid() {
 		return ApplicationUserState{}, errApplicationAccess
 	}
-	opts, err := credentialOptions(id, ca, "rootAdmin", rootPassword, loopbackAddress, "ctrldb-access", time.Now().UTC())
+	opts, err := credentialOptions(id, ca, "rootAdmin", rootPassword, loopbackAddress, "ctrldb-access", walltime.Now())
 	if err != nil {
 		return ApplicationUserState{}, applicationAccessFailure{"options"}
 	}
@@ -222,7 +223,7 @@ func ProveApplicationAccess(ctx context.Context, id Identity, ca []byte, address
 	proof.Database = database
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	opts, err := credentialOptions(id, ca, user.Name, password, address, "ctrldb-access-proof", time.Now().UTC())
+	opts, err := credentialOptions(id, ca, user.Name, password, address, "ctrldb-access-proof", walltime.Now())
 	if err != nil {
 		return proof, errApplicationAccess
 	}
@@ -257,7 +258,7 @@ func ProveApplicationAccess(ctx context.Context, id Identity, ca []byte, address
 	if err != nil {
 		return proof, errApplicationAccess
 	}
-	opts, err = credentialOptions(id, ca, user.Name, wrong, address, "ctrldb-access-proof", time.Now().UTC())
+	opts, err = credentialOptions(id, ca, user.Name, wrong, address, "ctrldb-access-proof", walltime.Now())
 	if err != nil {
 		return proof, errApplicationAccess
 	}
@@ -272,7 +273,7 @@ func ProveApplicationAccess(ctx context.Context, id Identity, ca []byte, address
 	// Only an authentication failure counts: a timeout or network error would
 	// prove nothing about the credential boundary.
 	proof.WrongPasswordRefused = pingErr != nil && isAuthenticationFailure(pingErr)
-	proof.ObservedAt = time.Now().UTC()
+	proof.ObservedAt = walltime.Now()
 	if !proof.WrongPasswordRefused {
 		return proof, errApplicationAccess
 	}

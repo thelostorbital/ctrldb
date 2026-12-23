@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const applicationGraceDelegationDomain = "CtrlDB Host Application Grace Delegation V1\n"
@@ -163,12 +164,12 @@ func (s *ApplicationRotationCustody) AcceptGraceDelegation(ctx context.Context, 
 	if err != nil {
 		return fail()
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	if err != nil {
 		return fail()
 	}
 	expected, err := DraftApplicationGraceDelegation(s.request, report, s.retirementEvidence.value, grant.value.IssuedAt)
-	if err != nil || expected != grant.value || time.Now().UTC().Before(grant.value.IssuedAt) || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, time.Now().UTC()) || s.revalidate(ctx, s.request) != nil || !time.Now().UTC().Before(grant.value.ScheduleBefore) || ctx.Err() != nil {
+	if err != nil || expected != grant.value || walltime.Now().Before(grant.value.IssuedAt) || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, walltime.Now()) || s.revalidate(ctx, s.request) != nil || !walltime.Now().Before(grant.value.ScheduleBefore) || ctx.Err() != nil {
 		return fail()
 	}
 	if !graceScheduleAbsent(s.root) {
@@ -198,7 +199,7 @@ func (s *ApplicationRotationCustody) AcceptGraceDelegation(ctx context.Context, 
 	if ready.Revalidate(ctx) != nil || dirs.check(s.root) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if now.Before(grant.value.IssuedAt) || !now.Before(grant.value.ScheduleBefore) || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, now) || ctx.Err() != nil {
 		return fail()
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const (
@@ -88,16 +89,16 @@ func (a *maintenancePauseAuthority) BeforePBMPITRMaintenance(ctx context.Context
 		return ErrMaintenanceRequest
 	}
 	s := a.session
-	if s == nil || a.intent != nil || !sameFreshMaintenanceConfiguration(a.previous, intent.Previous, time.Now().UTC()) ||
+	if s == nil || a.intent != nil || !sameFreshMaintenanceConfiguration(a.previous, intent.Previous, walltime.Now()) ||
 		intent.Enabled || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
 		return ErrMaintenanceRequest
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed || s.pauseFiles[0] != nil || s.checkJournal() != nil || !s.request.fresh(time.Now().UTC()) {
+	if s.failed || s.pauseFiles[0] != nil || s.checkJournal() != nil || !s.request.fresh(walltime.Now()) {
 		return ErrMaintenanceRequest
 	}
-	record := maintenancePauseIntentRecord{"HostMaintenancePITRPauseIntentV1", s.intent.OperationID, s.request.SHA256(), s.intent.AuthorizationSHA256, s.database.desired.SHA256(), intent, time.Now().UTC()}
+	record := maintenancePauseIntentRecord{"HostMaintenancePITRPauseIntentV1", s.intent.OperationID, s.request.SHA256(), s.intent.AuthorizationSHA256, s.database.desired.SHA256(), intent, walltime.Now()}
 	file, err := s.writeMaintenanceStageFile(maintenancePauseIntentName, record)
 	if err != nil {
 		s.failed = true
@@ -146,7 +147,7 @@ func (a *maintenancePauseAuthority) RecordPBMPITRMaintenance(ctx context.Context
 		return ErrMaintenanceRequest
 	}
 	sum := sha256.Sum256(s.pauseFiles[0].data)
-	record := maintenancePauseOutcomeRecord{"HostMaintenancePITRPauseOutcomeV1", s.intent.OperationID, hex.EncodeToString(sum[:]), paused, time.Now().UTC()}
+	record := maintenancePauseOutcomeRecord{"HostMaintenancePITRPauseOutcomeV1", s.intent.OperationID, hex.EncodeToString(sum[:]), paused, walltime.Now()}
 	file, err := s.writeMaintenanceStageFile(maintenancePauseOutcomeName, record)
 	if err != nil {
 		s.failed = true
@@ -229,7 +230,7 @@ func (s *maintenanceSession) checkPauseJournal(dir *os.Root) error {
 	}
 	var outcome maintenancePauseOutcomeRecord
 	sum := sha256.Sum256(raw)
-	if !decodeAutomationRecord(outcomeRaw, &outcome) || outcome.Schema != "HostMaintenancePITRPauseOutcomeV1" || outcome.OperationID != s.intent.OperationID || outcome.IntentSHA256 != hex.EncodeToString(sum[:]) || !validPausedPITR(intent.Intent, outcome.Paused) || outcome.Paused.Storage.ObservedAt.After(outcome.RecordedAt) || outcome.RecordedAt.Location() != time.UTC || outcome.RecordedAt.Before(intent.RecordedAt) || outcome.RecordedAt.After(time.Now().UTC()) {
+	if !decodeAutomationRecord(outcomeRaw, &outcome) || outcome.Schema != "HostMaintenancePITRPauseOutcomeV1" || outcome.OperationID != s.intent.OperationID || outcome.IntentSHA256 != hex.EncodeToString(sum[:]) || !validPausedPITR(intent.Intent, outcome.Paused) || outcome.Paused.Storage.ObservedAt.After(outcome.RecordedAt) || outcome.RecordedAt.Location() != time.UTC || outcome.RecordedAt.Before(intent.RecordedAt) || outcome.RecordedAt.After(walltime.Now()) {
 		return ErrMaintenanceRequest
 	}
 	return nil
@@ -242,7 +243,7 @@ func (s *maintenanceSession) validPauseIntentRecord(record maintenancePauseInten
 		hashPattern.MatchString(prior.DocumentSHA256) && hashPattern.MatchString(prior.ManifestSHA256) && prior.Epoch.Seconds != 0 && prior.ClusterTime.Seconds != 0 &&
 		record.Intent.Epoch == prior.ClusterTime && !record.Intent.Enabled && record.Intent.Previous.Enabled && hashPattern.MatchString(record.Intent.DocumentSHA256) &&
 		prior.ObservedAt.Location() == time.UTC && !prior.ObservedAt.After(record.RecordedAt) && record.RecordedAt.Location() == time.UTC &&
-		!record.RecordedAt.Before(s.intent.CreatedAt) && !record.RecordedAt.After(time.Now().UTC()) && s.journalHasRequest(record.RequestSHA256)
+		!record.RecordedAt.Before(s.intent.CreatedAt) && !record.RecordedAt.After(walltime.Now()) && s.journalHasRequest(record.RequestSHA256)
 }
 
 func readPinnedMaintenanceStageFile(dir *os.Root, name string, file *enrollmentFileRecord) ([]byte, error) {

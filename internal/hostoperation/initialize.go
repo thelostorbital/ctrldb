@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errInitialization = errors.New("host initialization incomplete or refused; preserve original claim and investigate")
@@ -109,19 +110,19 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 	state.closeHandles = append(state.closeHandles, binaries.Close)
 	state.runtimeSHA256 = binaries.SHA256()
 	stage = "job-inputs"
-	state.inputs, err = c.StageInputs(ctx, input.Jobs, time.Now().UTC())
+	state.inputs, err = c.StageInputs(ctx, input.Jobs, walltime.Now())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, state.inputs.Close)
 	stage = "mongo-inputs"
-	mongoInputs, err := c.StageMongoInputs(ctx, input.Engine, input.PrivateIP, input.Mongo, time.Now().UTC())
+	mongoInputs, err := c.StageMongoInputs(ctx, input.Engine, input.PrivateIP, input.Mongo, walltime.Now())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, mongoInputs.Close)
 	stage = "pbm-inputs"
-	state.pbmInputs, err = state.inputs.StagePBMInputs(ctx, mongoInputs, input.Jobs.PBMPassword, time.Now().UTC())
+	state.pbmInputs, err = state.inputs.StagePBMInputs(ctx, mongoInputs, input.Jobs.PBMPassword, walltime.Now())
 	if err != nil {
 		return nil, errInitialization
 	}
@@ -133,7 +134,7 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 	}
 	state.closeHandles = append(state.closeHandles, data.Close)
 	stage = "engine-stage"
-	staged, err := c.StageEngine(ctx, input.Engine, time.Now().UTC())
+	staged, err := c.StageEngine(ctx, input.Engine, walltime.Now())
 	if err != nil {
 		return nil, errInitialization
 	}
@@ -150,7 +151,7 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 		return nil, errInitialization
 	}
 	stage = "engine-install"
-	installed, err := staged.InstallFiles(ctx, namespace, time.Now().UTC())
+	installed, err := staged.InstallFiles(ctx, namespace, walltime.Now())
 	if err != nil {
 		return nil, errInitialization
 	}
@@ -208,7 +209,7 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 		}
 	}
 	stage = "pbm-inputs-verify"
-	if state.pbmInputs.Verify(ctx, time.Now().UTC()) != nil {
+	if state.pbmInputs.Verify(ctx, walltime.Now()) != nil {
 		return nil, errInitialization
 	}
 	stage = "pbm-start"
@@ -222,14 +223,14 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 		return nil, errInitialization
 	}
 	stage = "recovery-verify"
-	if state.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if state.recovery.Verify(ctx, walltime.Now()) != nil {
 		return nil, errInitialization
 	}
 	// This is an initialization milestone, never a terminal operation success.
 	stage = "result-record"
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || writeStageRecord(c.root, "host.initialize.result.json", struct {
+	if c.check(ctx, walltime.Now()) != nil || writeStageRecord(c.root, "host.initialize.result.json", struct {
 		Schema                   string              `json:"schema"`
 		ClaimSHA256              string              `json:"claimSHA256"`
 		Heartbeat                PBMHeartbeatReceipt `json:"heartbeat"`
@@ -252,7 +253,7 @@ func newInitializedHost(parent context.Context, claim *Claim, privateIP netip.Ad
 func (c *Claim) admitInitialization(ctx context.Context, input InitializationInputs) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	expected := []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}
 	if !c.nativeKernelChecked || c.initializationAttempted || c.runtimeInstallAttempted || c.active != "" || c.root == nil || c.root.Name() != input.Engine.StackDirectory() || input.Engine.SHA256() == "" || input.Engine.SHA256() != c.record.Request.EngineSHA256 || !slices.Equal(c.record.Request.Scripts, expected) || input.RuntimeDirectory == "" || c.check(ctx, now) != nil {
 		return errInitialization
@@ -285,7 +286,7 @@ func (c *Claim) admitInitialization(ctx context.Context, input InitializationInp
 	}
 	clearRecoveryMaterial(recovery)
 	// Material and network validation can consume the remaining approval window.
-	if c.check(ctx, time.Now().UTC()) != nil || ctx.Err() != nil {
+	if c.check(ctx, walltime.Now()) != nil || ctx.Err() != nil {
 		return errInitialization
 	}
 	// Consume before the first durable write; ambiguity cannot authorize replay.
@@ -311,7 +312,7 @@ func (s *InitializedHost) HeartbeatReceipt(ctx context.Context) (PBMHeartbeatRec
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.pbm == nil || s.claim == nil || s.heartbeat.ClaimSHA256 != s.claim.Digest() || s.pbm.Revalidate(ctx) != nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if s.closed || s.pbm == nil || s.claim == nil || s.heartbeat.ClaimSHA256 != s.claim.Digest() || s.pbm.Revalidate(ctx) != nil || s.recovery.Verify(ctx, walltime.Now()) != nil {
 		return PBMHeartbeatReceipt{}, errInitialization
 	}
 	return s.pbm.reportHeartbeat(ctx, s.heartbeat)
@@ -327,7 +328,7 @@ func (s *InitializedHost) ConfigureStorage(ctx context.Context, desired host.PBM
 	if ctx == nil || ctx.Err() != nil {
 		return PBMStorageReceipt{FailureStage: "host-input"}, errInitialization
 	}
-	if s.closed || s.pbm == nil || s.recovery == nil || (s.escrowSteps != nil && !s.escrowComplete) || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if s.closed || s.pbm == nil || s.recovery == nil || (s.escrowSteps != nil && !s.escrowComplete) || s.recovery.Verify(ctx, walltime.Now()) != nil {
 		return PBMStorageReceipt{FailureStage: "host-recovery"}, errInitialization
 	}
 	return s.pbm.ConfigureStorage(ctx, desired, permit)

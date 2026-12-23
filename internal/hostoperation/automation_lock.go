@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // An observation is not dispatch authority. The shared host/operator barrier
@@ -71,7 +72,7 @@ func readHostLockSnapshot(ctx context.Context, target hostlock.Target, resources
 	if ctx == nil || ctx.Err() != nil || metadata == nil || api == nil || !target.Valid() || !resources.valid() || target.Project != resources.Project || target.ProjectNumber != resources.ProjectNumber {
 		return fail()
 	}
-	started := time.Now().UTC()
+	started := walltime.Now()
 	until := started.Add(30 * time.Second)
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
@@ -104,7 +105,7 @@ func readHostLockSnapshot(ctx context.Context, target hostlock.Target, resources
 	if err != nil || before != after || readAutomationBucket(ctx, api, token, bucketPath, target) != nil || verifyHostIdentity(ctx, metadata, resources.request()) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx.Err() != nil || now.Before(started) || !now.Before(until) || !now.Before(token.expires) {
 		return fail()
 	}
@@ -127,7 +128,7 @@ func readAutomationBucket(ctx context.Context, api *http.Client, token escrowTok
 		Generation    json.Number `json:"generation"`
 		Created       time.Time   `json:"timeCreated"`
 	}
-	if err != nil || !escrowDecode(raw, &wire, "name projectNumber generation timeCreated") || wire.Name != target.Bucket || wire.ProjectNumber.String() != target.ProjectNumber || wire.Generation.String() != target.BucketGeneration || wire.Created.Location() != time.UTC || !wire.Created.Equal(target.BucketCreatedAt) || wire.Created.After(time.Now().UTC()) {
+	if err != nil || !escrowDecode(raw, &wire, "name projectNumber generation timeCreated") || wire.Name != target.Bucket || wire.ProjectNumber.String() != target.ProjectNumber || wire.Generation.String() != target.BucketGeneration || wire.Created.Location() != time.UTC || !wire.Created.Equal(target.BucketCreatedAt) || wire.Created.After(walltime.Now()) {
 		return hostlock.ErrUnavailable
 	}
 	return nil
@@ -136,7 +137,7 @@ func readAutomationBucket(ctx context.Context, api *http.Client, token escrowTok
 func readAutomationLockObject(ctx context.Context, api *http.Client, token escrowToken, path string, target hostlock.Target) (automationLockObject, error) {
 	raw, err := googleHostLockObject(ctx, api, token, path, target)
 	var wire automationLockObject
-	if err != nil || !escrowDecode(raw, &wire, "bucket name generation metageneration size crc32c timeCreated") || wire.Bucket != target.Bucket || wire.Name != target.ObjectName() || !validBootNumber(wire.Generation.String()) || !validBootNumber(wire.Metageneration.String()) || beforeSize(wire) == 0 || wire.Created.Location() != time.UTC || wire.Created.Before(target.BucketCreatedAt) || wire.Created.After(time.Now().UTC()) {
+	if err != nil || !escrowDecode(raw, &wire, "bucket name generation metageneration size crc32c timeCreated") || wire.Bucket != target.Bucket || wire.Name != target.ObjectName() || !validBootNumber(wire.Generation.String()) || !validBootNumber(wire.Metageneration.String()) || beforeSize(wire) == 0 || wire.Created.Location() != time.UTC || wire.Created.Before(target.BucketCreatedAt) || wire.Created.After(walltime.Now()) {
 		return automationLockObject{}, hostlock.ErrUnavailable
 	}
 	return wire, nil

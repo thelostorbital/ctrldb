@@ -28,6 +28,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostsession"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const claimName = "database.claim.json"
@@ -143,7 +144,7 @@ func acquireOnHostAdmitted(ctx context.Context, root *os.Root, request Request, 
 	if verifyHostIdentity(ctx, client, request) != nil {
 		return nil, errHostIdentity
 	}
-	if admission != nil && !admission.matches(request, time.Now().UTC()) {
+	if admission != nil && !admission.matches(request, walltime.Now()) {
 		return nil, errAdmission
 	}
 	file, err := root.OpenFile(claimName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
@@ -243,7 +244,7 @@ func (c *Claim) check(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return errHostIdentity
 	}
-	if len(c.record.Admission) != 0 && !c.controllerAllows(time.Now().UTC()) {
+	if len(c.record.Admission) != 0 && !c.controllerAllows(walltime.Now()) {
 		return errControllerOwnership
 	}
 	return c.checkOwnership(identityCtx)

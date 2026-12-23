@@ -8,6 +8,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type rotationPublicationIntent struct {
@@ -47,7 +48,7 @@ func (s *ApplicationRotationCustody) publishPrepared(ctx context.Context) (Appli
 	if p == nil || p.publicationAttempted || p.prepared == nil || p.intent == nil || p.files[3] == nil || p.files[4] != nil || s.request.request.Review.Schema != "ApplicationRotationReviewV2" || s.recovery == nil || s.evidence == nil || s.revalidate(ctx, s.request) != nil {
 		return fail(ApplicationRotationPublicationResult{})
 	}
-	started := time.Now().UTC()
+	started := walltime.Now()
 	preparation, err := p.completedResult(s.root, s.request, s.native.proof.Configuration().PrivateAddress, started)
 	if err != nil {
 		return fail(ApplicationRotationPublicationResult{})
@@ -64,7 +65,7 @@ func (s *ApplicationRotationCustody) publishPrepared(ctx context.Context) (Appli
 	}
 	defer d.close()
 	a := &rotationPrepareAuthority{session: s, database: d, state: p}
-	if a.check(bounded) != nil || !d.pitrEnabled || d.desired.SHA256() != s.recoveryStorage.SHA256() || !rotationPreparedMatches(*p.prepared, p.desired, time.Now().UTC()) {
+	if a.check(bounded) != nil || !d.pitrEnabled || d.desired.SHA256() != s.recoveryStorage.SHA256() || !rotationPreparedMatches(*p.prepared, p.desired, walltime.Now()) {
 		return fail(ApplicationRotationPublicationResult{})
 	}
 	profile, ok := s.rotationPublicationProfile()
@@ -88,7 +89,7 @@ func (s *ApplicationRotationCustody) publishPrepared(ctx context.Context) (Appli
 	if err != nil || a.check(bounded) != nil || !rotationPublicationUsersMatch(bounded, d, p) {
 		return fail(ApplicationRotationPublicationResult{})
 	}
-	intent := rotationPublicationIntent{"HostApplicationRotationPublicationIntentV1", p.requestSHA256, maintenanceDigest(p.files[3].data), s.evidence.value.EnabledVersion, profile.Secret, maintenanceDigest(value), time.Now().UTC()}
+	intent := rotationPublicationIntent{"HostApplicationRotationPublicationIntentV1", p.requestSHA256, maintenanceDigest(p.files[3].data), s.evidence.value.EnabledVersion, profile.Secret, maintenanceDigest(value), walltime.Now()}
 	if p.write(s.root, 4, intent) != nil || a.check(bounded) != nil || !rotationPublicationUsersMatch(bounded, d, p) || a.check(bounded) != nil {
 		return fail(ApplicationRotationPublicationResult{})
 	}
@@ -97,13 +98,13 @@ func (s *ApplicationRotationCustody) publishPrepared(ctx context.Context) (Appli
 		return fail(ApplicationRotationPublicationResult{})
 	}
 	version.Key, version.SHA256 = "app-"+profile.Name, intent.PayloadSHA256
-	result := rotationPublicationResult{"HostApplicationRotationPublicationResultV1", maintenanceDigest(p.files[4].data), version, time.Now().UTC()}
+	result := rotationPublicationResult{"HostApplicationRotationPublicationResultV1", maintenanceDigest(p.files[4].data), version, walltime.Now()}
 	// Persist a validated acknowledgement even if the request/owner expired
 	// during the POST. This performs no provider mutation and grants no authority.
 	if p.write(s.root, 5, result) != nil {
 		return fail(ApplicationRotationPublicationResult{})
 	}
-	receipt, err := p.completedPublication(s.root, s.request, preparation, previous, started, time.Now().UTC())
+	receipt, err := p.completedPublication(s.root, s.request, preparation, previous, started, walltime.Now())
 	if err != nil {
 		return fail(ApplicationRotationPublicationResult{})
 	}

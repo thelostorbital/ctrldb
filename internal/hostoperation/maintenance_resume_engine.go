@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // This constructor is intentionally reachable only through live resume custody.
@@ -58,7 +59,7 @@ func (s *maintenanceResumeSession) newResumeBootJournal(ctx context.Context) (*b
 	s.mu.Lock()
 	s.bootJournal = j
 	s.mu.Unlock()
-	if j.record(ctx, bootStep{Step: "intent", ObservedAt: time.Now().UTC()}) != nil {
+	if j.record(ctx, bootStep{Step: "intent", ObservedAt: walltime.Now()}) != nil {
 		return nil, ErrMaintenanceRequest
 	}
 	good = true
@@ -134,7 +135,7 @@ func (s *maintenanceResumeSession) startEngine(ctx context.Context) (maintenance
 	}
 	receipt := maintenanceEngineResumed{"HostMaintenanceEngineResumedV1", s.request.review.OperationID, s.bootID,
 		s.native.proof.SHA256(), s.expected.engine.SHA256(), maintenanceDigest(raw),
-		slices.Clone(a.loads), slices.Clone(a.completed), time.Now().UTC()}
+		slices.Clone(a.loads), slices.Clone(a.completed), walltime.Now()}
 	if s.journal.append(ctx, "engine-completed", receipt, receipt.ObservedAt) != nil ||
 		s.revalidate(ctx) != nil || running.Revalidate(ctx) != nil {
 		return fail()

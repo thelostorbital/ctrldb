@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // This capability is created only by a retained native session. Existing files
@@ -113,7 +114,7 @@ func (s *ApplicationRotationCustody) scheduleGrace(ctx context.Context) (Applica
 	if policy == nil || policy.RetirementMode != "after-grace" || policy.GraceHours != 24 || s.graceScheduling != nil || s.retirement != nil || s.graceDelegation == nil || s.recovery == nil || s.retirementEvidence == nil || s.handover == nil || s.revalidate(ctx, s.request) != nil {
 		return fail()
 	}
-	p := &applicationGraceSchedulingState{started: time.Now().UTC(), requestSHA256: s.request.SHA256()}
+	p := &applicationGraceSchedulingState{started: walltime.Now(), requestSHA256: s.request.SHA256()}
 	s.graceScheduling = p // Consume before opening the database; no retry on this handle.
 	bounded, cancel := context.WithDeadline(ctx, s.graceDelegation.value.ScheduleBefore)
 	defer cancel()
@@ -144,12 +145,12 @@ func (s *ApplicationRotationCustody) scheduleGrace(ctx context.Context) (Applica
 	if err != nil || p.retired == nil || *p.retired != result || p.files[1] == nil || a.check(bounded) != nil {
 		return fail()
 	}
-	receipt, err := p.completedResult(s.root, time.Now().UTC())
+	receipt, err := p.completedResult(s.root, walltime.Now())
 	if err != nil {
 		return fail()
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
-	completed := time.Now().UTC()
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
+	completed := walltime.Now()
 	if err != nil || !receipt.MatchesOriginal(s.request, s.graceDelegation.value, s.history.desired, s.history.receipt, report, p.started, completed, completed) || bounded.Err() != nil {
 		return fail()
 	}
@@ -212,28 +213,28 @@ func (a *applicationGraceSchedulingAuthority) check(ctx context.Context) error {
 		return ErrApplicationRotationRequest
 	}
 	s, p, d := a.session, a.state, a.database
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if s.graceScheduling != p || s.retirement != nil || s.graceDelegation == nil || s.recovery == nil || s.retirementEvidence == nil || s.handover == nil || s.native == nil || s.native.proof == nil || d.proof == nil || d.proof.SHA256() != s.native.proof.SHA256() || !d.pitrEnabled || d.desired.SHA256() != s.recoveryStorage.SHA256() || s.request.SHA256() != p.requestSHA256 || p.desired.Mode != "after-grace" || p.desired.GraceHours != 24 || now.Before(p.started) || now.Before(s.graceDelegation.value.IssuedAt) || !now.Before(s.graceDelegation.value.ScheduleBefore) || s.revalidate(ctx, s.request) != nil || d.recheck(ctx) != nil || p.check(s.root) != nil {
 		return ErrApplicationRotationRequest
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	raw, marshalErr := json.Marshal(p.desired)
-	if err != nil || marshalErr != nil || maintenanceDigest(raw) != p.configurationSHA256 || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, time.Now().UTC()) {
+	if err != nil || marshalErr != nil || maintenanceDigest(raw) != p.configurationSHA256 || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	grant, err := verifyApplicationGraceDelegation(s.root, s.pin, s.graceDelegation.signed)
 	expected, draftErr := DraftApplicationGraceDelegation(s.request, report, s.retirementEvidence.value, s.graceDelegation.value.IssuedAt)
-	if err != nil || draftErr != nil || grant.value != expected || grant.value != s.graceDelegation.value || grant.digest != s.graceDelegation.digest || !time.Now().UTC().Before(grant.value.ScheduleBefore) || ctx.Err() != nil {
+	if err != nil || draftErr != nil || grant.value != expected || grant.value != s.graceDelegation.value || grant.digest != s.graceDelegation.digest || !walltime.Now().Before(grant.value.ScheduleBefore) || ctx.Err() != nil {
 		return ErrApplicationRotationRequest
 	}
 	return nil
 }
 func (a *applicationGraceSchedulingAuthority) BeforeApplicationRotationRetirement(ctx context.Context, intent hostmongo.ApplicationRotationRetirementIntent) error {
-	if a == nil || a.state == nil || a.state.schedule != nil || a.check(ctx) != nil || !a.matchesIntent(intent, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.schedule != nil || a.check(ctx) != nil || !a.matchesIntent(intent, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	s, p := a.session, a.state
-	request, err := s.request.authenticatedEnvelope(s.root, s.pin, time.Now().UTC())
+	request, err := s.request.authenticatedEnvelope(s.root, s.pin, walltime.Now())
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}
@@ -241,16 +242,16 @@ func (a *applicationGraceSchedulingAuthority) BeforeApplicationRotationRetiremen
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	if err != nil || a.check(ctx) != nil {
 		return ErrApplicationRotationRequest
 	}
-	record := applicationGraceScheduleRecord{Schema: "HostApplicationGraceScheduleV1", Retirement: rotationRetirementIntentRecord{"HostApplicationRotationRetirementIntentV1", s.owner.generation, s.owner.held.SHA256(), request, evidence, s.native.proof.SHA256(), *s.recovery, report, p.desired, intent, time.Now().UTC()}, DelegationEnvelope: bytes.Clone(s.graceDelegation.signed)}
+	record := applicationGraceScheduleRecord{Schema: "HostApplicationGraceScheduleV1", Retirement: rotationRetirementIntentRecord{"HostApplicationRotationRetirementIntentV1", s.owner.generation, s.owner.held.SHA256(), request, evidence, s.native.proof.SHA256(), *s.recovery, report, p.desired, intent, walltime.Now()}, DelegationEnvelope: bytes.Clone(s.graceDelegation.signed)}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}
-	schedule, err := verifyApplicationGraceSchedule(s.root, s.pin, raw, s.native.proof.SHA256(), s.history, s.recoveryStorage, time.Now().UTC())
+	schedule, err := verifyApplicationGraceSchedule(s.root, s.pin, raw, s.native.proof.SHA256(), s.history, s.recoveryStorage, walltime.Now())
 	if err != nil || p.write(s.root, 0, record) != nil {
 		return ErrApplicationRotationRequest
 	}
@@ -265,7 +266,7 @@ func (a *applicationGraceSchedulingAuthority) matchesIntent(i hostmongo.Applicat
 	return now.Before(a.session.graceDelegation.value.ScheduleBefore) && i.ReplicaSet == a.database.id.ReplicaSet && i.MemberDNS == a.database.id.MemberDNS && !i.StartedAt.Before(p.started) && !i.AdministrativeBoundary.ObservedAt.Before(p.started) && !i.OldConnections.StartedAt.Before(p.started) && !i.NewConnections.StartedAt.Before(p.started) && graceSchedulingIntentMatches(a.session.request, a.session.graceDelegation.value, p.desired, i, now)
 }
 func (a *applicationGraceSchedulingAuthority) RevalidateApplicationRotationRetirement(ctx context.Context, intent hostmongo.ApplicationRotationRetirementIntent) error {
-	if a == nil || a.state == nil || a.state.schedule == nil || a.state.files[0] == nil || a.state.schedule.intent != intent || a.check(ctx) != nil || !a.matchesIntent(intent, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.schedule == nil || a.state.files[0] == nil || a.state.schedule.intent != intent || a.check(ctx) != nil || !a.matchesIntent(intent, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	return nil
@@ -275,8 +276,8 @@ func (a *applicationGraceSchedulingAuthority) RecordApplicationRotationRetired(c
 		return ErrApplicationRotationRequest
 	}
 	p := a.state
-	record := applicationGraceScheduledRecord{"HostApplicationGraceScheduledV2", maintenanceDigest(p.files[0].data), result, time.Now().UTC()}
-	if !graceScheduledResultMatches(*p.schedule, record, time.Now().UTC()) || p.write(a.session.root, 1, record) != nil {
+	record := applicationGraceScheduledRecord{"HostApplicationGraceScheduledV2", maintenanceDigest(p.files[0].data), result, walltime.Now()}
+	if !graceScheduledResultMatches(*p.schedule, record, walltime.Now()) || p.write(a.session.root, 1, record) != nil {
 		return ErrApplicationRotationRequest
 	}
 	copy := result

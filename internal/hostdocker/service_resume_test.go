@@ -36,7 +36,7 @@ func (j *resumeJournal) BeforeServiceResume(_ context.Context, i ServiceResumeIn
 }
 func (j *resumeJournal) RevalidateServiceResume(_ context.Context, i ServiceResumeIntent) error {
 	j.checks++
-	if i != j.intent || j.fault == "revalidate" || (j.fault == "lost ownership" && j.checks > 1) {
+	if i != savedCopy(j.intent) || j.fault == "revalidate" || (j.fault == "lost ownership" && j.checks > 1) {
 		return errEngine
 	}
 	return nil
@@ -46,7 +46,7 @@ func (j *resumeJournal) RecordServiceResume(_ context.Context, r ServiceResumeRe
 	if j.fault == "cancel record" {
 		j.cancel()
 	}
-	if r.Intent != j.intent || j.fault == "start record" {
+	if r != savedCopy(r) || r.Intent != j.intent || j.fault == "start record" {
 		return errEngine
 	}
 	return nil
@@ -62,7 +62,7 @@ func (j *resumeJournal) RecordServiceResumed(_ context.Context, r ServiceResumed
 
 func (j *resumeJournal) RevalidateResumedObservation(_ context.Context, r ServiceResumedReceipt, until time.Time) error {
 	j.observations++
-	if r != j.resumed || !time.Now().Before(until) || j.fault == "observe owner" ||
+	if r != savedCopy(j.resumed) || !time.Now().Before(until) || j.fault == "observe owner" ||
 		(j.fault == "observe lost" && j.observations > 1) {
 		return errEngine
 	}
@@ -70,7 +70,7 @@ func (j *resumeJournal) RevalidateResumedObservation(_ context.Context, r Servic
 }
 
 func resumeStopFixture(kind, name, digest string) ServiceStoppedReceipt {
-	now := time.Now().UTC().Add(-time.Hour)
+	now := time.Now().UTC().Round(0).Add(-time.Hour)
 	cs, rs, signal := "HostMongoServiceCreationV1", "HostMongoServiceRunningV1", "SIGTERM"
 	if kind == "pbm" {
 		cs, rs, signal = "HostPBMServiceCreationV1", "HostPBMServiceRunningV1", "SIGINT"

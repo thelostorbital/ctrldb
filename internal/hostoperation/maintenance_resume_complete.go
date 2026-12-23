@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"maps"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceResumeCompleted struct {
@@ -84,7 +86,7 @@ func (s *maintenanceResumeSession) finishResumedMaintenance(ctx context.Context)
 		}
 		return maintenanceResumeCompleted{}, ErrMaintenanceRequest
 	}
-	if s == nil || s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(time.Now().UTC()) ||
+	if s == nil || s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) ||
 		s.bootCompleted == nil || s.bootJournal == nil || s.bootJournal.next != 13 {
 		return fail()
 	}
@@ -97,18 +99,18 @@ func (s *maintenanceResumeSession) finishResumedMaintenance(ctx context.Context)
 	s.mu.Unlock()
 	ctx, cancel := context.WithDeadline(ctx, s.request.request.ValidUntil)
 	defer cancel()
-	boot, digest, err := verifyMaintenanceResumeHistory(ctx, s.journal, s.history, s.expected, time.Now().UTC())
+	boot, digest, err := verifyMaintenanceResumeHistory(ctx, s.journal, s.history, s.expected, walltime.Now())
 	records, ok := resumePrerequisiteDigests(s.journal)
 	if err != nil || !ok || !sameResumeBootResult(*s.bootCompleted, boot) ||
-		s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(time.Now().UTC()) {
+		s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) {
 		return fail()
 	}
 	completed := maintenanceResumeCompleted{"HostMaintenanceResumeCompletedV1", s.request.review.OperationID, s.bootID,
-		s.request.SHA256(), maintenanceDigest(s.history.stopped.stopSealFile.data), digest, boot, records, time.Now().UTC()}
+		s.request.SHA256(), maintenanceDigest(s.history.stopped.stopSealFile.data), digest, boot, records, walltime.Now()}
 	if s.journal.append(ctx, "complete", completed, completed.RecordedAt) != nil {
 		return fail()
 	}
-	result, err := verifyCompletedMaintenanceResume(ctx, s.journal, s.history, s.expected, time.Now().UTC())
+	result, err := verifyCompletedMaintenanceResume(ctx, s.journal, s.history, s.expected, walltime.Now())
 	if err != nil {
 		return fail()
 	}

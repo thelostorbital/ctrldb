@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ControllerActivationAuthority signs one normal-operation grant only after
@@ -61,7 +63,7 @@ func (c *controllerContinuity) reviewActivationEvent(frame ControllerFrame) erro
 		if err != nil || !bytes.Equal(canonical, frame.Document) || p.Schema != "HostControllerActivationResultV1" {
 			return errControllerChannel
 		}
-		if p.Succeeded && !VerifyActivationResult(p.Receipt, c.claim, c.activationPending, keyPin(c.key), time.Now().UTC()) {
+		if p.Succeeded && !VerifyActivationResult(p.Receipt, c.claim, c.activationPending, keyPin(c.key), walltime.Now()) {
 			return errControllerChannel
 		}
 	default:
@@ -104,8 +106,8 @@ func (c *controllerContinuity) dispatchActivation(parent context.Context, author
 		return errControllerChannel
 	}
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
-	grant, err := VerifyBootAuthorization(c.key, document, signature, time.Now().UTC())
-	if err != nil || !grant.InstallableAt(time.Now().UTC()) || grant.grant.ClaimSHA256 != c.claim || grant.grant.OperationID != c.admission.Request.OperationID {
+	grant, err := VerifyBootAuthorization(c.key, document, signature, walltime.Now())
+	if err != nil || !grant.InstallableAt(walltime.Now()) || grant.grant.ClaimSHA256 != c.claim || grant.grant.OperationID != c.admission.Request.OperationID {
 		return errControllerChannel
 	}
 	for i, file := range grant.grant.Configuration.Files {
@@ -113,7 +115,7 @@ func (c *controllerContinuity) dispatchActivation(parent context.Context, author
 			return errControllerChannel
 		}
 	}
-	if a.BeforeActivation(ctx, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil || !grant.InstallableAt(time.Now().UTC()) {
+	if a.BeforeActivation(ctx, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil || !grant.InstallableAt(walltime.Now()) {
 		return errControllerChannel
 	}
 	c.activationPending = document // Any partial write is uncertain; never resend.

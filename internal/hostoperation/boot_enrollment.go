@@ -12,6 +12,8 @@ import (
 	"os"
 	"runtime"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // InspectEnrolledBoot is an operator-invoked read-only diagnostic. The key pin
@@ -24,7 +26,7 @@ func InspectEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || root.Name() != proof.grant.Configuration.StackDirectory || !noMaintenanceFence(root, proof.SHA256()) {
 		return fail()
 	}
@@ -32,7 +34,7 @@ func InspectEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, 
 	if err != nil || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil || !noMaintenanceFence(root, proof.SHA256()) || ctx.Err() != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if now.Before(observed.ObservedAt) || !now.Before(observed.ValidUntil) {
 		return fail()
 	}

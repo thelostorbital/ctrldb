@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceResumeCompletionHealth struct {
@@ -58,7 +60,7 @@ func (s *maintenanceResumeSession) observeCompletionHealth(ctx context.Context, 
 		}
 		return maintenanceResumeCompletionHealth{}, ErrMaintenanceRequest
 	}
-	if s == nil || s.checkResumedServices(ctx) != nil || !s.validCompletionRecovery(proof, time.Now().UTC()) {
+	if s == nil || s.checkResumedServices(ctx) != nil || !s.validCompletionRecovery(proof, walltime.Now()) {
 		return fail()
 	}
 	s.mu.Lock()
@@ -75,14 +77,14 @@ func (s *maintenanceResumeSession) observeCompletionHealth(ctx context.Context, 
 	if err != nil || pending || s.checkResumedServices(ctx) != nil {
 		return fail()
 	}
-	result := maintenanceResumeCompletionHealth{"HostMaintenanceResumeCompletionHealthV1", proof, health, time.Now().UTC()}
-	if !s.validCompletionHealth(result, time.Now().UTC()) ||
+	result := maintenanceResumeCompletionHealth{"HostMaintenanceResumeCompletionHealthV1", proof, health, walltime.Now()}
+	if !s.validCompletionHealth(result, walltime.Now()) ||
 		s.journal.append(ctx, "completion-health", result, result.RecordedAt) != nil ||
 		s.checkResumedServices(ctx) != nil || s.database.recheck(ctx) != nil {
 		return fail()
 	}
 	s.completionHealth = &result
-	if !s.currentCompletionHealth(time.Now().UTC()) {
+	if !s.currentCompletionHealth(walltime.Now()) {
 		return fail()
 	}
 	return result, nil

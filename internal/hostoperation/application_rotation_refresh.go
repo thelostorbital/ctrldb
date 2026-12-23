@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // CanRefresh compares parsed request continuity, not signature authenticity or
@@ -40,8 +42,8 @@ func (s *ApplicationRotationCustody) Refresh(ctx context.Context, envelope []byt
 	if s.checkLocal(ctx) != nil {
 		return fail()
 	}
-	next, err := VerifyApplicationRotationEnvelope(s.root, s.pin, envelope, time.Now().UTC())
-	if err != nil || !s.request.CanRefresh(next, time.Now().UTC()) || s.revalidate(ctx, next) != nil || !s.request.CanRefresh(next, time.Now().UTC()) {
+	next, err := VerifyApplicationRotationEnvelope(s.root, s.pin, envelope, walltime.Now())
+	if err != nil || !s.request.CanRefresh(next, walltime.Now()) || s.revalidate(ctx, next) != nil || !s.request.CanRefresh(next, walltime.Now()) {
 		return fail()
 	}
 	s.request = next

@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ApplicationPairObservation reports both named slots, without deciding which
@@ -152,16 +153,16 @@ func InspectEnrolledApplicationUsers(ctx context.Context, root *os.Root, release
 	if currentBootAuthorized(root, d.activation, d.proof) != nil {
 		return fail()
 	}
-	h, err := loadApplicationAccessHistory(root, d.proof, d.records, originalReceiptSHA, time.Now().UTC())
+	h, err := loadApplicationAccessHistory(root, d.proof, d.records, originalReceiptSHA, walltime.Now())
 	if err != nil {
 		return fail()
 	}
-	pairs, earliest, err := readApplicationPairs(ctx, h, d.id, d.ca, d.password, hostmongo.ObserveApplicationUser, hostmongo.ObserveApplicationConnections, time.Now)
+	pairs, earliest, err := readApplicationPairs(ctx, h, d.id, d.ca, d.password, hostmongo.ObserveApplicationUser, hostmongo.ObserveApplicationConnections, walltime.Now)
 	if err != nil || h.revalidate(root) != nil {
 		return fail()
 	}
 	after, err := d.after(ctx)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || ctx.Err() != nil || h.revalidate(root) != nil || currentBootAuthorized(root, d.activation, d.proof) != nil {
 		return fail()
 	}

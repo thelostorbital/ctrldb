@@ -16,11 +16,12 @@ import (
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
 	"cloud.google.com/go/secretmanager/apiv1/secretmanagerpb"
 	"github.com/googleapis/gax-go/v2"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"google.golang.org/api/option"
 )
 
 func googleAddEscrowVersion(ctx context.Context, client *http.Client, parent, projectNumber string, token escrowToken, value []byte, checksum string, body io.ReadCloser, length int64) ([]byte, error) {
-	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !validEscrowParent(parent, projectNumber) || token.value == "" || !time.Now().UTC().Add(30*time.Second).Before(token.expires) || body == nil || len(value) == 0 || len(value) > 16<<10 || length <= 0 || length > 32<<10 {
+	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !validEscrowParent(parent, projectNumber) || token.value == "" || !walltime.Now().Add(30*time.Second).Before(token.expires) || body == nil || len(value) == 0 || len(value) > 16<<10 || length <= 0 || length > 32<<10 {
 		return nil, errEscrow
 	}
 	crc, err := strconv.ParseInt(checksum, 10, 64)
@@ -66,7 +67,7 @@ type googleEscrowAddVersionHTTP struct {
 }
 
 func (t *googleEscrowAddVersionHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request == nil || request.URL == nil || request.Body == nil || t.sent || request.Context().Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(t.token.expires) || request.Method != http.MethodPost || request.URL.Scheme != "https" || request.URL.Host != "secretmanager.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != t.path || (request.Host != "" && request.Host != request.URL.Host) {
+	if request == nil || request.URL == nil || request.Body == nil || t.sent || request.Context().Err() != nil || !walltime.Now().Add(30*time.Second).Before(t.token.expires) || request.Method != http.MethodPost || request.URL.Scheme != "https" || request.URL.Host != "secretmanager.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != t.path || (request.Host != "" && request.Host != request.URL.Host) {
 		return nil, errEscrow
 	}
 	q, err := url.ParseQuery(request.URL.RawQuery)
@@ -77,7 +78,7 @@ func (t *googleEscrowAddVersionHTTP) RoundTrip(request *http.Request) (*http.Res
 	_ = request.Body.Close()
 	valid := err == nil && len(generated) <= 32<<10 && t.matches(generated)
 	clear(generated)
-	if !valid || request.Context().Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(t.token.expires) {
+	if !valid || request.Context().Err() != nil || !walltime.Now().Add(30*time.Second).Before(t.token.expires) {
 		return nil, errEscrow
 	}
 	t.sent = true

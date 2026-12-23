@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -64,7 +65,7 @@ func DispatchPBMBackup(ctx context.Context, id Identity, ca []byte, password hos
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return receipt, errBackupDispatch
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return receipt, errBackupDispatch
 	}
@@ -96,11 +97,11 @@ func dispatchPBMBackup(ctx context.Context, id Identity, desired host.PBMStorage
 	if err != nil || verifyHello(hello, id) != nil {
 		return receipt, errBackupDispatch
 	}
-	if _, err := clusterClock(hello, time.Now().UTC()); err != nil {
+	if _, err := clusterClock(hello, walltime.Now()); err != nil {
 		return receipt, errBackupDispatch
 	}
 	oid := bson.NewObjectID()
-	at := time.Now().UTC().Unix()
+	at := walltime.Now().Unix()
 	backup := BackupIdentity{Name: "ctrldb-" + oid.Hex(), OperationID: oid.Hex()}
 	raw, err := backupCommandDocument(oid, at)
 	if err != nil {
@@ -124,7 +125,7 @@ func dispatchPBMBackup(ctx context.Context, id Identity, desired host.PBMStorage
 	if err != nil || !backupDispatchReadback(found, nil, "admin.pbmBackups") {
 		return receipt, errBackupDispatch
 	}
-	if authority.RevalidateBackupCommand(ctx, intent) != nil || ctx.Err() != nil || time.Now().UTC().Unix() < at || time.Now().UTC().Unix()-at > 30 {
+	if authority.RevalidateBackupCommand(ctx, intent) != nil || ctx.Err() != nil || walltime.Now().Unix() < at || walltime.Now().Unix()-at > 30 {
 		return receipt, errBackupDispatch
 	}
 	receipt.Dispatched = true

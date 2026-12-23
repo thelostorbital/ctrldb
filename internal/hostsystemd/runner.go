@@ -17,6 +17,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostsession"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type RunnerSpec struct {
@@ -209,7 +210,7 @@ func (l *RunnerLaunch) Start(parent context.Context, a RunnerStartAuthority) (*R
 	if obj.CallWithContext(ctx, manager+".StartTransientUnit", dbus.FlagNoAutoStart, l.spec.Unit(), "fail", properties, []transientAux{}).Store(&job) != nil || jobID(job) == 0 || c.state.untrusted.Load() {
 		return nil, errManager
 	}
-	receipt := RunnerStartReceipt{Schema: "HostRunnerStartV1", RunnerSHA256: l.spec.digest, Manager: owner, Unit: l.spec.Unit(), JobPath: string(job), JobID: jobID(job), ObservedAt: time.Now().UTC()}
+	receipt := RunnerStartReceipt{Schema: "HostRunnerStartV1", RunnerSHA256: l.spec.digest, Manager: owner, Unit: l.spec.Unit(), JobPath: string(job), JobID: jobID(job), ObservedAt: walltime.Now()}
 	if recordRunner(ctx, a, receipt, false) != nil {
 		return nil, errManager
 	}
@@ -222,7 +223,7 @@ func (l *RunnerLaunch) Start(parent context.Context, a RunnerStartAuthority) (*R
 		receipt.MainPID, receipt.InvocationID, err = l.running(ctx)
 	}
 	receipt.RunningVerified = event.result == "done" && err == nil
-	receipt.ObservedAt = time.Now().UTC()
+	receipt.ObservedAt = walltime.Now()
 	if recordRunner(ctx, a, receipt, true) != nil || !receipt.RunningVerified || a.Revalidate(ctx) != nil {
 		return nil, errManager
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // EngineJob owns one approved initialization attempt. Copies share consumption
@@ -86,7 +87,7 @@ func (r *EngineObservation) PrepareFirstJob(ctx context.Context, inputs *StagedI
 	if err != nil {
 		return nil, err
 	}
-	capability, err := inputs.AuthorizeCreation(ctx, attempt, job, time.Now().UTC())
+	capability, err := inputs.AuthorizeCreation(ctx, attempt, job, walltime.Now())
 	if err != nil {
 		return nil, errEngineInstall
 	}
@@ -105,7 +106,7 @@ func (r *EngineObservation) PrepareFirstJob(ctx context.Context, inputs *StagedI
 func (r *EngineObservation) renderFirstJobLocked(ctx context.Context, inputs *StagedInputs) (hostdocker.Job, error) {
 	s := r.installed.state
 	c := s.staged.inputs.claim
-	if r.verifyReadyAdmissionLocked(ctx, c) != nil || inputs.claim != c || !inputs.jobInputs || c.active != engineStartStep || s.jobStep != "" || inputs.verifyLocked(ctx, time.Now().UTC()) != nil {
+	if r.verifyReadyAdmissionLocked(ctx, c) != nil || inputs.claim != c || !inputs.jobInputs || c.active != engineStartStep || s.jobStep != "" || inputs.verifyLocked(ctx, walltime.Now()) != nil {
 		return hostdocker.Job{}, errEngineInstall
 	}
 	layout, err := hostlayout.New(s.staged.files.StackDirectory(), s.staged.files.DataMount())
@@ -113,7 +114,7 @@ func (r *EngineObservation) renderFirstJobLocked(ctx context.Context, inputs *St
 		return hostdocker.Job{}, errEngineInstall
 	}
 	approved := c.record.Request
-	return hostdocker.RenderJob(hostdocker.JobRequest{Layout: layout, ScriptID: approved.Scripts[0], BundleSHA256: approved.BundleSHA256, ClaimSHA256: c.Digest(), OperationID: approved.OperationID, ReplicaSet: approved.ReplicaSet, MemberDNS: approved.MemberDNS, ExpiresAt: approved.ExpiresAt}, time.Now().UTC())
+	return hostdocker.RenderJob(hostdocker.JobRequest{Layout: layout, ScriptID: approved.Scripts[0], BundleSHA256: approved.BundleSHA256, ClaimSHA256: c.Digest(), OperationID: approved.OperationID, ReplicaSet: approved.ReplicaSet, MemberDNS: approved.MemberDNS, ExpiresAt: approved.ExpiresAt}, walltime.Now())
 }
 
 func (r *EngineObservation) admitFirstJobLocked(ctx context.Context, inputs *StagedInputs, job hostdocker.Job) (Attempt, error) {
@@ -144,7 +145,7 @@ func (r *EngineObservation) admitFirstJobLocked(ctx context.Context, inputs *Sta
 	if writeStageRecord(c.root, "engine.job.intent.json", intent) != nil {
 		return Attempt{}, errEngineInstall
 	}
-	attempt, err := c.startStepLocked(ctx, job.Request().ScriptID, time.Now().UTC(), engineStartStep)
+	attempt, err := c.startStepLocked(ctx, job.Request().ScriptID, walltime.Now(), engineStartStep)
 	if err != nil {
 		return Attempt{}, err
 	}

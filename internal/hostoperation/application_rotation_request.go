@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var ErrApplicationRotationRequest = errors.New("application rotation request unavailable, expired or mismatched")
@@ -160,28 +161,28 @@ func observeEnrolledApplicationRotation(ctx context.Context, root *os.Root, r Pa
 	fail := func() (maintenanceLockObservation, error) {
 		return maintenanceLockObservation{}, ErrApplicationRotationRequest
 	}
-	if ctx == nil || ctx.Err() != nil || !r.fresh(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || !r.fresh(walltime.Now()) {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.request.ValidUntil)
 	defer cancel()
-	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil {
 		return fail()
 	}
-	h, err := loadApplicationAccessHistory(root, proof, records, r.request.Review.Observation.OriginalReceiptSHA256, time.Now().UTC())
+	h, err := loadApplicationAccessHistory(root, proof, records, r.request.Review.Observation.OriginalReceiptSHA256, walltime.Now())
 	if err != nil || !r.matchesHistory(proof, records, h) {
 		return fail()
 	}
 	c := proof.Configuration()
 	owner, err := observeMaintenanceLock(ctx, c.Control, c.Resources, r.binding, r.prior, r.request.LockGeneration, metadata, api)
-	if err != nil || ctx.Err() != nil || !r.fresh(time.Now().UTC()) || h.revalidate(root) != nil || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil {
+	if err != nil || ctx.Err() != nil || !r.fresh(walltime.Now()) || h.revalidate(root) != nil || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil {
 		return fail()
 	}
 	if r.request.ValidUntil.Before(owner.validUntil) {
 		owner.validUntil = r.request.ValidUntil
 	}
-	if !owner.fresh(c.Control, time.Now().UTC()) {
+	if !owner.fresh(c.Control, walltime.Now()) {
 		return fail()
 	}
 	return owner, nil

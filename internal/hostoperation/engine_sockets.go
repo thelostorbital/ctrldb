@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostpeer"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type engineSocket struct {
@@ -31,7 +32,7 @@ type engineSockets struct {
 // is opened as a regular file, chmodded, adopted or removed.
 func (s *InstalledEngine) observeSocketsLocked(ctx context.Context, receipts []hostsystemd.StartReceipt, readPeer func(*net.UnixConn) (hostpeer.Credentials, error)) (*engineSockets, error) {
 	c := s.state.staged.inputs.claim
-	if c.active != engineStartStep || s.state.verifyDirectoriesLocked(ctx, time.Now().UTC(), false) != nil || len(receipts) != 2 || readPeer == nil {
+	if c.active != engineStartStep || s.state.verifyDirectoriesLocked(ctx, walltime.Now(), false) != nil || len(receipts) != 2 || readPeer == nil {
 		return nil, errEngineInstall
 	}
 	files := s.state.staged.files
@@ -56,7 +57,7 @@ func (s *engineSockets) check(ctx context.Context, readPeer func(*net.UnixConn) 
 	if s == nil || s.entry.parent == nil || readPeer == nil || ctx == nil || ctx.Err() != nil {
 		return errEngineInstall
 	}
-	if !s.installed.state.validEngineStepLocked() || s.installed.state.verifyDirectoriesLocked(ctx, time.Now().UTC(), false) != nil {
+	if !s.installed.state.validEngineStepLocked() || s.installed.state.verifyDirectoriesLocked(ctx, walltime.Now(), false) != nil {
 		return errEngineInstall
 	}
 	for i := range s.sockets {
@@ -71,7 +72,7 @@ func (s *engineSockets) check(ctx context.Context, readPeer func(*net.UnixConn) 
 			return errEngineInstall
 		}
 		after, err := s.entry.parent.root.Lstat(relative)
-		if err != nil || !validEngineSocket(after) || !os.SameFile(before, after) || before.Mode() != after.Mode() || s.installed.state.verifyDirectoriesLocked(ctx, time.Now().UTC(), false) != nil {
+		if err != nil || !validEngineSocket(after) || !os.SameFile(before, after) || before.Mode() != after.Mode() || s.installed.state.verifyDirectoriesLocked(ctx, walltime.Now(), false) != nil {
 			return errEngineInstall
 		}
 		if first {

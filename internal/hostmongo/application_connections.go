@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -32,7 +33,7 @@ func ObserveApplicationConnections(ctx context.Context, id Identity, ca []byte, 
 	if ctx == nil || ctx.Err() != nil || !applicationUser.MatchString(user) {
 		return result, errApplicationAccess
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return result, errApplicationAccess
 	}
@@ -63,7 +64,7 @@ func observeNamedUserConnections(ctx context.Context, admin *mongo.Database, id 
 	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || (!applicationUser.MatchString(user) && user != "rootAdmin") {
 		return result, errApplicationAccess
 	}
-	result = ApplicationConnections{ReplicaSet: id.ReplicaSet, Node: id.MemberDNS, User: user, AuthDB: "admin", StartedAt: time.Now().UTC()}
+	result = ApplicationConnections{ReplicaSet: id.ReplicaSet, Node: id.MemberDNS, User: user, AuthDB: "admin", StartedAt: walltime.Now()}
 	// MongoDB 8.0 documents effectiveUsers as {user, db} entries. Exclude
 	// separate idle-session/cursor records so they cannot inflate connections.
 	// https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/currentop/
@@ -103,7 +104,7 @@ func observeNamedUserConnections(ctx context.Context, admin *mongo.Database, id 
 	if cursor.Err() != nil || ctx.Err() != nil || cursor.ID() != 0 {
 		return ApplicationConnections{}, errApplicationAccess
 	}
-	result.ObservedAt = time.Now().UTC()
+	result.ObservedAt = walltime.Now()
 	return result, nil
 }
 

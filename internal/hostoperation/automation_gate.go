@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // All native host actors use the same kernel-owned name. It is deliberately
@@ -144,7 +145,7 @@ func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automat
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
 	}
-	_, scheduleErr := observeCompletedGraceScheduling(d.root, time.Now().UTC())
+	_, scheduleErr := observeCompletedGraceScheduling(d.root, walltime.Now())
 	if scheduleErr != nil || !graceDispatchesQuiescent(d.root) {
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
@@ -175,7 +176,7 @@ func bindAutomationDispatch(ctx context.Context, gate *automationGate, target ho
 }
 
 func (g *automationDispatchGuard) check(ctx context.Context) error {
-	if g == nil || g.gate.check(ctx) != nil || !g.observation.fresh(g.target, time.Now().UTC()) {
+	if g == nil || g.gate.check(ctx) != nil || !g.observation.fresh(g.target, walltime.Now()) {
 		return hostlock.ErrUnavailable
 	}
 	if g.database != nil && (g.database.recheck(ctx) != nil || currentBootAuthorized(g.database.root, g.database.activation, g.database.proof) != nil || !noMaintenanceFence(g.database.root, g.database.proof.SHA256())) {
@@ -232,5 +233,5 @@ func writeEnrolledCanary(ctx context.Context, d *enrolledDatabase) (receipt host
 	if d.recheck(ctx) != nil || !noMaintenanceFence(d.root, d.proof.SHA256()) || guard.check(ctx) != nil {
 		return receipt, hostlock.ErrUnavailable
 	}
-	return hostmongo.WriteCanary(ctx, d.id, d.ca, d.password, time.Now().UTC().Truncate(time.Second))
+	return hostmongo.WriteCanary(ctx, d.id, d.ca, d.password, walltime.Now().Truncate(time.Second))
 }

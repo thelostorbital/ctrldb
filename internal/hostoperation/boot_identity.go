@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errBootIdentity = errors.New("original boot resources unavailable, changed or unverified")
@@ -92,7 +94,7 @@ func observeBootResources(ctx context.Context, expected BootResourceIdentity, me
 	if ctx == nil || ctx.Err() != nil || !expected.valid() || metadata == nil || api == nil {
 		return BootResourceObservation{}, errBootIdentity
 	}
-	start := time.Now().UTC()
+	start := walltime.Now()
 	until := start.Add(30 * time.Second)
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
@@ -120,7 +122,7 @@ func observeBootResources(ctx context.Context, expected BootResourceIdentity, me
 		return BootResourceObservation{}, errBootIdentity
 	}
 	number, err := metadataValue(ctx, metadata, "project/numeric-project-id")
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || number != expected.ProjectNumber || ctx.Err() != nil || now.Before(start) || !now.Before(until) || !now.Before(token.expires) {
 		return BootResourceObservation{}, errBootIdentity
 	}

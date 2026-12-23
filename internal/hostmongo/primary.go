@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -34,7 +35,7 @@ func ObservePrimary(ctx context.Context, id Identity, ca []byte, password host.S
 	if ctx == nil || ctx.Err() != nil {
 		return PrimarySnapshot{}, errPrimaryObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return PrimarySnapshot{}, errPrimaryObservation
 	}
@@ -53,7 +54,7 @@ func ObservePrimary(ctx context.Context, id Identity, ca []byte, password host.S
 	}()
 	return observePrimary(ctx, id, func(ctx context.Context) (bson.Raw, error) {
 		return pbmCommand(ctx, client.Database("admin"), bson.D{{Key: "hello", Value: 1}})
-	}, func() time.Time { return time.Now().UTC() })
+	}, func() time.Time { return walltime.Now() })
 }
 
 func observePrimary(ctx context.Context, id Identity, read func(context.Context) (bson.Raw, error), clock func() time.Time) (PrimarySnapshot, error) {

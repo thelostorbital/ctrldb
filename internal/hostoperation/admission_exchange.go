@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Admission requires serialized provider ownership renewal/readback, which can
@@ -86,7 +88,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 		return out, errControllerChannel
 	}
 	stage = "verify-prepared"
-	prepared, err := v.VerifyPreparedInitialization(frame.Document, time.Now().UTC())
+	prepared, err := v.VerifyPreparedInitialization(frame.Document, walltime.Now())
 	if err != nil {
 		return out, errControllerChannel
 	}
@@ -97,8 +99,8 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 	}
 	stage = "verify-admission"
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
-	admission, err := VerifyAdmission(key, document, signature, time.Now().UTC())
-	if err != nil || !admission.matches(prepared.Request, time.Now().UTC()) || ctx.Err() != nil {
+	admission, err := VerifyAdmission(key, document, signature, walltime.Now())
+	if err != nil || !admission.matches(prepared.Request, walltime.Now()) || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
 	stage = "record-dispatch"
@@ -106,7 +108,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 		return out, errControllerChannel
 	}
 	stage = "revalidate-dispatch"
-	if !admission.matches(prepared.Request, time.Now().UTC()) || ctx.Err() != nil {
+	if !admission.matches(prepared.Request, walltime.Now()) || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
 	// A partial write is ambiguous. Record that fact before the first byte.
@@ -131,7 +133,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 	}
 	out.Acknowledgement = &acknowledgement
 	stage = "record-claim"
-	if authority.RecordClaim(ctx, acknowledgement) != nil || ctx.Err() != nil || !admission.matches(prepared.Request, time.Now().UTC()) {
+	if authority.RecordClaim(ctx, acknowledgement) != nil || ctx.Err() != nil || !admission.matches(prepared.Request, walltime.Now()) {
 		return out, errControllerChannel
 	}
 	// Detach only the handshake timeout; authenticated transport's parent context

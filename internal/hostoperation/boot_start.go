@@ -18,6 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // BootStartResult is an account of verified effects in the current boot. It
@@ -80,7 +81,7 @@ func (a *bootStartup) check(ctx context.Context) error {
 	if a.native == nil || a.native.configuration.revalidate(ctx) != nil || a.native.runtime.Revalidate(ctx) != nil || a.native.volume.Revalidate(ctx) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if !now.Before(a.native.observation.ValidUntil.Add(-5 * time.Second)) {
 		if a.native.revalidate(ctx) != nil {
 			return fail()
@@ -88,7 +89,7 @@ func (a *bootStartup) check(ctx context.Context) error {
 	}
 	c := a.native.proof.Configuration()
 	observation, err := observeAutomationLock(ctx, c.Control, c.Resources, a.metadata, a.api)
-	if err != nil || observation.generation != a.cloud.generation || observation.digest != a.cloud.digest || !observation.fresh(c.Control, time.Now().UTC()) || a.gate.check(ctx) != nil || a.native.configuration.revalidate(ctx) != nil || a.native.runtime.Revalidate(ctx) != nil || a.native.volume.Revalidate(ctx) != nil || a.journal.revalidate() != nil {
+	if err != nil || observation.generation != a.cloud.generation || observation.digest != a.cloud.digest || !observation.fresh(c.Control, walltime.Now()) || a.gate.check(ctx) != nil || a.native.configuration.revalidate(ctx) != nil || a.native.runtime.Revalidate(ctx) != nil || a.native.volume.Revalidate(ctx) != nil || a.journal.revalidate() != nil {
 		return fail()
 	}
 	return nil
@@ -99,7 +100,7 @@ func (a *bootStartup) BeforeLoad(ctx context.Context, digest, manager string) er
 		return errBootAuthorization
 	}
 	a.manager = manager
-	return a.journal.record(ctx, bootStep{Step: "load-intent", Manager: manager, ObservedAt: time.Now().UTC()})
+	return a.journal.record(ctx, bootStep{Step: "load-intent", Manager: manager, ObservedAt: walltime.Now()})
 }
 func (a *bootStartup) Revalidate(ctx context.Context) error {
 	if a == nil || a.manager == "" {
@@ -108,7 +109,7 @@ func (a *bootStartup) Revalidate(ctx context.Context) error {
 	return a.check(ctx)
 }
 func (a *bootStartup) RecordLoaded(ctx context.Context, r hostsystemd.LoadReceipt) error {
-	if a == nil || a.journal == nil || a.manager == "" || (a.journal.next != 2 && a.journal.next != 3) || !r.ValidFor(a.files) || r.Manager != a.manager || len(a.loads) != a.journal.next-2 || r.Unit != []string{a.files.ContainerdUnitName(), a.files.UnitName()}[len(a.loads)] || r.ObservedAt.After(time.Now().UTC()) {
+	if a == nil || a.journal == nil || a.manager == "" || (a.journal.next != 2 && a.journal.next != 3) || !r.ValidFor(a.files) || r.Manager != a.manager || len(a.loads) != a.journal.next-2 || r.Unit != []string{a.files.ContainerdUnitName(), a.files.UnitName()}[len(a.loads)] || r.ObservedAt.After(walltime.Now()) {
 		return errBootAuthorization
 	}
 	step := bootStep{Step: bootSteps[a.journal.next], Manager: a.manager, Unit: r.Unit, Load: &r, ObservedAt: r.ObservedAt}
@@ -122,13 +123,13 @@ func (a *bootStartup) BeforeStart(ctx context.Context, digest, manager string, u
 	if a == nil || a.journal == nil || a.journal.next != 4 || digest != a.files.SHA256() || manager != a.manager || !slices.Equal(units, []string{a.files.ContainerdUnitName(), a.files.UnitName()}) || len(a.loads) != 2 || !a.loads[0].Referenced || !a.loads[0].SettingsVerified || !a.loads[1].Referenced || !a.loads[1].SettingsVerified || a.check(ctx) != nil {
 		return errBootAuthorization
 	}
-	return a.journal.record(ctx, bootStep{Step: "start-intent", Manager: a.manager, ObservedAt: time.Now().UTC()})
+	return a.journal.record(ctx, bootStep{Step: "start-intent", Manager: a.manager, ObservedAt: walltime.Now()})
 }
 func (a *bootStartup) BeforeUnit(ctx context.Context, unit string) error {
 	if a == nil || a.journal == nil || (a.journal.next != 5 && a.journal.next != 8) || len(a.completed) != (a.journal.next-5)/3 || unit != []string{a.files.ContainerdUnitName(), a.files.UnitName()}[len(a.completed)] || a.queued != nil || (len(a.completed) > 0 && (!a.completed[0].RunningVerified || a.completed[0].Result != "done")) || a.check(ctx) != nil {
 		return errBootAuthorization
 	}
-	return a.journal.record(ctx, bootStep{Step: bootSteps[a.journal.next], Manager: a.manager, Unit: unit, ObservedAt: time.Now().UTC()})
+	return a.journal.record(ctx, bootStep{Step: bootSteps[a.journal.next], Manager: a.manager, Unit: unit, ObservedAt: walltime.Now()})
 }
 func (a *bootStartup) RecordQueued(ctx context.Context, r hostsystemd.StartReceipt) error {
 	if a == nil || a.journal == nil || (a.journal.next != 6 && a.journal.next != 9) || len(a.completed) != (a.journal.next-6)/3 || a.queued != nil || !a.validStartReceipt(r, false) {
@@ -152,7 +153,7 @@ func (a *bootStartup) RecordCompleted(ctx context.Context, r hostsystemd.StartRe
 	return nil
 }
 func (a *bootStartup) validStartReceipt(r hostsystemd.StartReceipt, completed bool) bool {
-	if len(a.completed) > 1 || r.Schema != "HostUnitStartV1" || r.EngineSHA256 != a.files.SHA256() || r.Manager != a.manager || r.Unit != []string{a.files.ContainerdUnitName(), a.files.UnitName()}[len(a.completed)] || r.JobID == 0 || r.JobPath != "/org/freedesktop/systemd1/job/"+bootNumber(r.JobID) || r.ObservedAt.IsZero() || r.ObservedAt.Location() != time.UTC || r.ObservedAt.After(time.Now().UTC()) {
+	if len(a.completed) > 1 || r.Schema != "HostUnitStartV1" || r.EngineSHA256 != a.files.SHA256() || r.Manager != a.manager || r.Unit != []string{a.files.ContainerdUnitName(), a.files.UnitName()}[len(a.completed)] || r.JobID == 0 || r.JobPath != "/org/freedesktop/systemd1/job/"+bootNumber(r.JobID) || r.ObservedAt.IsZero() || r.ObservedAt.Location() != time.UTC || r.ObservedAt.After(walltime.Now()) {
 		return false
 	}
 	if !completed {
@@ -182,7 +183,7 @@ func StartEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, ve
 		return fail()
 	}
 	defer func() { _ = gate.close() }()
-	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, enrollment, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || root.Name() != proof.grant.Configuration.StackDirectory || !noMaintenanceFence(root, proof.SHA256()) {
 		return fail()
 	}
@@ -259,11 +260,11 @@ func StartEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, ve
 		case <-time.After(5 * time.Second):
 		}
 	}
-	if a.check(ctx) != nil || journal.record(ctx, bootStep{Step: "health", Manager: a.manager, Health: &health, ObservedAt: time.Now().UTC()}) != nil || running.Revalidate(ctx) != nil || a.check(ctx) != nil {
+	if a.check(ctx) != nil || journal.record(ctx, bootStep{Step: "health", Manager: a.manager, Health: &health, ObservedAt: walltime.Now()}) != nil || running.Revalidate(ctx) != nil || a.check(ctx) != nil {
 		return fail()
 	}
-	completedAt := time.Now().UTC()
-	if journal.record(ctx, bootStep{Step: "complete", Manager: a.manager, ObservedAt: completedAt}) != nil || journal.revalidate() != nil || verifyBootHistory(journal.child, bootID, proof.SHA256(), files, time.Now().UTC()) != nil {
+	completedAt := walltime.Now()
+	if journal.record(ctx, bootStep{Step: "complete", Manager: a.manager, ObservedAt: completedAt}) != nil || journal.revalidate() != nil || verifyBootHistory(journal.child, bootID, proof.SHA256(), files, walltime.Now()) != nil {
 		return fail()
 	}
 	return BootStartResult{"HostBootStartResultV1", bootID, proof.SHA256(), files.SHA256(), slices.Clone(a.loads), slices.Clone(a.completed), health, completedAt}, nil

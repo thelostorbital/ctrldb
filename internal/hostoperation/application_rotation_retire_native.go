@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type rotationRetirementIntentRecord struct {
@@ -50,7 +51,7 @@ func (s *ApplicationRotationCustody) retireNow(ctx context.Context) (Application
 	if policy == nil || policy.RetirementMode != "lock-now" || policy.GraceHours != 0 || s.retirement != nil || s.graceScheduling != nil || s.recovery == nil || s.retirementEvidence == nil || s.handover == nil || s.revalidate(ctx, s.request) != nil {
 		return fail()
 	}
-	p := &rotationRetirementState{started: time.Now().UTC(), requestSHA256: s.request.SHA256()}
+	p := &rotationRetirementState{started: walltime.Now(), requestSHA256: s.request.SHA256()}
 	s.retirement = p // Consume before any native read; failures cannot retry.
 	bounded, cancel := context.WithDeadline(ctx, s.retirementEvidence.value.ValidUntil)
 	defer cancel()
@@ -81,11 +82,11 @@ func (s *ApplicationRotationCustody) retireNow(ctx context.Context) (Application
 	if err != nil || p.retired == nil || *p.retired != result || p.files[1] == nil || a.check(bounded) != nil {
 		return fail()
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	if err != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	receipt, err := p.completedRetirement(s.root, s.pin, s.request, s.retirementEvidence.value, report, now)
 	if err != nil || !receipt.MatchesOriginal(s.request, s.native.proof, s.history.desired, s.history.receipt, *s.recovery, s.recoveryStorage, s.retirementEvidence.value, report, p.started, now, now) || a.check(bounded) != nil {
 		return fail()
@@ -105,23 +106,23 @@ func (a *rotationRetireAuthority) check(ctx context.Context) error {
 		return ErrApplicationRotationRequest
 	}
 	s, p, d := a.session, a.state, a.database
-	if s.retirement != p || p.desired.Mode != "lock-now" || p.desired.GraceHours != 0 || time.Now().UTC().Before(p.started) || s.request.SHA256() != p.requestSHA256 || s.recovery == nil || s.retirementEvidence == nil || s.handover == nil || s.native == nil || s.native.proof == nil || d.proof == nil || d.proof.SHA256() != s.native.proof.SHA256() || !d.pitrEnabled || d.desired.SHA256() != s.recoveryStorage.SHA256() || s.revalidate(ctx, s.request) != nil || d.recheck(ctx) != nil || p.check(s.root) != nil {
+	if s.retirement != p || p.desired.Mode != "lock-now" || p.desired.GraceHours != 0 || walltime.Now().Before(p.started) || s.request.SHA256() != p.requestSHA256 || s.recovery == nil || s.retirementEvidence == nil || s.handover == nil || s.native == nil || s.native.proof == nil || d.proof == nil || d.proof.SHA256() != s.native.proof.SHA256() || !d.pitrEnabled || d.desired.SHA256() != s.recoveryStorage.SHA256() || s.revalidate(ctx, s.request) != nil || d.recheck(ctx) != nil || p.check(s.root) != nil {
 		return ErrApplicationRotationRequest
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	raw, marshalErr := json.Marshal(p.desired)
-	if err != nil || marshalErr != nil || maintenanceDigest(raw) != p.configurationSHA256 || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, time.Now().UTC()) || ctx.Err() != nil {
+	if err != nil || marshalErr != nil || maintenanceDigest(raw) != p.configurationSHA256 || !s.retirementEvidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, report, walltime.Now()) || ctx.Err() != nil {
 		return ErrApplicationRotationRequest
 	}
 	return nil
 }
 
 func (a *rotationRetireAuthority) BeforeApplicationRotationRetirement(ctx context.Context, intent hostmongo.ApplicationRotationRetirementIntent) error {
-	if a == nil || a.state == nil || a.state.intent != nil || a.check(ctx) != nil || !a.matchesIntent(intent, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.intent != nil || a.check(ctx) != nil || !a.matchesIntent(intent, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	s, p := a.session, a.state
-	request, err := s.request.authenticatedEnvelope(s.root, s.pin, time.Now().UTC())
+	request, err := s.request.authenticatedEnvelope(s.root, s.pin, walltime.Now())
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}
@@ -129,11 +130,11 @@ func (a *rotationRetireAuthority) BeforeApplicationRotationRetirement(ctx contex
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}
-	report, err := s.handover.report(s.root, s.request, time.Now().UTC())
+	report, err := s.handover.report(s.root, s.request, walltime.Now())
 	if err != nil || a.check(ctx) != nil {
 		return ErrApplicationRotationRequest
 	}
-	record := rotationRetirementIntentRecord{"HostApplicationRotationRetirementIntentV1", s.owner.generation, s.owner.held.SHA256(), request, evidence, s.native.proof.SHA256(), *s.recovery, report, p.desired, intent, time.Now().UTC()}
+	record := rotationRetirementIntentRecord{"HostApplicationRotationRetirementIntentV1", s.owner.generation, s.owner.held.SHA256(), request, evidence, s.native.proof.SHA256(), *s.recovery, report, p.desired, intent, walltime.Now()}
 	if p.write(s.root, 0, record) != nil {
 		return ErrApplicationRotationRequest
 	}
@@ -143,18 +144,18 @@ func (a *rotationRetireAuthority) BeforeApplicationRotationRetirement(ctx contex
 }
 
 func (a *rotationRetireAuthority) RevalidateApplicationRotationRetirement(ctx context.Context, intent hostmongo.ApplicationRotationRetirementIntent) error {
-	if a == nil || a.state == nil || a.state.intent == nil || *a.state.intent != intent || a.state.files[0] == nil || a.check(ctx) != nil || !a.matchesIntent(intent, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.intent == nil || *a.state.intent != intent || a.state.files[0] == nil || a.check(ctx) != nil || !a.matchesIntent(intent, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	return nil
 }
 
 func (a *rotationRetireAuthority) RecordApplicationRotationRetired(ctx context.Context, result hostmongo.ApplicationRotationRetired) error {
-	if a == nil || a.state == nil || a.state.retired != nil || a.RevalidateApplicationRotationRetirement(ctx, result.Intent) != nil || !rotationRetiredMatches(result, a.state.desired, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.retired != nil || a.RevalidateApplicationRotationRetirement(ctx, result.Intent) != nil || !rotationRetiredMatches(result, a.state.desired, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	p := a.state
-	record := rotationRetiredRecord{"HostApplicationRotationRetiredV2", maintenanceDigest(p.files[0].data), result, time.Now().UTC()}
+	record := rotationRetiredRecord{"HostApplicationRotationRetiredV2", maintenanceDigest(p.files[0].data), result, walltime.Now()}
 	if p.write(a.session.root, 1, record) != nil {
 		return ErrApplicationRotationRequest
 	}

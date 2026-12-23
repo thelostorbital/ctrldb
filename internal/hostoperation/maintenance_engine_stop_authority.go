@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceEngineStopAuthority struct {
@@ -37,8 +38,8 @@ func (a *maintenanceEngineStopAuthority) revalidate(ctx context.Context, service
 		return ErrMaintenanceRequest
 	}
 	s.mu.Lock()
-	until, err := s.engineStopDeadline(time.Now().UTC())
-	admitted := s.engineStopAttempted && !a.until.After(until) && time.Now().UTC().Before(a.until)
+	until, err := s.engineStopDeadline(walltime.Now())
+	admitted := s.engineStopAttempted && !a.until.After(until) && walltime.Now().Before(a.until)
 	s.mu.Unlock()
 	if err != nil || !admitted {
 		return ErrMaintenanceRequest
@@ -46,7 +47,7 @@ func (a *maintenanceEngineStopAuthority) revalidate(ctx context.Context, service
 	if services && (s.serviceStops[0].RecheckStopped(ctx) != nil || s.serviceStops[1].RecheckStopped(ctx) != nil) {
 		return ErrMaintenanceRequest
 	}
-	if ctx.Err() != nil || !time.Now().UTC().Before(a.until) {
+	if ctx.Err() != nil || !walltime.Now().Before(a.until) {
 		return ErrMaintenanceRequest
 	}
 	return nil
@@ -72,7 +73,7 @@ func (a *maintenanceEngineStopAuthority) BeforeStop(ctx context.Context, digest,
 	if s.engineStopIntentFile != nil || digest != s.engineFiles.SHA256() || !slices.Equal(units, order[:]) || ctx.Err() != nil {
 		return ErrMaintenanceRequest
 	}
-	r := maintenanceEngineStopIntentRecord{"HostMaintenanceEngineStopIntentV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(s.providerBoundaryFile.data), [2]string{maintenanceDigest(s.serviceStopFiles[0][2].data), maintenanceDigest(s.serviceStopFiles[1][2].data)}, digest, manager, order, a.until, time.Now().UTC()}
+	r := maintenanceEngineStopIntentRecord{"HostMaintenanceEngineStopIntentV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(s.providerBoundaryFile.data), [2]string{maintenanceDigest(s.serviceStopFiles[0][2].data), maintenanceDigest(s.serviceStopFiles[1][2].data)}, digest, manager, order, a.until, walltime.Now()}
 	if !s.validEngineStopIntent(r) {
 		return ErrMaintenanceRequest
 	}
@@ -120,7 +121,7 @@ func (a *maintenanceEngineStopAuthority) BeforeStopUnit(ctx context.Context, uni
 		}
 		previous = maintenanceDigest(s.engineStopFiles[0][2].data)
 	}
-	r := maintenanceEngineStopUnitRecord{"HostMaintenanceEngineStopUnitIntentV1", s.intent.OperationID, maintenanceDigest(s.engineStopIntentFile.data), previous, unit, pid, invocation, time.Now().UTC()}
+	r := maintenanceEngineStopUnitRecord{"HostMaintenanceEngineStopUnitIntentV1", s.intent.OperationID, maintenanceDigest(s.engineStopIntentFile.data), previous, unit, pid, invocation, walltime.Now()}
 	if !s.validEngineStopUnit(index, r, *a.intent) {
 		return ErrMaintenanceRequest
 	}
@@ -205,7 +206,7 @@ func (a *maintenanceEngineStopAuthority) record(ctx context.Context, receipt hos
 	if files[stage-1] == nil || files[stage] != nil || s.checkJournal() != nil {
 		return ErrMaintenanceRequest
 	}
-	r := maintenanceEngineStopOutcomeRecord{schema, s.intent.OperationID, maintenanceDigest(files[stage-1].data), receipt, time.Now().UTC()}
+	r := maintenanceEngineStopOutcomeRecord{schema, s.intent.OperationID, maintenanceDigest(files[stage-1].data), receipt, walltime.Now()}
 	if completed {
 		var queued maintenanceEngineStopOutcomeRecord
 		if !decodeAutomationRecord(files[1].data, &queued) || !validEngineStopCompleted(r, queued, maintenanceDigest(files[1].data)) {

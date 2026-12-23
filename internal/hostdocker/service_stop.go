@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ServiceStopIntent binds one fixed graceful signal to the freshly verified
@@ -86,7 +88,7 @@ func (c *Client) PreparePBMServiceStop(ctx context.Context, service PBMService, 
 }
 
 func (c *Client) prepareServiceStop(ctx context.Context, body []byte, name, entrypoint, kind, signal string, creation ServiceCreationReceipt, createdAt, until time.Time, authority ServiceStopAuthority) (ServiceStop, error) {
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx == nil || ctx.Err() != nil || c == nil || c.done == nil || c.PeerPID() <= 1 || c.gateway != nil || c.gatewayBound == nil || c.serviceAttempted == nil || c.pullAttempted == nil || authority == nil || len(body) == 0 || creation.Name != name || !fullID.MatchString(creation.ContainerID) || !fullID.MatchString(creation.ServiceSHA256) || creation.DaemonID != c.daemonID || creation.Warnings != 0 || creation.ObservedAt.IsZero() || creation.ObservedAt.Location() != time.UTC || creation.ObservedAt.After(now) || createdAt.IsZero() || createdAt.Location() != time.UTC || createdAt.After(creation.ObservedAt) || until.Location() != time.UTC || until.Nanosecond() != 0 || !until.After(now) || until.Sub(now) > 5*time.Minute {
 		return ServiceStop{}, errEngine
 	}
@@ -99,7 +101,7 @@ func (c *Client) prepareServiceStop(ctx context.Context, body []byte, name, entr
 	if err != nil {
 		return ServiceStop{}, errEngine
 	}
-	current, err := readMaintenanceService(data, body, name, entrypoint, kind, creation, createdAt, time.Now().UTC())
+	current, err := readMaintenanceService(data, body, name, entrypoint, kind, creation, createdAt, walltime.Now())
 	if err != nil {
 		c.Close()
 		return ServiceStop{}, errEngine
@@ -183,7 +185,7 @@ func (s ServiceStop) Signal(ctx context.Context) (ServiceStopSignalReceipt, erro
 	if err != nil {
 		return ServiceStopSignalReceipt{}, errEngine
 	}
-	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, state.running.Creation, state.running.ProviderCreatedAt, time.Now().UTC())
+	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, state.running.Creation, state.running.ProviderCreatedAt, walltime.Now())
 	if err != nil || current.PID != state.running.PID || current.ProviderStartedAt != state.running.ProviderStartedAt {
 		c.Close()
 		return ServiceStopSignalReceipt{}, errEngine
@@ -198,7 +200,7 @@ func (s ServiceStop) Signal(ctx context.Context) (ServiceStopSignalReceipt, erro
 	if err != nil {
 		return ServiceStopSignalReceipt{}, errEngine
 	}
-	receipt := ServiceStopSignalReceipt{"HostServiceStopSignalV1", intent, time.Now().UTC()}
+	receipt := ServiceStopSignalReceipt{"HostServiceStopSignalV1", intent, walltime.Now()}
 	recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer stop()
 	if state.authority.RecordServiceStopSignal(recordCtx, receipt) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
@@ -247,7 +249,7 @@ func (s ServiceStop) InspectStopped(ctx context.Context) (result ServiceStoppedR
 	if err != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if observed.Status == "running" {
 		current, e := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, intent.Running.Creation, intent.Running.ProviderCreatedAt, now)
 		if e != nil || current.PID != intent.Running.PID || current.ProviderStartedAt != intent.Running.ProviderStartedAt || state.authority.RevalidateServiceStop(ctx, intent) != nil || ctx.Err() != nil {

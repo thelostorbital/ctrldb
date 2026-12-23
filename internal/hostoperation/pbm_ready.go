@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // PBMHeartbeatReceipt proves two advancing observations under this continuous
@@ -73,7 +74,7 @@ func (s *StartedPBM) verifyHeartbeat(ctx context.Context, original *PBMHeartbeat
 		ClaimSHA256 string `json:"claimSHA256"`
 		ContainerID string `json:"containerId"`
 	}{"HostPBMHeartbeatIntentV1", c.Digest(), a.running.Creation.ContainerID}
-	err := c.check(ctx, time.Now().UTC())
+	err := c.check(ctx, walltime.Now())
 	if err == nil {
 		*intentEvidence, err = pbmWrite(c, prefix+".intent.json", intent)
 	}
@@ -111,10 +112,10 @@ func (s *StartedPBM) verifyHeartbeat(ctx context.Context, original *PBMHeartbeat
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || a.verifyRecordsLocked() != nil || s.inputs.verifyLocked(ctx, time.Now().UTC(), true) != nil || time.Since(second.ObservedAt) < 0 || time.Since(second.ObservedAt) > 30*time.Second {
+	if c.check(ctx, walltime.Now()) != nil || a.verifyRecordsLocked() != nil || s.inputs.verifyLocked(ctx, walltime.Now(), true) != nil || time.Since(second.ObservedAt) < 0 || time.Since(second.ObservedAt) > 30*time.Second {
 		return PBMHeartbeatReceipt{}, errEngineInstall
 	}
-	result := PBMHeartbeatReceipt{"HostPBMHeartbeatV1", c.Digest(), a.running.Creation.ContainerID, first, second, time.Now().UTC()}
+	result := PBMHeartbeatReceipt{"HostPBMHeartbeatV1", c.Digest(), a.running.Creation.ContainerID, first, second, walltime.Now()}
 	*resultEvidence, err = pbmWrite(c, prefix+".result.json", result)
 	if err != nil {
 		return PBMHeartbeatReceipt{}, errEngineInstall

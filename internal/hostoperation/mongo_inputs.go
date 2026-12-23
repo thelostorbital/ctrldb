@@ -16,6 +16,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errMongoInputs = errors.New("MongoDB inputs unavailable, unapproved or changed; preserve host claim")
@@ -98,21 +99,21 @@ func (c *Claim) stageMongoInputs(ctx context.Context, engine host.EngineFiles, a
 		}
 	}()
 	for _, dir := range []string{"config", "tls", "secrets"} {
-		if c.check(ctx, time.Now().UTC()) != nil || staged.directory(dir, false) != nil {
+		if c.check(ctx, walltime.Now()) != nil || staged.directory(dir, false) != nil {
 			return nil, errMongoInputs
 		}
 	}
 	// The directory itself is bind-mounted. Its non-root owner must be able to
 	// traverse it, while the outer host-only tls directory stays root-only.
-	if c.check(ctx, time.Now().UTC()) != nil || staged.directory("tls/mongod", false) != nil {
+	if c.check(ctx, walltime.Now()) != nil || staged.directory("tls/mongod", false) != nil {
 		return nil, errMongoInputs
 	}
 	for _, name := range names {
-		if c.check(ctx, time.Now().UTC()) != nil || staged.write(name, files[name], uid, gid) != nil {
+		if c.check(ctx, walltime.Now()) != nil || staged.write(name, files[name], uid, gid) != nil {
 			return nil, errMongoInputs
 		}
 	}
-	if staged.sealMongoTLSDirectory(ctx, time.Now().UTC(), uid, gid) != nil {
+	if staged.sealMongoTLSDirectory(ctx, walltime.Now(), uid, gid) != nil {
 		return nil, errMongoInputs
 	}
 	for _, dir := range staged.directories {
@@ -120,7 +121,7 @@ func (c *Claim) stageMongoInputs(ctx context.Context, engine host.EngineFiles, a
 			return nil, errMongoInputs
 		}
 	}
-	if syncRoot(c.root) != nil || result.verifyLocked(ctx, time.Now().UTC(), false) != nil || writeStageRecord(c.root, "mongo.inputs.result.json", record) != nil {
+	if syncRoot(c.root) != nil || result.verifyLocked(ctx, walltime.Now(), false) != nil || writeStageRecord(c.root, "mongo.inputs.result.json", record) != nil {
 		return nil, errMongoInputs
 	}
 	result.record, err = json.Marshal(record)
@@ -128,7 +129,7 @@ func (c *Claim) stageMongoInputs(ctx context.Context, engine host.EngineFiles, a
 		return nil, errMongoInputs
 	}
 	result.identity, err = c.root.Lstat("mongo.inputs.result.json")
-	if err != nil || result.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+	if err != nil || result.verifyLocked(ctx, walltime.Now(), true) != nil {
 		return nil, errMongoInputs
 	}
 	good = true

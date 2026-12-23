@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ServeEnrolledApplicationRotation owns conn and retains native custody until
@@ -44,7 +46,7 @@ func serveEnrolledApplicationRotationMode(parent context.Context, root *os.Root,
 	if err != nil || ctx.Err() != nil {
 		return ErrApplicationRotationRequest
 	}
-	protocol, err := newApplicationRotationProtocolMode(root, releaseKey, version, pin, signed, time.Now().UTC(), lifecycle)
+	protocol, err := newApplicationRotationProtocolMode(root, releaseKey, version, pin, signed, walltime.Now(), lifecycle)
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}

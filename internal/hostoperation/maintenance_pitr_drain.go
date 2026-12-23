@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceDrainName = "pitr-drain.observed.json"
@@ -57,7 +58,7 @@ func (s *maintenanceSession) observePITRDrain(ctx context.Context) (hostmongo.PB
 	d := s.database
 	backup := hostmongo.BackupIdentity{Name: s.backup.Name, OperationID: s.backup.OperationID}
 	observed, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, pause.Paused, backup)
-	if err != nil || !observed.Window.MatchesBackup(s.backup, d.id.ReplicaSet, time.Now().UTC()) || s.revalidate(ctx) != nil || d.recheck(ctx) != nil {
+	if err != nil || !observed.Window.MatchesBackup(s.backup, d.id.ReplicaSet, walltime.Now()) || s.revalidate(ctx) != nil || d.recheck(ctx) != nil {
 		return fail()
 	}
 	s.mu.Lock()
@@ -66,7 +67,7 @@ func (s *maintenanceSession) observePITRDrain(ctx context.Context) (hostmongo.PB
 		s.failed = true
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
 	}
-	record := maintenanceDrainRecord{"HostMaintenancePITRDrainV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(s.pauseFiles[1].data), backup, s.backup, observed, time.Now().UTC()}
+	record := maintenanceDrainRecord{"HostMaintenancePITRDrainV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(s.pauseFiles[1].data), backup, s.backup, observed, walltime.Now()}
 	if !s.validDrainRecord(record, pause) {
 		s.failed = true
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
@@ -123,7 +124,7 @@ func (s *maintenanceSession) validDrainRecord(record maintenanceDrainRecord, pau
 		window.ReplicaSet == "" || window.Chunks < 1 || window.Bytes < 1 || !hashPattern.MatchString(window.IndexSHA256) || !timestampAtLeast(window.End, current.Epoch) || !timestampAtLeast(window.ClusterTime, window.End) ||
 		observed.ObservedAt.Location() != time.UTC || current.ObservedAt.Location() != time.UTC || window.ObservedAt.Location() != time.UTC ||
 		window.ObservedAt.Before(pause.RecordedAt) || observed.ObservedAt.Before(window.ObservedAt) || observed.ObservedAt.Before(current.ObservedAt) ||
-		record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(pause.RecordedAt) || record.RecordedAt.Before(observed.ObservedAt) || record.RecordedAt.After(time.Now().UTC()) {
+		record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(pause.RecordedAt) || record.RecordedAt.Before(observed.ObservedAt) || record.RecordedAt.After(walltime.Now()) {
 		return false
 	}
 	if s.database != nil && window.ReplicaSet != s.database.id.ReplicaSet {

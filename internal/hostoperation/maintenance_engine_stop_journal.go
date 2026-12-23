@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceEngineStopIntentName = "engine-stop.intent.json"
@@ -71,7 +72,7 @@ func (s *maintenanceSession) validEngineStopIntent(r maintenanceEngineStopIntent
 	return true
 }
 func maintenanceEngineTime(at time.Time) bool {
-	return !at.IsZero() && at.Location() == time.UTC && !at.After(time.Now().UTC())
+	return !at.IsZero() && at.Location() == time.UTC && !at.After(walltime.Now())
 }
 
 func (s *maintenanceSession) validEngineStopUnit(index int, r maintenanceEngineStopUnitRecord, intent maintenanceEngineStopIntentRecord) bool {

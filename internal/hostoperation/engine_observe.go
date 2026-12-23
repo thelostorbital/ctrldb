@@ -19,6 +19,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // EngineObservation retains the claim-bound engine connection and observations.
@@ -76,7 +77,7 @@ func (s *InstalledEngine) ObserveEngine(ctx context.Context, running *hostsystem
 		ClaimSHA256  string    `json:"claimSHA256"`
 		EngineSHA256 string    `json:"engineSHA256"`
 		CreatedAt    time.Time `json:"createdAt"`
-	}{"HostEngineObservationIntentV1", c.Digest(), s.state.staged.files.SHA256(), time.Now().UTC()}
+	}{"HostEngineObservationIntentV1", c.Digest(), s.state.staged.files.SHA256(), walltime.Now()}
 
 	err := writeStageRecord(c.root, "engine.observe.intent.json", intent)
 	c.mu.Unlock()
@@ -143,7 +144,7 @@ func (s *InstalledEngine) ObserveEngine(ctx context.Context, running *hostsystem
 		ObservedAt   time.Time              `json:"observedAt"`
 		EngineAPI    hostdocker.FreshEngine `json:"engineAPI"`
 		ReadyForJobs bool                   `json:"readyForJobs"`
-	}{"HostEngineObservationResultV1", c.Digest(), s.state.staged.files.SHA256(), result.client.PeerPID(), time.Now().UTC(), fresh, false}
+	}{"HostEngineObservationResultV1", c.Digest(), s.state.staged.files.SHA256(), result.client.PeerPID(), walltime.Now(), fresh, false}
 
 	if writeStageRecord(c.root, "engine.observe.result.json", record) != nil {
 		return nil, errEngineInstall
@@ -162,7 +163,7 @@ func (s *InstalledEngine) ObserveEngine(ctx context.Context, running *hostsystem
 func (s *InstalledEngine) verifyStartedLocked(ctx context.Context, running *hostsystemd.RunningUnits) error {
 	state := s.state
 	c := state.staged.inputs.claim
-	if running == nil || state.running != running || !state.validEngineStepLocked() || state.startIdentity == nil || len(state.startResult) == 0 || state.verifyDirectoriesLocked(ctx, time.Now().UTC(), false) != nil || state.verifyLoadResult() != nil {
+	if running == nil || state.running != running || !state.validEngineStepLocked() || state.startIdentity == nil || len(state.startResult) == 0 || state.verifyDirectoriesLocked(ctx, walltime.Now(), false) != nil || state.verifyLoadResult() != nil {
 		return errEngineInstall
 	}
 	return verifyEngineRecord(c.root, "engine.start.result.json", state.startResult, state.startIdentity)

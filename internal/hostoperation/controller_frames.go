@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maxControllerFrame = 64 << 10
@@ -63,7 +65,7 @@ func readControllerFrame(input io.Reader) (ControllerFrame, error) {
 	if err != nil || !bytes.Equal(raw, canonical) || frame.Kind == "" || len(frame.Document) == 0 {
 		return ControllerFrame{}, errControllerChannel
 	}
-	frame.received = time.Now().UTC()
+	frame.received = walltime.Now()
 	return frame, nil
 }
 func writeControllerFrame(output io.Writer, kind string, value any) error {

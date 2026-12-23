@@ -17,6 +17,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errAccess = errors.New("host application access incomplete or refused; preserve original claim and investigate")
@@ -126,17 +127,17 @@ func (a *accessAuthority) checkStage(ctx context.Context) (stage string) {
 	switch {
 	case ctx.Err() != nil:
 		return "context"
-	case !a.accessPermit.matches(a.state.claim, a.access, time.Now().UTC()):
+	case !a.accessPermit.matches(a.state.claim, a.access, walltime.Now()):
 		return "permit"
 	case a.state.pbm == nil || a.state.pbm.Revalidate(ctx) != nil:
 		return "pbm"
-	case a.state.recovery == nil || a.state.recovery.Verify(ctx, time.Now().UTC()) != nil:
+	case a.state.recovery == nil || a.state.recovery.Verify(ctx, walltime.Now()) != nil:
 		return "recovery"
 	}
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil {
+	if c.check(ctx, walltime.Now()) != nil {
 		return "claim"
 	}
 	if a.verifyRecordsLocked() != nil {
@@ -171,7 +172,7 @@ func (a *accessAuthority) record(ctx context.Context, name string, value any) st
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil {
+	if c.check(ctx, walltime.Now()) != nil {
 		return accessContextStage(ctx, "claim")
 	}
 	if a.verifyRecordsLocked() != nil {
@@ -192,7 +193,7 @@ func (a *accessAuthority) write(ctx context.Context, client *http.Client, key, p
 	}
 	sum := sha256.Sum256(value)
 	digest := hex.EncodeToString(sum[:])
-	at := time.Now().UTC()
+	at := walltime.Now()
 	intent := struct {
 		Schema      string    `json:"schema"`
 		ClaimSHA256 string    `json:"claimSHA256"`
@@ -244,7 +245,7 @@ func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessCo
 		return AccessReceipt{}, errAccess
 	}
 	s.accessAttempted = true
-	receipt := AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Profiles: []AccessProfileReceipt{}}
+	receipt := AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: walltime.Now(), Profiles: []AccessProfileReceipt{}}
 	fail := func(stage string) (AccessReceipt, error) {
 		receipt.Complete, receipt.FailedStage = false, stage
 		return receipt, errAccess

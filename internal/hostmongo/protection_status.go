@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -32,7 +33,7 @@ func ObservePBMProtectionStatus(ctx context.Context, id Identity, ca []byte, pas
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return status, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return status, errBackupObservation
 	}
@@ -70,7 +71,7 @@ func observePBMProtectionStatus(ctx context.Context, id Identity, desired host.P
 	if err != nil || verifyHello(first, id) != nil {
 		return fail()
 	}
-	before, err := clusterClock(first, time.Now().UTC())
+	before, err := clusterClock(first, walltime.Now())
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
@@ -86,7 +87,7 @@ func observePBMProtectionStatus(ctx context.Context, id Identity, desired host.P
 	if err != nil || ctx.Err() != nil || verifyHello(last, id) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	clock, err := clusterClock(last, now)
 	if err != nil || before.after(clock) {
 		return fail()

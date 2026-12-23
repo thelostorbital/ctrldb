@@ -5,6 +5,8 @@ package hostdocker
 import (
 	"context"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ServiceRunningReceipt is configuration and process-state evidence from the
@@ -34,7 +36,7 @@ func (s StartedMongoService) InspectRunning(ctx context.Context) (ServiceRunning
 	if err != nil {
 		return ServiceRunningReceipt{}, errEngine
 	}
-	return verifyRunningService(data, state.service, s.receipt, time.Now().UTC())
+	return verifyRunningService(data, state.service, s.receipt, walltime.Now())
 }
 func verifyRunningService(data []byte, service MongoService, started ServiceStartReceipt, now time.Time) (ServiceRunningReceipt, error) {
 	r := started.Creation

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errRecoveryMaterial = errors.New("host recovery material unavailable or invalid; preserve original claim")
@@ -74,10 +76,10 @@ func (c *Claim) stageRecovery(ctx context.Context, input InitializationInputs) (
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.initializationAttempted || c.active != "" || c.check(ctx, time.Now().UTC()) != nil {
+	if !c.initializationAttempted || c.active != "" || c.check(ctx, walltime.Now()) != nil {
 		return nil, errRecoveryMaterial
 	}
-	files, err := c.recoveryMaterialFiles(input, time.Now().UTC())
+	files, err := c.recoveryMaterialFiles(input, walltime.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +90,8 @@ func (c *Claim) stageRecovery(ctx context.Context, input InitializationInputs) (
 		CASHA256       string    `json:"caSHA256"`
 		CreatedAt      time.Time `json:"createdAt"`
 		EscrowVerified bool      `json:"escrowVerified"`
-	}{"HostRecoveryMaterialIntentV1", c.Digest(), c.record.Request.CASHA256, time.Now().UTC(), false}
-	if c.check(ctx, time.Now().UTC()) != nil || writeStageRecord(c.root, "host.recovery.intent.json", record) != nil {
+	}{"HostRecoveryMaterialIntentV1", c.Digest(), c.record.Request.CASHA256, walltime.Now(), false}
+	if c.check(ctx, walltime.Now()) != nil || writeStageRecord(c.root, "host.recovery.intent.json", record) != nil {
 		return nil, errRecoveryMaterial
 	}
 	staged := &StagedInputs{claim: c, closed: new(bool)}
@@ -103,7 +105,7 @@ func (c *Claim) stageRecovery(ctx context.Context, input InitializationInputs) (
 		return nil, errRecoveryMaterial
 	}
 	for _, name := range recoveryNames {
-		if c.check(ctx, time.Now().UTC()) != nil || staged.write("recovery/"+name, files[name], os.Geteuid(), os.Getegid()) != nil {
+		if c.check(ctx, walltime.Now()) != nil || staged.write("recovery/"+name, files[name], os.Geteuid(), os.Getegid()) != nil {
 			return nil, errRecoveryMaterial
 		}
 	}
@@ -112,11 +114,11 @@ func (c *Claim) stageRecovery(ctx context.Context, input InitializationInputs) (
 			return nil, errRecoveryMaterial
 		}
 	}
-	if syncRoot(c.root) != nil || staged.verifyLocked(ctx, time.Now().UTC()) != nil {
+	if syncRoot(c.root) != nil || staged.verifyLocked(ctx, walltime.Now()) != nil {
 		return nil, errRecoveryMaterial
 	}
 	record.Schema = "HostRecoveryMaterialResultV1"
-	record.CreatedAt = time.Now().UTC()
+	record.CreatedAt = walltime.Now()
 	if c.check(ctx, record.CreatedAt) != nil || writeStageRecord(c.root, "host.recovery.result.json", record) != nil {
 		return nil, errRecoveryMaterial
 	}

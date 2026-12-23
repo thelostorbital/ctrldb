@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const runtimeInstallStep = "runtime-install"
@@ -48,7 +49,7 @@ func (c *Claim) InstallRuntime(ctx context.Context, sourceDirectory string) (*ho
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || c.active != runtimeInstallStep || a.receipts != len(a.targets) || a.receipts == 0 {
+	if c.check(ctx, walltime.Now()) != nil || c.active != runtimeInstallStep || a.receipts != len(a.targets) || a.receipts == 0 {
 		return nil, errEngineInstall
 	}
 	result := struct {
@@ -57,7 +58,7 @@ func (c *Claim) InstallRuntime(ctx context.Context, sourceDirectory string) (*ho
 		CatalogSHA256 string    `json:"catalogSHA256"`
 		CompletedAt   time.Time `json:"completedAt"`
 		Activated     bool      `json:"activated"`
-	}{"HostRuntimeInstallResultV1", c.Digest(), installed.SHA256(), time.Now().UTC(), false}
+	}{"HostRuntimeInstallResultV1", c.Digest(), installed.SHA256(), walltime.Now(), false}
 	if writeStageRecord(c.root, "runtime.install.result.json", result) != nil {
 		return nil, errEngineInstall
 	}
@@ -71,7 +72,7 @@ func (c *Claim) authorizeRuntimeInstall(ctx context.Context) (*runtimeInstallAut
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || c.active != "" || c.runtimeInstallAttempted {
+	if c.check(ctx, walltime.Now()) != nil || c.active != "" || c.runtimeInstallAttempted {
 		return nil, errEngineInstall
 	}
 	c.runtimeInstallAttempted = true
@@ -91,7 +92,7 @@ func (a *runtimeInstallAuthority) BeforeInstall(ctx context.Context, digest stri
 	c := a.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || c.active != runtimeInstallStep || digest != hostruntime.CatalogSHA256() || !hostruntime.ValidInstallTargets(targets) {
+	if c.check(ctx, walltime.Now()) != nil || c.active != runtimeInstallStep || digest != hostruntime.CatalogSHA256() || !hostruntime.ValidInstallTargets(targets) {
 		return errEngineInstall
 	}
 	records := []string{"runtime.install.intent.json", "runtime.install.result.json"}
@@ -109,7 +110,7 @@ func (a *runtimeInstallAuthority) BeforeInstall(ctx context.Context, digest stri
 		CatalogSHA256 string                      `json:"catalogSHA256"`
 		Targets       []hostruntime.InstallTarget `json:"targets"`
 		CreatedAt     time.Time                   `json:"createdAt"`
-	}{"HostRuntimeInstallIntentV1", c.Digest(), digest, targets, time.Now().UTC()}
+	}{"HostRuntimeInstallIntentV1", c.Digest(), digest, targets, walltime.Now()}
 	if writeStageRecord(c.root, "runtime.install.intent.json", intent) != nil {
 		return errEngineInstall
 	}
@@ -128,7 +129,7 @@ func (a *runtimeInstallAuthority) Revalidate(ctx context.Context) error {
 	c := a.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(a.targets) == 0 || c.active != runtimeInstallStep || c.check(ctx, time.Now().UTC()) != nil {
+	if len(a.targets) == 0 || c.active != runtimeInstallStep || c.check(ctx, walltime.Now()) != nil {
 		return errEngineInstall
 	}
 	return nil

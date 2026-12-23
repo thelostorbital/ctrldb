@@ -22,6 +22,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostpeer"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ControllerListener owns only a local transport endpoint, never execution
@@ -78,7 +79,7 @@ func (v ValidatedRunnerInput) listenController(parent context.Context, root *os.
 		return nil, errControllerChannel
 	}
 	result, err := readEnrollmentFile(root, "controller-enrollment.result.json", 4096)
-	if err != nil || v.VerifyEnrollment(intent, result, pin, time.Now().UTC()) != nil {
+	if err != nil || v.VerifyEnrollment(intent, result, pin, walltime.Now()) != nil {
 		return nil, errControllerChannel
 	}
 	bundle, err := hostinstall.Inspect(ctx, root, releaseKey)
@@ -91,7 +92,7 @@ func (v ValidatedRunnerInput) listenController(parent context.Context, root *os.
 		}
 	}
 	inputSum := sha256.Sum256(v.data)
-	record := SessionEnrollmentReceipt{"HostControllerListenerIntentV1", v.input.Request.OperationID, pin, hex.EncodeToString(inputSum[:]), v.BundleSHA256(), time.Now().UTC(), v.input.Request.ExpiresAt}
+	record := SessionEnrollmentReceipt{"HostControllerListenerIntentV1", v.input.Request.OperationID, pin, hex.EncodeToString(inputSum[:]), v.BundleSHA256(), walltime.Now(), v.input.Request.ExpiresAt}
 	raw, err := json.Marshal(record)
 	if err != nil || endpoint.checkDirectory() != nil || endpoint.record("controller-listener.intent.json", raw) != nil {
 		return nil, errControllerChannel
@@ -113,7 +114,7 @@ func (v ValidatedRunnerInput) listenController(parent context.Context, root *os.
 		return nil, errControllerChannel
 	}
 	record.Schema = "HostControllerListenerResultV1"
-	record.RecordedAt = time.Now().UTC()
+	record.RecordedAt = walltime.Now()
 	raw, err = json.Marshal(record)
 	if err != nil || endpoint.check() != nil || endpoint.record("controller-listener.result.json", raw) != nil {
 		return nil, errControllerChannel

@@ -16,6 +16,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errScheduledBackup = errors.New("scheduled backup refused, failed or uncertain; preserve records and investigate; it is never retried")
@@ -163,10 +164,10 @@ func (a *scheduledBackupAuthority) revalidate(ctx context.Context) error {
 }
 
 func (a *scheduledBackupAuthority) BeforeBackupCommand(ctx context.Context, intent hostmongo.BackupCommandIntent) error {
-	if a.intent != nil || !validBackupCommandIntent(intent, a.desired, time.Now().UTC()) || a.revalidate(ctx) != nil || a.reader.CheckAvailability(ctx, a.storage.Epoch) != nil {
+	if a.intent != nil || !validBackupCommandIntent(intent, a.desired, walltime.Now()) || a.revalidate(ctx) != nil || a.reader.CheckAvailability(ctx, a.storage.Epoch) != nil {
 		return errScheduledBackup
 	}
-	if a.writeRecord("intent", scheduledBackupIntent{"HostScheduledBackupIntentV1", a.day, a.storage, intent, time.Now().UTC()}) != nil {
+	if a.writeRecord("intent", scheduledBackupIntent{"HostScheduledBackupIntentV1", a.day, a.storage, intent, walltime.Now()}) != nil {
 		return errScheduledBackup
 	}
 	copy := intent
@@ -364,7 +365,7 @@ func RunEnrolledScheduledBackup(ctx context.Context, root *os.Root, releaseKey [
 		return ScheduledBackupResult{}, errScheduledBackup
 	}
 	defer d.close()
-	result, runErr := runScheduledBackup(ctx, root, d.desired, enrolledBackupReader{d}, time.Now().UTC(), 15*time.Second, 3*time.Hour)
+	result, runErr := runScheduledBackup(ctx, root, d.desired, enrolledBackupReader{d}, walltime.Now(), 15*time.Second, 3*time.Hour)
 	if result.Status == "already-attempted" {
 		return result, runErr
 	}
@@ -372,6 +373,6 @@ func RunEnrolledScheduledBackup(ctx context.Context, root *os.Root, releaseKey [
 	defer metadata.CloseIdleConnections()
 	publishCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer done()
-	result.Published = publishSeriesAs(publishCtx, metadata, escrowAPIClient(), d.proof.Configuration().Resources, backupOutcomeSeries(d.proof.Configuration().Resources, runErr == nil, time.Now().UTC())) == nil
+	result.Published = publishSeriesAs(publishCtx, metadata, escrowAPIClient(), d.proof.Configuration().Resources, backupOutcomeSeries(d.proof.Configuration().Resources, runErr == nil, walltime.Now())) == nil
 	return result, runErr
 }

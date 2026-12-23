@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ControllerProtectionAuthority extends the ownership authority with separately
@@ -88,7 +89,7 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 	}
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
 	stage = "protection-command"
-	if c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
+	if c.verifyProtectionCommand(kind, document, signature, walltime.Now()) != nil {
 		return errControllerChannel
 	}
 	stage = "protection-intent"
@@ -96,21 +97,21 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 		return errControllerChannel
 	}
 	stage = "protection-dispatch-command"
-	if c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
+	if c.verifyProtectionCommand(kind, document, signature, walltime.Now()) != nil {
 		return errControllerChannel
 	}
 	stage = "protection-permit"
 	switch kind {
 	case "escrow":
-		c.protectionEscrow, err = VerifyEscrowStepPermit(c.key, document, signature, time.Now().UTC())
+		c.protectionEscrow, err = VerifyEscrowStepPermit(c.key, document, signature, walltime.Now())
 	case "storage":
-		c.protectionStorage, err = VerifyPBMStorageStepPermit(c.key, document, signature, time.Now().UTC())
+		c.protectionStorage, err = VerifyPBMStorageStepPermit(c.key, document, signature, walltime.Now())
 	case "access":
-		c.protectionAccess, err = VerifyAccessPermit(c.key, document, signature, time.Now().UTC())
+		c.protectionAccess, err = VerifyAccessPermit(c.key, document, signature, walltime.Now())
 	case "backup":
-		c.protectionBackup, err = VerifyPBMBackupPermit(c.key, document, signature, time.Now().UTC())
+		c.protectionBackup, err = VerifyPBMBackupPermit(c.key, document, signature, walltime.Now())
 	case "restore-base", "restore-pitr":
-		c.protectionRestore, err = VerifyRestoreRehearsalPermit(c.key, document, signature, time.Now().UTC())
+		c.protectionRestore, err = VerifyRestoreRehearsalPermit(c.key, document, signature, walltime.Now())
 	default:
 		return errControllerChannel
 	}
@@ -198,7 +199,7 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 }
 
 func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) error {
-	now := time.Now().UTC()
+	now := walltime.Now()
 	switch frame.Kind {
 	case "backup-observation":
 		if c.protectionCompleted != len(protectionKinds) || c.protectionPending != "" {
@@ -298,7 +299,7 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 		if err != nil {
 			return errControllerChannel
 		}
-		next, err := c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ReplicaSet, c.admission.Request.ExpiresAt, frame.ObservationTime(time.Now().UTC()))
+		next, err := c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ReplicaSet, c.admission.Request.ExpiresAt, frame.ObservationTime(walltime.Now()))
 		if err != nil {
 			return errControllerChannel
 		}
@@ -324,7 +325,7 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 			if err != nil || c.protectionPending != "escrow" || c.protectionCompleted != 0 {
 				return errControllerChannel
 			}
-			next, err := c.escrowChain.AcceptReceipt(c.protectionEscrow, p.Receipt, desired, c.claim, c.admission.Request.ExpiresAt, time.Now().UTC())
+			next, err := c.escrowChain.AcceptReceipt(c.protectionEscrow, p.Receipt, desired, c.claim, c.admission.Request.ExpiresAt, walltime.Now())
 			if err != nil {
 				return errControllerChannel
 			}
@@ -340,7 +341,7 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 			if err != nil || c.protectionPending != "storage" {
 				return errControllerChannel
 			}
-			next, err := c.storageChain.AcceptReceipt(c.protectionStorage, p.Receipt, desired, c.storageRequest(desired), c.admission.Request.PBMControllerKeySHA256, time.Now().UTC())
+			next, err := c.storageChain.AcceptReceipt(c.protectionStorage, p.Receipt, desired, c.storageRequest(desired), c.admission.Request.PBMControllerKeySHA256, walltime.Now())
 			if err != nil {
 				return errControllerChannel
 			}

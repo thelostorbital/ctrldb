@@ -20,6 +20,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errEnrollment = errors.New("session enrollment refused or incomplete; preserve existing files and investigate")
@@ -77,7 +78,7 @@ func enrollSession(ctx context.Context, root *os.Root, raw, releaseKey []byte, v
 	if hex.EncodeToString(keyHash[:]) != pinnedKey {
 		return fail()
 	}
-	input, err := ParseRunnerInput(enrollment.RunnerInput, time.Now().UTC())
+	input, err := ParseRunnerInput(enrollment.RunnerInput, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -99,7 +100,7 @@ func enrollSession(ctx context.Context, root *os.Root, raw, releaseKey []byte, v
 		}
 	}
 	digest := sha256.Sum256(input.data)
-	receipt := SessionEnrollmentReceipt{"HostSessionEnrollmentIntentV1", input.input.Request.OperationID, pinnedKey, hex.EncodeToString(digest[:]), bundle.Digest(), time.Now().UTC(), input.input.Request.ExpiresAt}
+	receipt := SessionEnrollmentReceipt{"HostSessionEnrollmentIntentV1", input.input.Request.OperationID, pinnedKey, hex.EncodeToString(digest[:]), bundle.Digest(), walltime.Now(), input.input.Request.ExpiresAt}
 	intent, err := json.Marshal(receipt)
 	if err != nil {
 		return fail()
@@ -119,7 +120,7 @@ func enrollSession(ctx context.Context, root *os.Root, raw, releaseKey []byte, v
 		return fail()
 	}
 	receipt.Schema = "HostSessionEnrollmentResultV1"
-	receipt.RecordedAt = time.Now().UTC()
+	receipt.RecordedAt = walltime.Now()
 	result, err := json.Marshal(receipt)
 	if err != nil || ctx.Err() != nil || writeEnrollmentFile(root, "controller-enrollment.result.json", result) != nil {
 		return fail()

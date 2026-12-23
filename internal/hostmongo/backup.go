@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -55,7 +56,7 @@ func ObservePBMBackup(ctx context.Context, id Identity, ca []byte, password host
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return snapshot, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return snapshot, errBackupObservation
 	}
@@ -91,7 +92,7 @@ func ObserveCopiedPBMBackup(ctx context.Context, id Identity, ca []byte, passwor
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return snapshot, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return snapshot, errBackupObservation
 	}
@@ -122,7 +123,7 @@ func observePBMBackupFrom(ctx context.Context, id Identity, node string, desired
 	if err != nil || verifyHello(first, id) != nil {
 		return fail()
 	}
-	before, err := clusterClock(first, time.Now().UTC())
+	before, err := clusterClock(first, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -141,10 +142,10 @@ func observePBMBackupFrom(ctx context.Context, id Identity, node string, desired
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	snapshot, err := parseBackupSnapshotFrom(results[1], last, id, node, desired, backup, now)
 	previous, previousErr := parseBackupSnapshotFrom(results[0], last, id, node, desired, backup, now)
-	after, clockErr := clusterClock(last, time.Now().UTC())
+	after, clockErr := clusterClock(last, walltime.Now())
 	if err != nil || previousErr != nil || previous != snapshot || clockErr != nil || before.after(after) {
 		return fail()
 	}

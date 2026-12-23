@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -94,10 +95,10 @@ func (p ApplicationRotationRetirement) valid(now time.Time) bool {
 // Grace mode only records the deadline; immediate mode also removes old roles.
 // Neither mode changes passwords, the new user, or any Secret Manager version.
 func RetireApplicationRotation(ctx context.Context, id Identity, ca []byte, password host.Secret, desired ApplicationRotationRetirement, authority ApplicationRotationRetirementAuthority) (result ApplicationRotationRetired, err error) {
-	if ctx == nil || ctx.Err() != nil || authority == nil || !desired.valid(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || authority == nil || !desired.valid(walltime.Now()) {
 		return result, errApplicationAccess
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return result, errApplicationAccess
 	}
@@ -117,7 +118,7 @@ func RetireApplicationRotation(ctx context.Context, id Identity, ca []byte, pass
 
 func retireApplicationRotation(ctx context.Context, admin *mongo.Database, id Identity, desired ApplicationRotationRetirement, authority ApplicationRotationRetirementAuthority) (ApplicationRotationRetired, error) {
 	fail := func() (ApplicationRotationRetired, error) { return ApplicationRotationRetired{}, errApplicationAccess }
-	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(walltime.Now()) {
 		return fail()
 	}
 	desired.Users = slices.Clone(desired.Users)
@@ -139,7 +140,7 @@ func retireApplicationRotation(ctx context.Context, admin *mongo.Database, id Id
 	if err != nil {
 		return fail()
 	}
-	started := time.Now().UTC()
+	started := walltime.Now()
 	lockAfter := started.Truncate(time.Millisecond).Add(time.Duration(desired.GraceHours) * time.Hour)
 	intent := ApplicationRotationRetirementIntent{desired.OperationID, hex.EncodeToString(digest[:]), id.ReplicaSet, id.MemberDNS, desired.Mode, lockAfter, old, next, oldConnections, newConnections, boundary, started}
 	if authority.BeforeApplicationRotationRetirement(ctx, intent) != nil || ctx.Err() != nil {
@@ -156,7 +157,7 @@ func retireApplicationRotation(ctx context.Context, admin *mongo.Database, id Id
 	// Inventory reads can take time. Refresh both slots and consumer counts
 	// again after them, before the final authority check and one write.
 	old, next, _, _, err = observeRotationRetirement(ctx, admin, id, desired)
-	if err != nil || !sameApplicationUserState(old, intent.Old) || !sameApplicationUserState(next, intent.New) || authority.RevalidateApplicationRotationRetirement(ctx, intent) != nil || ctx.Err() != nil || !time.Now().UTC().Before(boundary.ValidUntil) {
+	if err != nil || !sameApplicationUserState(old, intent.Old) || !sameApplicationUserState(next, intent.New) || authority.RevalidateApplicationRotationRetirement(ctx, intent) != nil || ctx.Err() != nil || !walltime.Now().Before(boundary.ValidUntil) {
 		return fail()
 	}
 	// updateUser replaces customData. Preserve the provisioning owner explicitly.
@@ -191,7 +192,7 @@ func retireApplicationRotation(ctx context.Context, admin *mongo.Database, id Id
 		return fail()
 	}
 	result := ApplicationRotationRetired{Intent: intent, Old: old, New: next, PostWrite: postWrite}
-	if !result.PostWriteMatches(id, desired.AllowIdle, time.Now().UTC()) {
+	if !result.PostWriteMatches(id, desired.AllowIdle, walltime.Now()) {
 		return fail()
 	}
 	if authority.RevalidateApplicationRotationRetirement(ctx, intent) != nil || ctx.Err() != nil || authority.RecordApplicationRotationRetired(ctx, result) != nil || ctx.Err() != nil {
@@ -204,7 +205,7 @@ func observeRotationRetirement(ctx context.Context, admin *mongo.Database, id Id
 	fail := func() (ApplicationUserState, ApplicationUserState, ApplicationConnections, ApplicationConnections, error) {
 		return ApplicationUserState{}, ApplicationUserState{}, ApplicationConnections{}, ApplicationConnections{}, errApplicationAccess
 	}
-	if ctx.Err() != nil || !desired.valid(time.Now().UTC()) {
+	if ctx.Err() != nil || !desired.valid(walltime.Now()) {
 		return fail()
 	}
 	old, err := observeApplicationUser(ctx, admin, desired.Old)

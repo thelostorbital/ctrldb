@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errPBMInputs = errors.New("PBM inputs unavailable, unapproved or changed; preserve host claim")
@@ -71,7 +72,7 @@ func (s *StagedInputs) stagePBMInputs(ctx context.Context, mongo *StagedMongoInp
 	ca, err := readPBMCA(c.root)
 	defer clear(ca)
 	digest := sha256.Sum256(ca)
-	if err != nil || len(ca) == 0 || len(ca) > 16<<10 || hex.EncodeToString(digest[:]) != c.record.Request.CASHA256 || mongo.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+	if err != nil || len(ca) == 0 || len(ca) > 16<<10 || hex.EncodeToString(digest[:]) != c.record.Request.CASHA256 || mongo.verifyLocked(ctx, walltime.Now(), true) != nil {
 		return nil, errPBMInputs
 	}
 	record := struct {
@@ -81,7 +82,7 @@ func (s *StagedInputs) stagePBMInputs(ctx context.Context, mongo *StagedMongoInp
 		Files       []string  `json:"files"`
 		CreatedAt   time.Time `json:"createdAt"`
 	}{"HostPBMInputsV1", c.Digest(), c.record.Request.CASHA256, []string{"secrets/pbm-agent.yaml", "tls/pbm/ca.pem"}, now.UTC()}
-	if c.check(ctx, time.Now().UTC()) != nil || writeStageRecord(c.root, "pbm.inputs.intent.json", record) != nil {
+	if c.check(ctx, walltime.Now()) != nil || writeStageRecord(c.root, "pbm.inputs.intent.json", record) != nil {
 		return nil, errPBMInputs
 	}
 	staged := &StagedInputs{claim: c, closed: new(bool)}
@@ -93,21 +94,21 @@ func (s *StagedInputs) stagePBMInputs(ctx context.Context, mongo *StagedMongoInp
 		}
 	}()
 	for _, dir := range []string{"secrets", "tls"} {
-		if c.check(ctx, time.Now().UTC()) != nil || staged.directory(dir, true) != nil {
+		if c.check(ctx, walltime.Now()) != nil || staged.directory(dir, true) != nil {
 			return nil, errPBMInputs
 		}
 	}
-	if c.check(ctx, time.Now().UTC()) != nil || staged.directory("tls/pbm", false) != nil {
+	if c.check(ctx, walltime.Now()) != nil || staged.directory("tls/pbm", false) != nil {
 		return nil, errPBMInputs
 	}
 	materials := map[string][]byte{"secrets/pbm-agent.yaml": data, "tls/pbm/ca.pem": ca}
 	for _, name := range record.Files {
-		if c.check(ctx, time.Now().UTC()) != nil || staged.write(name, materials[name], uid, gid) != nil {
+		if c.check(ctx, walltime.Now()) != nil || staged.write(name, materials[name], uid, gid) != nil {
 			return nil, errPBMInputs
 		}
 	}
 	// Seal only the directory just created and still held by this operation.
-	if staged.verifyLocked(ctx, time.Now().UTC()) != nil {
+	if staged.verifyLocked(ctx, walltime.Now()) != nil {
 		return nil, errPBMInputs
 	}
 	dir := &staged.directories[len(staged.directories)-1]
@@ -120,11 +121,11 @@ func (s *StagedInputs) stagePBMInputs(ctx context.Context, mongo *StagedMongoInp
 			return nil, errPBMInputs
 		}
 	}
-	if syncRoot(c.root) != nil || result.verifyLocked(ctx, time.Now().UTC(), false) != nil {
+	if syncRoot(c.root) != nil || result.verifyLocked(ctx, walltime.Now(), false) != nil {
 		return nil, errPBMInputs
 	}
 	result.record, result.identity, err = writeMongoServiceRecord(c.root, "pbm.inputs.result.json", record)
-	if err != nil || result.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+	if err != nil || result.verifyLocked(ctx, walltime.Now(), true) != nil {
 		return nil, errPBMInputs
 	}
 	complete = true

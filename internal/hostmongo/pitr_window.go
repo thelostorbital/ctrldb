@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -41,7 +42,7 @@ func ObservePBMPITRWindow(ctx context.Context, id Identity, ca []byte, password 
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return out, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return out, errBackupObservation
 	}
@@ -73,7 +74,7 @@ func ObserveCopiedPBMPITRWindow(ctx context.Context, id Identity, ca []byte, pas
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return out, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return out, errBackupObservation
 	}
@@ -113,7 +114,7 @@ func observePBMPITRWindowEndFrom(ctx context.Context, id Identity, node string, 
 	checked := func(ctx context.Context, c bson.D) (bson.Raw, error) {
 		raw, err := command(ctx, c)
 		if err == nil && c[0].Key == "hello" {
-			next, e := clusterClock(raw, time.Now().UTC())
+			next, e := clusterClock(raw, walltime.Now())
 			if e != nil || clock.after(next) {
 				return nil, errBackupObservation
 			}

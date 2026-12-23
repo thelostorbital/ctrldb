@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceResumePITRIntent struct {
@@ -45,7 +46,7 @@ func (s *maintenanceResumeSession) resumePITR(ctx context.Context, recovery main
 		return hostmongo.PBMPITRMaintenanceState{}, ErrMaintenanceRequest
 	}
 	if s == nil || s.checkResumedServices(ctx) != nil || s.database == nil ||
-		!s.validResumeRecovery(recovery, time.Now().UTC()) || s.database.recheck(ctx) != nil {
+		!s.validResumeRecovery(recovery, walltime.Now()) || s.database.recheck(ctx) != nil {
 		return fail()
 	}
 	s.mu.Lock()
@@ -64,15 +65,15 @@ func (s *maintenanceResumeSession) resumePITR(ctx context.Context, recovery main
 	}
 	// Provider verification may take time. Reobserve primary, agent and the
 	// unchanged paused configuration/index rather than extending old health.
-	probeStartedAt := time.Now().UTC()
+	probeStartedAt := walltime.Now()
 	health, err := readDatabaseHealth(ctx, d.id, d.ca, d.password, hostmongo.ObservePrimary, hostmongo.ObservePBM)
 	if err != nil || !health.PrimaryAvailable || !health.PBMAgentAvailable || !health.PBMStorageReachable {
 		return fail()
 	}
 	paused, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, original.Observation.Paused, original.Backup)
-	if err != nil || !samePausedRecovery(original, paused, d.id.ReplicaSet, time.Now().UTC()) ||
-		!databaseHealthFresh(health.ObservedAt, time.Now().UTC()) || s.checkResumedServices(ctx) != nil ||
-		!s.validResumeRecovery(recovery, time.Now().UTC()) || d.recheck(ctx) != nil {
+	if err != nil || !samePausedRecovery(original, paused, d.id.ReplicaSet, walltime.Now()) ||
+		!databaseHealthFresh(health.ObservedAt, walltime.Now()) || s.checkResumedServices(ctx) != nil ||
+		!s.validResumeRecovery(recovery, walltime.Now()) || d.recheck(ctx) != nil {
 		return fail()
 	}
 	a := &maintenanceResumePITRAuthority{session: s, recovery: recovery, previous: paused.Paused, healthStartedAt: probeStartedAt}
@@ -88,8 +89,8 @@ func (s *maintenanceResumeSession) resumePITR(ctx context.Context, recovery main
 func (a *maintenanceResumePITRAuthority) check(ctx context.Context) error {
 	if a == nil || a.session == nil || a.session.pitrAuthority != a || !a.session.pitrAttempted ||
 		a.session.database == nil || a.session.checkResumedServices(ctx) != nil ||
-		a.session.database.recheck(ctx) != nil || !a.session.validResumeRecovery(a.recovery, time.Now().UTC()) ||
-		!databaseHealthFresh(a.healthStartedAt, time.Now().UTC()) {
+		a.session.database.recheck(ctx) != nil || !a.session.validResumeRecovery(a.recovery, walltime.Now()) ||
+		!databaseHealthFresh(a.healthStartedAt, walltime.Now()) {
 		return ErrMaintenanceRequest
 	}
 	return nil
@@ -106,7 +107,7 @@ func (a *maintenanceResumePITRAuthority) BeforePBMPITRMaintenance(ctx context.Co
 	}
 	a.beforeAttempted = true
 	if a.check(ctx) != nil || !intent.Enabled || intent.Previous.Enabled ||
-		!sameFreshMaintenanceConfiguration(a.previous, intent.Previous, time.Now().UTC()) ||
+		!sameFreshMaintenanceConfiguration(a.previous, intent.Previous, walltime.Now()) ||
 		intent.Epoch != intent.Previous.Storage.ClusterTime || !timestampAtLeast(intent.Epoch, intent.Previous.Storage.Epoch) ||
 		intent.Epoch == intent.Previous.Storage.Epoch || !hashPattern.MatchString(intent.DocumentSHA256) ||
 		intent.DocumentSHA256 == intent.Previous.Storage.DocumentSHA256 ||
@@ -114,7 +115,7 @@ func (a *maintenanceResumePITRAuthority) BeforePBMPITRMaintenance(ctx context.Co
 		return ErrMaintenanceRequest
 	}
 	record := maintenanceResumePITRIntent{"HostMaintenancePITRResumeIntentV1", a.recovery, intent}
-	if a.session.journal.append(ctx, "pitr-intent", record, time.Now().UTC()) != nil {
+	if a.session.journal.append(ctx, "pitr-intent", record, walltime.Now()) != nil {
 		return ErrMaintenanceRequest
 	}
 	copy := intent
@@ -167,7 +168,7 @@ func (a *maintenanceResumePITRAuthority) RecordPBMPITRMaintenance(ctx context.Co
 		return ErrMaintenanceRequest
 	}
 	j := a.session.journal
-	return j.append(ctx, "pitr-completed", maintenanceResumePITROutcome{"HostMaintenancePITRResumedV1", maintenanceDigest(j.records[9].data), result}, time.Now().UTC())
+	return j.append(ctx, "pitr-completed", maintenanceResumePITROutcome{"HostMaintenancePITRResumedV1", maintenanceDigest(j.records[9].data), result}, walltime.Now())
 }
 
 var _ hostmongo.PBMPITRMaintenanceAuthority = (*maintenanceResumePITRAuthority)(nil)

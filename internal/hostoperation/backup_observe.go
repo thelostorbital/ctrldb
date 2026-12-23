@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ObserveBackup binds PBM's completed-backup metadata to the original live
@@ -57,7 +58,7 @@ func observeHostBackup[T any](s *InitializedHost, ctx context.Context, desired h
 	ctx, stop := context.WithTimeout(ctx, 60*time.Second)
 	defer stop()
 	before, err := s.pbm.ObserveStorage(ctx, desired)
-	if err != nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if err != nil || s.recovery.Verify(ctx, walltime.Now()) != nil {
 		return fail()
 	}
 	var receipt PBMStorageReceipt
@@ -78,7 +79,7 @@ func observeHostBackup[T any](s *InitializedHost, ctx context.Context, desired h
 		return fail()
 	}
 	after, err := s.pbm.ObserveStorage(ctx, desired)
-	if err != nil || !backupStorageMatches(receipt, after, c.Digest(), desired) || s.recovery.Verify(ctx, time.Now().UTC()) != nil || s.backupDispatched(ctx, desired, backup) != nil || ctx.Err() != nil {
+	if err != nil || !backupStorageMatches(receipt, after, c.Digest(), desired) || s.recovery.Verify(ctx, walltime.Now()) != nil || s.backupDispatched(ctx, desired, backup) != nil || ctx.Err() != nil {
 		return fail()
 	}
 	return observed, nil

@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // prepareStandby is internal until the full rotation command and subsequent
@@ -31,10 +32,10 @@ func (s *ApplicationRotationCustody) prepareStandby(ctx context.Context) (Applic
 		s.clearRecoveryEvidence()
 		return ApplicationRotationPreparationResult{}, ErrApplicationRotationRequest
 	}
-	if s.preparation != nil || s.recovery == nil || s.evidence == nil || s.revalidate(ctx, s.request) != nil || !s.evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, time.Now().UTC()) || (*rotationPreparationState)(nil).check(s.root) != nil {
+	if s.preparation != nil || s.recovery == nil || s.evidence == nil || s.revalidate(ctx, s.request) != nil || !s.evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, walltime.Now()) || (*rotationPreparationState)(nil).check(s.root) != nil {
 		return fail()
 	}
-	p := &rotationPreparationState{started: time.Now().UTC(), requestSHA256: s.request.SHA256()}
+	p := &rotationPreparationState{started: walltime.Now(), requestSHA256: s.request.SHA256()}
 	s.preparation = p
 	bounded, cancel := context.WithDeadline(ctx, s.evidence.value.ValidUntil)
 	defer cancel()
@@ -73,20 +74,20 @@ func (s *ApplicationRotationCustody) prepareStandby(ctx context.Context) (Applic
 	if err != nil || p.prepared == nil || *p.prepared != prepared || p.files[1] == nil || authority.check(bounded) != nil {
 		return fail()
 	}
-	proofIntent := rotationCredentialIntentRecord{"HostApplicationRotationCredentialIntentV1", maintenanceDigest(p.files[1].data), p.desired.Standby.Name, d.proof.Configuration().PrivateAddress, p.credentialSHA256, time.Now().UTC()}
+	proofIntent := rotationCredentialIntentRecord{"HostApplicationRotationCredentialIntentV1", maintenanceDigest(p.files[1].data), p.desired.Standby.Name, d.proof.Configuration().PrivateAddress, p.credentialSHA256, walltime.Now()}
 	if p.write(s.root, 2, proofIntent) != nil || authority.check(bounded) != nil {
 		return fail()
 	}
 	proof, err := hostmongo.ProveApplicationAccess(bounded, d.id, d.ca, proofIntent.Address, p.desired.Standby, p.credential)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || !rotationCredentialProofMatches(proof, proofIntent, p.desired.Standby, now) || authority.check(bounded) != nil {
 		return fail()
 	}
-	record := rotationCredentialResultRecord{"HostApplicationRotationCredentialResultV1", maintenanceDigest(p.files[2].data), proof, time.Now().UTC()}
+	record := rotationCredentialResultRecord{"HostApplicationRotationCredentialResultV1", maintenanceDigest(p.files[2].data), proof, walltime.Now()}
 	if p.write(s.root, 3, record) != nil || authority.check(bounded) != nil {
 		return fail()
 	}
-	completed := time.Now().UTC()
+	completed := walltime.Now()
 	result, err := p.completedResult(s.root, s.request, proofIntent.Address, completed)
 	if err != nil || !result.MatchesOriginal(s.request, s.native.proof, s.history.desired, s.history.receipt, p.started, completed, completed) || authority.check(bounded) != nil {
 		return fail()
@@ -173,11 +174,11 @@ func (a *rotationPrepareAuthority) check(ctx context.Context) error {
 		return ErrApplicationRotationRequest
 	}
 	s, p := a.session, a.state
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if s.preparation != p || now.Before(p.started) || s.request.SHA256() != p.requestSHA256 || s.recovery == nil || s.evidence == nil || a.database.proof == nil || s.native == nil || s.native.proof == nil || a.database.proof.SHA256() != s.native.proof.SHA256() || s.revalidate(ctx, s.request) != nil || a.database.recheck(ctx) != nil || p.check(s.root) != nil {
 		return ErrApplicationRotationRequest
 	}
-	finished := time.Now().UTC()
+	finished := walltime.Now()
 	if finished.Before(now) || !s.evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, finished) {
 		return ErrApplicationRotationRequest
 	}
@@ -185,15 +186,15 @@ func (a *rotationPrepareAuthority) check(ctx context.Context) error {
 }
 
 func (a *rotationPrepareAuthority) BeforeApplicationRotationPrepare(ctx context.Context, intent hostmongo.ApplicationRotationPrepareIntent) error {
-	if a == nil || a.state == nil || a.state.intent != nil || a.check(ctx) != nil || !a.matchesIntent(intent, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.intent != nil || a.check(ctx) != nil || !a.matchesIntent(intent, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	s, p := a.session, a.state
-	envelope, err := s.request.authenticatedEnvelope(s.root, s.pin, time.Now().UTC())
+	envelope, err := s.request.authenticatedEnvelope(s.root, s.pin, walltime.Now())
 	if err != nil {
 		return ErrApplicationRotationRequest
 	}
-	record := rotationPrepareIntentRecord{Schema: "HostApplicationRotationPrepareIntentV2", OwnerGeneration: s.owner.generation, OwnerSHA256: s.owner.held.SHA256(), Request: s.request.request, RequestEnvelope: envelope, AuthorizationSHA256: s.native.proof.SHA256(), Recovery: *s.recovery, ControllerEvidence: s.evidence.value, Desired: p.desired, Intent: intent, RecordedAt: time.Now().UTC()}
+	record := rotationPrepareIntentRecord{Schema: "HostApplicationRotationPrepareIntentV2", OwnerGeneration: s.owner.generation, OwnerSHA256: s.owner.held.SHA256(), Request: s.request.request, RequestEnvelope: envelope, AuthorizationSHA256: s.native.proof.SHA256(), Recovery: *s.recovery, ControllerEvidence: s.evidence.value, Desired: p.desired, Intent: intent, RecordedAt: walltime.Now()}
 	if p.write(s.root, 0, record) != nil {
 		return ErrApplicationRotationRequest
 	}
@@ -203,7 +204,7 @@ func (a *rotationPrepareAuthority) BeforeApplicationRotationPrepare(ctx context.
 }
 
 func (a *rotationPrepareAuthority) RevalidateApplicationRotationPrepare(ctx context.Context, intent hostmongo.ApplicationRotationPrepareIntent) error {
-	if a == nil || a.state == nil || a.state.intent == nil || *a.state.intent != intent || a.state.files[0] == nil || a.check(ctx) != nil || !a.matchesIntent(intent, time.Now().UTC()) {
+	if a == nil || a.state == nil || a.state.intent == nil || *a.state.intent != intent || a.state.files[0] == nil || a.check(ctx) != nil || !a.matchesIntent(intent, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
 	return nil
@@ -214,10 +215,10 @@ func (a *rotationPrepareAuthority) RecordApplicationRotationPrepared(ctx context
 		return ErrApplicationRotationRequest
 	}
 	p := a.state
-	if !rotationPreparedMatches(result, p.desired, time.Now().UTC()) {
+	if !rotationPreparedMatches(result, p.desired, walltime.Now()) {
 		return ErrApplicationRotationRequest
 	}
-	record := rotationPreparedRecord{"HostApplicationRotationPreparedV1", maintenanceDigest(p.files[0].data), result, time.Now().UTC()}
+	record := rotationPreparedRecord{"HostApplicationRotationPreparedV1", maintenanceDigest(p.files[0].data), result, walltime.Now()}
 	if p.write(a.session.root, 1, record) != nil {
 		return ErrApplicationRotationRequest
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errEngineInstall = errors.New("engine installation incomplete or changed; preserve files and operation claim")
@@ -178,7 +179,7 @@ func (s *StagedEngine) installFiles(ctx context.Context, now time.Time, stack, u
 			ClaimSHA256 string       `json:"claimSHA256"`
 			Target      engineTarget `json:"target"`
 			CreatedAt   time.Time    `json:"createdAt"`
-		}{"HostEngineFileReceiptV1", c.Digest(), target, time.Now().UTC()}
+		}{"HostEngineFileReceiptV1", c.Digest(), target, walltime.Now()}
 		if err := writeStageRecord(c.root, engineReceiptName(target), receipt); err != nil {
 			return nil, err
 		}
@@ -192,7 +193,7 @@ func (s *StagedEngine) installFiles(ctx context.Context, now time.Time, stack, u
 		EngineSHA256 string    `json:"engineSHA256"`
 		CompletedAt  time.Time `json:"completedAt"`
 		Activated    bool      `json:"activated"`
-	}{"HostEngineInstallReceiptV1", c.Digest(), s.files.SHA256(), time.Now().UTC(), false}
+	}{"HostEngineInstallReceiptV1", c.Digest(), s.files.SHA256(), walltime.Now(), false}
 	if err := writeStageRecord(c.root, "engine.install.result.json", receipt); err != nil {
 		return nil, err
 	}

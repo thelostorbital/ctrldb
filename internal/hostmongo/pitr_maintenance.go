@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -51,7 +52,7 @@ func SetPBMPITRForMaintenance(ctx context.Context, id Identity, ca []byte, passw
 	if _, err := maintenancePBMProjection(desired, previous.Enabled); err != nil {
 		return out, errStorageObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return out, errStorageObservation
 	}
@@ -139,7 +140,7 @@ func setPBMPITRForMaintenance(ctx context.Context, id Identity, desired host.PBM
 	if err != nil {
 		return fail()
 	}
-	before, err := parsePBMStorageExpected(found, hello, id, desired, expected, time.Now().UTC())
+	before, err := parsePBMStorageExpected(found, hello, id, desired, expected, walltime.Now())
 	if err != nil || before.ConfigID != previous.Storage.ConfigID || before.DocumentSHA256 != previous.Storage.DocumentSHA256 || before.ConfigurationSHA256 != previous.Storage.ConfigurationSHA256 || before.ManifestSHA256 != previous.Storage.ManifestSHA256 || before.Epoch != previous.Storage.Epoch || !before.ClusterTime.after(before.Epoch) {
 		return fail()
 	}
@@ -186,7 +187,7 @@ func setPBMPITRForMaintenance(ctx context.Context, id Identity, desired host.PBM
 	if err != nil {
 		return fail()
 	}
-	after, err := parsePBMStorageExpected(found, hello, id, desired, target, time.Now().UTC())
+	after, err := parsePBMStorageExpected(found, hello, id, desired, target, walltime.Now())
 	if err != nil || after.ConfigID != before.ConfigID || after.DocumentSHA256 != intent.DocumentSHA256 || after.Epoch != intent.Epoch || before.ClusterTime.after(after.ClusterTime) {
 		return fail()
 	}

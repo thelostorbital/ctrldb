@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // recheckPITRStopBoundary is a read-only check for the immediate service-stop
@@ -60,7 +61,7 @@ func (s *maintenanceSession) recheckPITRStopBoundary(ctx context.Context) error 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if s.failed || ctx.Err() != nil || s.gate.check(ctx) != nil || s.checkJournal() != nil || !s.request.fresh(now) ||
 		!maintenancePITRContinuity(pause, drain, bridge, bytes, current, currentBridge, s.backupBucket, s.backupPrefix, d.id.ReplicaSet, now) ||
 		!maintenancePITRDrainBracket(current, after, currentBridge, drain.Completed, d.id.ReplicaSet, now) {

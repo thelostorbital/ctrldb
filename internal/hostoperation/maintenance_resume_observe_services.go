@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceResumedObservationAuthority struct {
@@ -24,7 +25,7 @@ func (a *maintenanceResumedObservationAuthority) RevalidateResumedObservation(ct
 		receipt != s.serviceReceipts[a.index] || receipt.Schema != "HostServiceResumedV1" ||
 		receipt.Start.Intent.DaemonPID != s.serviceClients[a.index].PeerPID() ||
 		until != s.request.request.ValidUntil.Truncate(time.Second) ||
-		!time.Now().Before(until) || !s.serviceResumeBootStage(time.Now().UTC()) ||
+		!time.Now().Before(until) || !s.serviceResumeBootStage(walltime.Now()) ||
 		s.journal == nil || len(s.journal.records) < 8 {
 		return ErrMaintenanceRequest
 	}

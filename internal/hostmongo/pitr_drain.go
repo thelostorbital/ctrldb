@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -36,7 +37,7 @@ func ObservePBMPITRDrain(ctx context.Context, id Identity, ca []byte, password h
 	if _, err := maintenancePBMProjection(desired, false); err != nil {
 		return out, errStorageObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return out, errStorageObservation
 	}
@@ -101,7 +102,7 @@ func observePBMPITRDrain(ctx context.Context, id Identity, desired host.PBMStora
 			return nil, errStorageObservation
 		}
 		if c[0].Key == "hello" {
-			next, e := clusterClock(raw, time.Now().UTC())
+			next, e := clusterClock(raw, walltime.Now())
 			if e != nil || verifyHello(raw, id) != nil || clock.after(next) {
 				return nil, errStorageObservation
 			}
@@ -122,7 +123,7 @@ func observePBMPITRDrain(ctx context.Context, id Identity, desired host.PBMStora
 		if err != nil {
 			return PBMStorageSnapshot{}, errStorageObservation
 		}
-		state, err := parsePBMStorageExpected(found, hello, id, desired, expected, time.Now().UTC())
+		state, err := parsePBMStorageExpected(found, hello, id, desired, expected, walltime.Now())
 		prior := paused.Storage
 		if err != nil || state.ConfigID != prior.ConfigID || state.DocumentSHA256 != prior.DocumentSHA256 || state.ConfigurationSHA256 != prior.ConfigurationSHA256 || state.ManifestSHA256 != prior.ManifestSHA256 || state.Epoch != prior.Epoch {
 			return PBMStorageSnapshot{}, errStorageObservation
@@ -151,7 +152,7 @@ func observePBMPITRDrain(ctx context.Context, id Identity, desired host.PBMStora
 		return fail()
 	}
 	after, err := observe()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || ctx.Err() != nil || window.ClusterTime.after(after.ClusterTime) || after.ObservedAt.Before(before.ObservedAt) || now.Before(after.ObservedAt) {
 		return fail()
 	}

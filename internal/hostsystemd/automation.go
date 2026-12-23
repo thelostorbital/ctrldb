@@ -20,6 +20,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // AutomationUnits are the fixed boot guard and the health, backup and application grace timer
@@ -231,12 +232,12 @@ func (r *RunningUnits) InstallAutomation(ctx context.Context, units AutomationUn
 		return receipt, errManager
 	}
 	owner := c.state.owner.Load().(string)
-	receipt = AutomationReceipt{Schema: "HostAutomationUnitsV1", UnitsSHA256: units.digest, Manager: owner, Written: []string{}, Changes: []UnitFileChange{}, Started: []string{}, ObservedAt: time.Now().UTC()}
+	receipt = AutomationReceipt{Schema: "HostAutomationUnitsV1", UnitsSHA256: units.digest, Manager: owner, Written: []string{}, Changes: []UnitFileChange{}, Started: []string{}, ObservedAt: walltime.Now()}
 	if a.BeforeAutomation(ctx, receipt) != nil || a.Revalidate(ctx) != nil || ctx.Err() != nil {
 		return receipt, errManager
 	}
 	record := func() error {
-		receipt.ObservedAt = time.Now().UTC()
+		receipt.ObservedAt = walltime.Now()
 		recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer stop()
 		return a.RecordAutomation(recordCtx, receipt)

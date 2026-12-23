@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	storage "google.golang.org/api/storage/v1"
@@ -22,7 +23,7 @@ import (
 // bucket identity checks. Its uint64 generation must not be narrowed by the
 // client's int64 response model. No ADC, quota project or retry is introduced.
 func googleHostLockBucket(ctx context.Context, client *http.Client, token escrowToken, path string, target hostlock.Target) ([]byte, error) {
-	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !target.Valid() || path != "b/"+url.PathEscape(target.Bucket) || token.value == "" || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
+	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !target.Valid() || path != "b/"+url.PathEscape(target.Bucket) || token.value == "" || !walltime.Now().Add(30*time.Second).Before(token.expires) {
 		return nil, hostlock.ErrUnavailable
 	}
 	base := *client
@@ -56,7 +57,7 @@ type googleHostLockBucketHTTP struct {
 }
 
 func (t *googleHostLockBucketHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request == nil || request.URL == nil || t.sent || request.Context().Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(t.token.expires) || request.Method != http.MethodGet || request.Body != nil || request.URL.Scheme != "https" || request.URL.Host != "storage.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != t.path || (request.Host != "" && request.Host != request.URL.Host) {
+	if request == nil || request.URL == nil || t.sent || request.Context().Err() != nil || !walltime.Now().Add(30*time.Second).Before(t.token.expires) || request.Method != http.MethodGet || request.Body != nil || request.URL.Scheme != "https" || request.URL.Host != "storage.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != t.path || (request.Host != "" && request.Host != request.URL.Host) {
 		return nil, hostlock.ErrUnavailable
 	}
 	q, err := url.ParseQuery(request.URL.RawQuery)

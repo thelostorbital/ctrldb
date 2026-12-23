@@ -10,6 +10,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // StartedMongo retains this engine's recorded service start. It is not database
@@ -47,7 +48,7 @@ func (r *EngineObservation) StartMongo(ctx context.Context, data *MongoData) (*S
 	if err != nil {
 		return nil, errEngineInstall
 	}
-	service, err := hostdocker.RenderMongoService(hostdocker.MongoServiceRequest{Layout: layout, ClaimSHA256: c.Digest(), BundleSHA256: c.record.Request.BundleSHA256, OperationID: c.record.Request.OperationID, ExpiresAt: c.record.Request.ExpiresAt}, time.Now().UTC())
+	service, err := hostdocker.RenderMongoService(hostdocker.MongoServiceRequest{Layout: layout, ClaimSHA256: c.Digest(), BundleSHA256: c.record.Request.BundleSHA256, OperationID: c.record.Request.OperationID, ExpiresAt: c.record.Request.ExpiresAt}, walltime.Now())
 	if err != nil {
 		return nil, errEngineInstall
 	}
@@ -115,7 +116,7 @@ func (a *mongoServiceAuthority) BeforeServiceCreate(ctx context.Context, service
 			return errEngineInstall
 		}
 	}
-	a.createTime = time.Now().UTC()
+	a.createTime = walltime.Now()
 	intent := struct {
 		Schema        string    `json:"schema"`
 		ClaimSHA256   string    `json:"claimSHA256"`
@@ -131,7 +132,7 @@ func (a *mongoServiceAuthority) BeforeServiceCreate(ctx context.Context, service
 	return nil
 }
 func (a *mongoServiceAuthority) RecordServiceCreated(ctx context.Context, r hostdocker.ServiceCreationReceipt) error {
-	if a == nil || a.claim == nil || a.daemon == "" || a.creation != nil || r.Schema != "HostMongoServiceCreationV1" || r.DaemonID != a.daemon || r.ServiceSHA256 != a.service.SHA256() || r.Name != a.service.Name() || !validImageDigest("sha256:"+r.ContainerID) || r.Warnings < -1 || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(a.createTime) || r.ObservedAt.After(time.Now().UTC()) {
+	if a == nil || a.claim == nil || a.daemon == "" || a.creation != nil || r.Schema != "HostMongoServiceCreationV1" || r.DaemonID != a.daemon || r.ServiceSHA256 != a.service.SHA256() || r.Name != a.service.Name() || !validImageDigest("sha256:"+r.ContainerID) || r.Warnings < -1 || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(a.createTime) || r.ObservedAt.After(walltime.Now()) {
 		return errEngineInstall
 	}
 	c := a.claim
@@ -166,7 +167,7 @@ func (a *mongoServiceAuthority) BeforeServiceStart(ctx context.Context, r hostdo
 	if verifyEngineRecord(c.root, "mongo.service.create.result.json", a.createRecord, a.createIdentity) != nil {
 		return errEngineInstall
 	}
-	a.startTime = time.Now().UTC()
+	a.startTime = walltime.Now()
 	intent := struct {
 		Schema            string                            `json:"schema"`
 		ClaimSHA256       string                            `json:"claimSHA256"`
@@ -181,7 +182,7 @@ func (a *mongoServiceAuthority) BeforeServiceStart(ctx context.Context, r hostdo
 	return nil
 }
 func (a *mongoServiceAuthority) RecordServiceStarted(ctx context.Context, r hostdocker.ServiceStartReceipt) error {
-	if a == nil || a.claim == nil || a.creation == nil || a.startTime.IsZero() || a.started != nil || r.Schema != "HostMongoServiceStartV1" || r.Creation != *a.creation || !r.ProviderAcknowledged || a.providerCreatedAt.IsZero() || r.ProviderCreatedAt != a.providerCreatedAt || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(a.startTime) || r.ObservedAt.After(time.Now().UTC()) {
+	if a == nil || a.claim == nil || a.creation == nil || a.startTime.IsZero() || a.started != nil || r.Schema != "HostMongoServiceStartV1" || r.Creation != *a.creation || !r.ProviderAcknowledged || a.providerCreatedAt.IsZero() || r.ProviderCreatedAt != a.providerCreatedAt || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(a.startTime) || r.ObservedAt.After(walltime.Now()) {
 		return errEngineInstall
 	}
 	c := a.claim

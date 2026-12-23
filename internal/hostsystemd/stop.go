@@ -12,6 +12,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // StopAuthority supplies a fresh, exclusive maintenance decision and durable
@@ -136,7 +137,7 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 		if obj.CallWithContext(ctx, manager+".StopUnit", dbus.FlagNoAutoStart, unit, "fail").Store(&job) != nil || jobID(job) == 0 || c.state.untrusted.Load() {
 			return nil, errManager
 		}
-		receipt := StopReceipt{Schema: "HostUnitStopV1", EngineSHA256: e.files.SHA256(), Manager: owner, Unit: unit, OriginalPID: original.pid, OriginalInvocation: original.invocation, JobPath: string(job), JobID: jobID(job), ObservedAt: time.Now().UTC()}
+		receipt := StopReceipt{Schema: "HostUnitStopV1", EngineSHA256: e.files.SHA256(), Manager: owner, Unit: unit, OriginalPID: original.pid, OriginalInvocation: original.invocation, JobPath: string(job), JobID: jobID(job), ObservedAt: walltime.Now()}
 		if callAuthority(func() error { return recordStop(ctx, authority, receipt, false) }) != nil {
 			return nil, errManager
 		}
@@ -145,7 +146,7 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 			return nil, errManager
 		}
 		receipt.Result = event.result
-		receipt.ObservedAt = time.Now().UTC()
+		receipt.ObservedAt = walltime.Now()
 		receipt.StoppedVerified = event.result == "done" && e.checkStopState(ctx, append(slices.Clone(completed), receipt)) == nil
 		if callAuthority(func() error { return recordStop(ctx, authority, receipt, true) }) != nil || !receipt.StoppedVerified {
 			return nil, errManager

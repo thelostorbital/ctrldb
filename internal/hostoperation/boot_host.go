@@ -18,6 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // BootHostObservation reports read-only prerequisite checks, never permission
@@ -137,7 +138,7 @@ func (c *bootHostCustody) recheck(ctx context.Context) error {
 		c.mu.Unlock()
 		return errBootAuthorization
 	}
-	reuse := c.observation.reusable(time.Now().UTC())
+	reuse := c.observation.reusable(walltime.Now())
 	c.mu.Unlock()
 	if reuse {
 		return nil
@@ -152,7 +153,7 @@ func (s *SignedBootAuthorization) retainHost(ctx context.Context, root *os.Root,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	started := time.Now().UTC()
+	started := walltime.Now()
 	verified, err := VerifyBootAuthorization(s.key, s.document, s.signature, started)
 	if err != nil {
 		return fail()
@@ -207,7 +208,7 @@ func (s *SignedBootAuthorization) retainHost(ctx context.Context, root *os.Root,
 	if err != nil {
 		return fail()
 	}
-	certificate, expires, err := inspectBootTLS(ctx, root, c, time.Now().UTC())
+	certificate, expires, err := inspectBootTLS(ctx, root, c, walltime.Now())
 	if err != nil || installed.Revalidate(ctx) != nil || volume.Revalidate(ctx) != nil || configuration.revalidate(ctx) != nil {
 		return fail()
 	}
@@ -215,7 +216,7 @@ func (s *SignedBootAuthorization) retainHost(ctx context.Context, root *os.Root,
 	if err != nil || current.Digest() != bundle.Digest() || current.Version() != version || verifyMongoNetwork(ctx, metadata, request, address) != nil || volume.Revalidate(ctx) != nil || installed.Revalidate(ctx) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	until := resources.ValidUntil
 	if expires.Before(until) {
 		until = expires

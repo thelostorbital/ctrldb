@@ -10,6 +10,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // StartedPBM proves only the original agent process/configuration. Heartbeat,
@@ -40,7 +41,7 @@ func (s *StartedPBM) revalidateWithStage(ctx context.Context) (stage string, err
 			}
 		}
 	}()
-	if s == nil || ctx == nil || s.inputs == nil || s.authority == nil || s.inputs.Verify(ctx, time.Now().UTC()) != nil {
+	if s == nil || ctx == nil || s.inputs == nil || s.authority == nil || s.inputs.Verify(ctx, walltime.Now()) != nil {
 		return stage, errPBMInputs
 	}
 	stage = "inspection"
@@ -90,7 +91,7 @@ func (j *EngineJob) StartPBM(ctx context.Context, inputs *StagedPBMInputs) (*Sta
 	if err != nil {
 		return nil, errEngineInstall
 	}
-	service, err := hostdocker.RenderPBMService(hostdocker.PBMServiceRequest{Layout: layout, ClaimSHA256: c.Digest(), BundleSHA256: c.record.Request.BundleSHA256, OperationID: c.record.Request.OperationID, ExpiresAt: c.record.Request.ExpiresAt}, time.Now().UTC())
+	service, err := hostdocker.RenderPBMService(hostdocker.PBMServiceRequest{Layout: layout, ClaimSHA256: c.Digest(), BundleSHA256: c.record.Request.BundleSHA256, OperationID: c.record.Request.OperationID, ExpiresAt: c.record.Request.ExpiresAt}, walltime.Now())
 	if err != nil {
 		return nil, errEngineInstall
 	}
@@ -185,7 +186,7 @@ func (a *pbmServiceAuthority) withCurrentStage(ctx context.Context, fn func(*Cla
 		return stage, errEngineInstall
 	}
 	stage = "inputs"
-	if a.inputs.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+	if a.inputs.verifyLocked(ctx, walltime.Now(), true) != nil {
 		return stage, errEngineInstall
 	}
 	stage = "evidence"
@@ -213,7 +214,7 @@ func (a *pbmServiceAuthority) BeforePBMCreate(ctx context.Context, service hostd
 		return errEngineInstall
 	}
 	return a.withCurrent(ctx, func(c *Claim) error {
-		a.createTime = time.Now().UTC()
+		a.createTime = walltime.Now()
 		record := struct {
 			Schema        string    `json:"schema"`
 			ClaimSHA256   string    `json:"claimSHA256"`
@@ -256,7 +257,7 @@ func (a *pbmServiceAuthority) BeforePBMStart(ctx context.Context, r hostdocker.S
 		if verifyEngineRecord(c.root, e.name, e.data, e.identity) != nil {
 			return errEngineInstall
 		}
-		a.startTime = time.Now().UTC()
+		a.startTime = walltime.Now()
 		record := struct {
 			Schema            string                            `json:"schema"`
 			ClaimSHA256       string                            `json:"claimSHA256"`
@@ -340,5 +341,5 @@ func pbmWrite(c *Claim, name string, value any) (jobEvidence, error) {
 	return jobEvidence{name, data, identity}, err
 }
 func pbmObserved(observed, after time.Time) bool {
-	return !after.IsZero() && observed.Location() == time.UTC && !observed.Before(after) && !observed.After(time.Now().UTC())
+	return !after.IsZero() && observed.Location() == time.UTC && !observed.Before(after) && !observed.After(walltime.Now())
 }

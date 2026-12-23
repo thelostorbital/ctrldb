@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Canary ticks are five minutes apart; a restored point must contain one at
@@ -107,7 +108,7 @@ func (s *InitializedHost) RehearseRestore(ctx context.Context, desired host.PBMS
 	authority.store = func(ctx context.Context, name string, value any) error {
 		return authority.writeHost(ctx, s.claim, name, value)
 	}
-	receipt, err := rehearseRestore(ctx, authority, reader, time.Now)
+	receipt, err := rehearseRestore(ctx, authority, reader, walltime.Now)
 	if err == nil && permit.permit.Kind == "restore-base" {
 		s.restoreBase = authority.records["restore.base.result.json"].data
 	}
@@ -286,7 +287,7 @@ type hostRestoreAuthority struct {
 }
 
 func (a *hostRestoreAuthority) check(ctx context.Context) error {
-	if a == nil || a.permit == nil || a.verify == nil || ctx == nil || ctx.Err() != nil || !validRestorePermit(a.permit.permit, time.Now().UTC()) {
+	if a == nil || a.permit == nil || a.verify == nil || ctx == nil || ctx.Err() != nil || !validRestorePermit(a.permit.permit, walltime.Now()) {
 		return errInitialization
 	}
 	return a.verify(ctx)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Indexed coverage is not stored-byte proof. The controller must independently
@@ -136,12 +137,12 @@ func (s *maintenanceResumeSession) readRecoveredHealth(ctx context.Context) (mai
 		},
 		func(ctx context.Context, id hostmongo.Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration) (hostmongo.PBMStorageSnapshot, error) {
 			value, err := hostmongo.ObservePBMStorage(ctx, id, ca, password, desired)
-			if err != nil || !matchesResumedStorage(outcome.State.Storage, value, time.Now().UTC()) {
+			if err != nil || !matchesResumedStorage(outcome.State.Storage, value, walltime.Now()) {
 				return hostmongo.PBMStorageSnapshot{}, ErrMaintenanceRequest
 			}
 			storage = value
 			return value, nil
-		}, time.Now)
+		}, walltime.Now)
 	if err != nil || !health.PrimaryAvailable || !health.PBMAgentAvailable || !health.PBMStorageReachable || !health.PBMStorageConfigured {
 		return fail()
 	}
@@ -157,18 +158,18 @@ func (s *maintenanceResumeSession) readRecoveredHealth(ctx context.Context) (mai
 	bridge, err := hostmongo.ObservePBMPITRBridge(ctx, d.id, d.ca, d.password, d.desired,
 		hostmongo.BackupIdentity{Name: original.Completed.Name, OperationID: original.Completed.OperationID})
 	if err != nil || !sameResumeBridge(original.Bridge, bridge) ||
-		bridge.ObservedAt.Before(window.ObservedAt) || !bridge.MatchesBackup(original.Completed, d.id.ReplicaSet, time.Now().UTC()) {
+		bridge.ObservedAt.Before(window.ObservedAt) || !bridge.MatchesBackup(original.Completed, d.id.ReplicaSet, walltime.Now()) {
 		return fail()
 	}
 	// Reobserve configuration after indexed coverage; concurrent epoch changes
 	// must not hide behind an earlier healthy configuration read.
 	last, err := hostmongo.ObservePBMStorage(ctx, d.id, d.ca, d.password, d.desired)
-	if err != nil || !matchesResumedStorage(storage, last, time.Now().UTC()) ||
+	if err != nil || !matchesResumedStorage(storage, last, walltime.Now()) ||
 		last.ObservedAt.Before(bridge.ObservedAt) || !timestampAtLeast(last.ClusterTime, window.ClusterTime) ||
 		d.recheck(ctx) != nil || s.checkResumedServices(ctx) != nil || s.native.revalidate(ctx) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	pending, err := recoveredWindowState(original, outcome.State.Storage.Epoch, window, d.id.ReplicaSet, now)
 	if err != nil || !databaseHealthFresh(primaryAt, now) || !databaseHealthFresh(agentAt, now) ||
 		!databaseHealthFresh(health.ObservedAt, now) || !matchesResumedStorage(outcome.State.Storage, last, now) {

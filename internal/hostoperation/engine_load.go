@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type engineLoadResult struct {
@@ -65,7 +66,7 @@ func (s *InstalledEngine) LoadDefinitions(ctx context.Context, namespace hostsys
 	if runtimeFiles.SHA256() != s.state.staged.files.RuntimeSHA256() {
 		return nil, errEngineInstall
 	}
-	authority, err := s.authorizeLoad(ctx, time.Now().UTC())
+	authority, err := s.authorizeLoad(ctx, walltime.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func (s *InstalledEngine) LoadDefinitions(ctx context.Context, namespace hostsys
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.active != "" || s.state.verifyLocked(ctx, time.Now().UTC()) != nil {
+	if c.active != "" || s.state.verifyLocked(ctx, walltime.Now()) != nil {
 		loaded.Close()
 		return nil, errEngineInstall
 	}
@@ -129,7 +130,7 @@ func (a *engineLoadAuthority) BeforeLoad(ctx context.Context, digest, manager st
 	c := s.staged.inputs.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if s.verifyLocked(ctx, now) != nil || c.active != "" || digest != s.staged.files.SHA256() || len(manager) > 128 || !managerIdentity.MatchString(manager) {
 		return errEngineInstall
 	}
@@ -209,7 +210,7 @@ func (a *engineLoadAuthority) Revalidate(ctx context.Context) error {
 	c := s.staged.inputs.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.active != "" || s.verifyLocked(ctx, time.Now().UTC()) != nil {
+	if c.active != "" || s.verifyLocked(ctx, walltime.Now()) != nil {
 		return errEngineInstall
 	}
 	return nil

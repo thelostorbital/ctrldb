@@ -316,20 +316,23 @@ func TestMaintenanceServiceStoppedOutcomeRequiresExactAcknowledgement(t *testing
 // both stopped services used the permit to signal, which had expired.
 func TestMaintenanceStoppedServiceEvidenceOutlivesTheSignalPermit(t *testing.T) {
 	s, _, _, _ := serviceStopJournalFixture(t)
-	intent, _, _ := writeServiceStopFixture(t, s, 0, 2)
-	a := &maintenanceServiceStopAuthority{session: s, index: 0, until: time.Now().UTC().Add(-time.Second), intent: &intent.Intent}
-	if a.stoppedEvidence(context.Background(), intent.Intent) == nil {
+	intent, signal, _ := writeServiceStopFixture(t, s, 0, 2)
+	a := &maintenanceServiceStopAuthority{session: s, index: 0, until: intent.RecordedAt, intent: &intent.Intent}
+	if a.stoppedEvidence(context.Background(), intent.Intent, signal.RecordedAt) == nil {
 		t.Fatal("stop evidence accepted before a durable clean exit")
 	}
 	s, _, _, _ = serviceStopJournalFixture(t)
-	intent, _, _ = writeServiceStopFixture(t, s, 0, 3)
+	intent, _, stopped := writeServiceStopFixture(t, s, 0, 3)
 	a.session, a.intent = s, &intent.Intent
-	if err := a.stoppedEvidence(context.Background(), intent.Intent); err != nil {
+	if err := a.stoppedEvidence(context.Background(), intent.Intent, stopped.RecordedAt); err != nil {
 		t.Fatal("durable clean exit refused after the permit expired", err)
 	}
 	other := intent.Intent
 	other.Running.PID++
-	if a.stoppedEvidence(context.Background(), other) == nil {
+	if a.stoppedEvidence(context.Background(), intent.Intent, s.request.request.ValidUntil) == nil {
+		t.Fatal("clean exit accepted without a live request")
+	}
+	if a.stoppedEvidence(context.Background(), other, stopped.RecordedAt) == nil {
 		t.Fatal("another incarnation's clean exit accepted")
 	}
 	if a.RevalidateServiceStopped(context.Background(), intent.Intent) == nil {

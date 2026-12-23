@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // FreshEngine is a read-only observation, not permission to create a workload.
@@ -64,7 +65,7 @@ func (c *Client) VerifyFresh(ctx context.Context, files host.EngineFiles) (Fresh
 		return FreshEngine{}, errEngine
 	}
 	good = true
-	return FreshEngine{"HostFreshEngineV1", c.daemonID, files.SHA256(), c.PeerPID(), time.Now().UTC()}, nil
+	return FreshEngine{"HostFreshEngineV1", c.daemonID, files.SHA256(), c.PeerPID(), walltime.Now()}, nil
 }
 
 // VerifyConfiguration rechecks settings on the pinned connection after images

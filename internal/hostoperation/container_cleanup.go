@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"time"
 )
 
@@ -26,7 +27,7 @@ func (a *creationAuthority) BeforeCleanup(ctx context.Context, receipt hostdocke
 	c := a.staged.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if a.staged.verifyLocked(ctx, now) != nil || a.staged.bindJob(a.attempt, a.job) != nil {
 		return errors.New("job cleanup ownership changed")
 	}
@@ -46,7 +47,7 @@ func (a *creationAuthority) BeforeCleanup(ctx context.Context, receipt hostdocke
 		Completion   hostdocker.CompletionReceipt `json:"completion"`
 		AuthorizedAt time.Time                    `json:"authorizedAt"`
 	}{"HostContainerCleanupIntentV1", c.Digest(), receipt, now}
-	if writeStageRecord(c.root, a.cleanupRecordName("cleanup.intent"), intent) != nil || c.check(ctx, time.Now().UTC()) != nil {
+	if writeStageRecord(c.root, a.cleanupRecordName("cleanup.intent"), intent) != nil || c.check(ctx, walltime.Now()) != nil {
 		return errors.New("cleanup intent not durable or ownership lost")
 	}
 	a.cleanupIntent = true

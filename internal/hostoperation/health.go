@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errDatabaseHealth = errors.New("enrolled database health prerequisites unverified")
@@ -96,7 +97,7 @@ func openEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte,
 	if err != nil {
 		return nil, errDatabaseHealth
 	}
-	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || proof.SHA256() != before.AuthorizationSHA256 {
 		return nil, errDatabaseHealth
 	}
@@ -183,12 +184,12 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 	if (protection || canary) && currentBootAuthorized(root, d.activation, d.proof) != nil {
 		return fail()
 	}
-	result, err := readConfiguredDatabaseHealth(ctx, d.id, d.ca, d.password, d.desired, hostmongo.ObservePrimary, hostmongo.ObservePBM, hostmongo.ObservePBMStorage, time.Now)
+	result, err := readConfiguredDatabaseHealth(ctx, d.id, d.ca, d.password, d.desired, hostmongo.ObservePrimary, hostmongo.ObservePBM, hostmongo.ObservePBMStorage, walltime.Now)
 	if err != nil {
 		return fail()
 	}
 	observation := MonitoringObservation{Resources: d.proof.Configuration().Resources, PITREnabled: d.pitrEnabled, PITRSpan: d.pitrSpan, ActivatedAt: d.proof.grant.IssuedAt}
-	if run, err := latestBackupRun(root, time.Now().UTC()); err == nil {
+	if run, err := latestBackupRun(root, walltime.Now()); err == nil {
 		observation.BackupRunAt, observation.RunKnown = run, true
 	}
 	if usage, err := observeResourceUsage("/", d.proof.Configuration().DataMount, readProcMeminfo); err == nil {
@@ -209,7 +210,7 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 		}
 	}
 	after, err := d.after(ctx)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || ctx.Err() != nil || ((protection || canary) && currentBootAuthorized(root, d.activation, d.proof) != nil) {
 		return fail()
 	}
@@ -321,7 +322,7 @@ func readDatabaseHealth(ctx context.Context, id hostmongo.Identity, ca []byte, p
 		return DatabaseHealthObservation{}, errDatabaseHealth
 	}
 	second, pbmErr := pbm(ctx, id, ca, password)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx.Err() != nil {
 		return DatabaseHealthObservation{}, errDatabaseHealth
 	}

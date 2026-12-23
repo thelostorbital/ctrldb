@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -69,10 +70,10 @@ type ApplicationRotationPrepareAuthority interface {
 // locked standby slot. It uses the enrolled PBM credential over loopback TLS,
 // performs one majority updateUser, and never changes the old active slot.
 func PrepareApplicationRotation(ctx context.Context, id Identity, ca []byte, password host.Secret, desired ApplicationRotationPreparation, replacement host.Secret, authority ApplicationRotationPrepareAuthority) (result ApplicationRotationPrepared, err error) {
-	if ctx == nil || ctx.Err() != nil || authority == nil || !desired.valid(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || authority == nil || !desired.valid(walltime.Now()) {
 		return result, errApplicationAccess
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return result, errApplicationAccess
 	}
@@ -134,7 +135,7 @@ func prepareApplicationRotation(ctx context.Context, admin *mongo.Database, id I
 	fail := func() (ApplicationRotationPrepared, error) {
 		return ApplicationRotationPrepared{}, errApplicationAccess
 	}
-	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(walltime.Now()) {
 		return fail()
 	}
 	desired.Users = slices.Clone(desired.Users)
@@ -162,7 +163,7 @@ func prepareApplicationRotation(ctx context.Context, admin *mongo.Database, id I
 	if err != nil {
 		return fail()
 	}
-	intent := ApplicationRotationPrepareIntent{desired.OperationID, hex.EncodeToString(configSHA[:]), id.ReplicaSet, id.MemberDNS, active, standby, hex.EncodeToString(credentialSHA[:]), time.Now().UTC(), boundary}
+	intent := ApplicationRotationPrepareIntent{desired.OperationID, hex.EncodeToString(configSHA[:]), id.ReplicaSet, id.MemberDNS, active, standby, hex.EncodeToString(credentialSHA[:]), walltime.Now(), boundary}
 	if authority.BeforeApplicationRotationPrepare(ctx, intent) != nil || ctx.Err() != nil {
 		return fail()
 	}
@@ -176,7 +177,7 @@ func prepareApplicationRotation(ctx context.Context, admin *mongo.Database, id I
 	// The inventory is refreshed after durable admission. It complements the
 	// retained administrative exclusion; it cannot lock out a trusted host root.
 	afterBoundary, err := observeApplicationAdministrativeBoundary(ctx, admin, id, desired.Active.OperationID, desired.Users)
-	if err != nil || afterBoundary.InventorySHA256 != boundary.InventorySHA256 || authority.RevalidateApplicationRotationPrepare(ctx, intent) != nil || ctx.Err() != nil || !time.Now().UTC().Before(boundary.ValidUntil) {
+	if err != nil || afterBoundary.InventorySHA256 != boundary.InventorySHA256 || authority.RevalidateApplicationRotationPrepare(ctx, intent) != nil || ctx.Err() != nil || !walltime.Now().Before(boundary.ValidUntil) {
 		return fail()
 	}
 	roles := bson.A{}
@@ -215,7 +216,7 @@ func observeRotationPreparation(ctx context.Context, admin *mongo.Database, id I
 	fail := func() (ApplicationUserState, ApplicationUserState, error) {
 		return ApplicationUserState{}, ApplicationUserState{}, errApplicationAccess
 	}
-	if ctx.Err() != nil || !desired.valid(time.Now().UTC()) {
+	if ctx.Err() != nil || !desired.valid(walltime.Now()) {
 		return fail()
 	}
 	active, err := observeApplicationUser(ctx, admin, desired.Active)

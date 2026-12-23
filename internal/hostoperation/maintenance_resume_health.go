@@ -8,6 +8,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // This is paused recovery metadata and database health, not proof of stored
@@ -140,7 +141,7 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 	// Bracket the primary/agent reads with the exact original paused document,
 	// empty PBM worker locks and unchanged finalized recovery index.
 	first, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, original.Observation.Paused, original.Backup)
-	if err != nil || !samePausedRecovery(original, first, d.id.ReplicaSet, time.Now().UTC()) {
+	if err != nil || !samePausedRecovery(original, first, d.id.ReplicaSet, walltime.Now()) {
 		return fail()
 	}
 	var primaryAt, agentAt time.Time
@@ -159,7 +160,7 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 		return fail()
 	}
 	last, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, first.Paused, original.Backup)
-	if err != nil || !samePausedRecovery(original, last, d.id.ReplicaSet, time.Now().UTC()) ||
+	if err != nil || !samePausedRecovery(original, last, d.id.ReplicaSet, walltime.Now()) ||
 		last.ObservedAt.Before(health.ObservedAt) || health.ObservedAt.Before(first.ObservedAt) {
 		return fail()
 	}
@@ -169,7 +170,7 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 	if err != nil || s.history.stopped.bridgeFile == nil ||
 		!decodeAutomationRecord(s.history.stopped.bridgeFile.data, &priorBridge) ||
 		!sameResumeBridge(priorBridge.Input.Bridge, bridge) ||
-		!s.history.stopped.validBridgeInput(input, original, time.Now().UTC()) ||
+		!s.history.stopped.validBridgeInput(input, original, walltime.Now()) ||
 		d.recheck(ctx) != nil || s.checkResumedServices(ctx) != nil {
 		return fail()
 	}
@@ -179,7 +180,7 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 	s.native.mu.Lock()
 	after := s.native.observation
 	s.native.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if !databaseHealthFresh(first.ObservedAt, now) || !databaseHealthFresh(primaryAt, now) || !databaseHealthFresh(agentAt, now) ||
 		!databaseHealthFresh(health.ObservedAt, now) ||
 		!samePausedRecovery(original, last, d.id.ReplicaSet, now) {

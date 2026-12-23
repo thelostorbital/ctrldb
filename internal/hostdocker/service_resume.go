@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ServiceResumeIntent binds fresh maintenance authority to an original clean
@@ -93,7 +95,7 @@ func validResumeStop(s ServiceStoppedReceipt, name, kind, daemon string, now tim
 }
 
 func (c *Client) prepareServiceResume(ctx context.Context, body []byte, name, entrypoint, kind string, stopped ServiceStoppedReceipt, until time.Time, authority ServiceResumeAuthority) (ServiceResume, error) {
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx == nil || ctx.Err() != nil || c == nil || c.done == nil || c.PeerPID() <= 1 || c.gateway != nil || c.gatewayBound == nil || c.serviceAttempted == nil || c.pullAttempted == nil || authority == nil || len(body) == 0 || !validResumeStop(stopped, name, kind, c.daemonID, now) || until.Location() != time.UTC || until.Nanosecond() != 0 || !until.After(now) || until.Sub(now) > 5*time.Minute {
 		return ServiceResume{}, errEngine
 	}
@@ -150,7 +152,7 @@ func (s ServiceResume) Start(ctx context.Context) (result ServiceResumeReceipt, 
 	if state.inspectStopped(ctx) != nil {
 		return result, errEngine
 	}
-	intent := ServiceResumeIntent{"HostServiceResumeIntentV1", state.stopped, state.client.PeerPID(), time.Now().UTC(), state.until}
+	intent := ServiceResumeIntent{"HostServiceResumeIntentV1", state.stopped, state.client.PeerPID(), walltime.Now(), state.until}
 	_, err = state.client.exchange(ctx, http.MethodPost, api+"/containers/"+intent.Stopped.Signal.Intent.Running.Creation.ContainerID+"/start", nil, http.StatusNoContent, func(ctx context.Context) error {
 		if state.authority.BeforeServiceResume(ctx, intent) != nil || ctx.Err() != nil {
 			return errEngine
@@ -160,7 +162,7 @@ func (s ServiceResume) Start(ctx context.Context) (result ServiceResumeReceipt, 
 	if err != nil {
 		return ServiceResumeReceipt{}, errEngine
 	}
-	receipt := ServiceResumeReceipt{"HostServiceResumeV1", intent, time.Now().UTC()}
+	receipt := ServiceResumeReceipt{"HostServiceResumeV1", intent, walltime.Now()}
 	recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer stop()
 	if state.authority.RecordServiceResume(recordCtx, receipt) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
@@ -202,7 +204,7 @@ func (s ServiceResume) InspectRunning(ctx context.Context) (result ServiceResume
 	if err != nil {
 		return result, errEngine
 	}
-	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, time.Now().UTC())
+	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, walltime.Now())
 	if err != nil || !current.ProviderStartedAt.After(state.stopped.ProviderFinishedAt) || current.ProviderStartedAt.Before(i.ObservedAt) || current.ProviderStartedAt.After(state.acknowledged.AcknowledgedAt) || state.authority.RevalidateServiceResume(ctx, i) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
 		return ServiceResumedReceipt{}, errEngine
 	}
@@ -241,7 +243,7 @@ func (s ServiceResume) RecheckRunning(ctx context.Context) (err error) {
 	if err != nil {
 		return errEngine
 	}
-	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, time.Now().UTC())
+	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, walltime.Now())
 	if err != nil || current.PID != r.PID || !current.ProviderStartedAt.Equal(r.ProviderStartedAt) ||
 		state.authority.RevalidateServiceResume(ctx, state.acknowledged.Intent) != nil ||
 		ctx.Err() != nil || !time.Now().Before(state.until) {

@@ -20,6 +20,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const engineStartStep = "engine-start"
@@ -81,7 +82,7 @@ func (s *InstalledEngine) StartServices(ctx context.Context, loaded *hostsystemd
 	defer a.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(a.completed) != 2 || !slices.Equal(a.completed, running.Receipts()) || c.active != engineStartStep || s.state.verifyDirectoriesLocked(ctx, time.Now().UTC(), false) != nil {
+	if len(a.completed) != 2 || !slices.Equal(a.completed, running.Receipts()) || c.active != engineStartStep || s.state.verifyDirectoriesLocked(ctx, walltime.Now(), false) != nil {
 		return nil, errEngineInstall
 	}
 	result := struct {
@@ -116,7 +117,7 @@ func (s *InstalledEngine) authorizeStart(ctx context.Context, loaded *hostsystem
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	state := s.state
-	if state.startAttempted || c.active != "" || state.loaded != loaded || state.loadResult == nil || state.loadResult.Volume != volume || state.loadResult.RuntimeSHA256 != runtimeDigest || runtimeDigest != state.staged.files.RuntimeSHA256() || state.verifyLocked(ctx, time.Now().UTC()) != nil || state.verifyLoadResult() != nil {
+	if state.startAttempted || c.active != "" || state.loaded != loaded || state.loadResult == nil || state.loadResult.Volume != volume || state.loadResult.RuntimeSHA256 != runtimeDigest || runtimeDigest != state.staged.files.RuntimeSHA256() || state.verifyLocked(ctx, walltime.Now()) != nil || state.verifyLoadResult() != nil {
 		return nil, errEngineInstall
 	}
 	state.startAttempted = true
@@ -157,7 +158,7 @@ func (s *engineInstallation) verifyLoadResult() error {
 func (a *engineStartAuthority) check(ctx context.Context) error {
 	s := a.installed.state
 	c := s.staged.inputs.claim
-	if c.active != engineStartStep || s.verifyDirectoriesLocked(ctx, time.Now().UTC(), a.pending == "" && len(a.completed) == 0) != nil || s.verifyLoadResult() != nil {
+	if c.active != engineStartStep || s.verifyDirectoriesLocked(ctx, walltime.Now(), a.pending == "" && len(a.completed) == 0) != nil || s.verifyLoadResult() != nil {
 		return errEngineInstall
 	}
 	return nil
@@ -196,7 +197,7 @@ func (a *engineStartAuthority) BeforeStart(ctx context.Context, digest, manager 
 			return errEngineInstall
 		}
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	intent := struct {
 		Schema       string    `json:"schema"`
 		ClaimSHA256  string    `json:"claimSHA256"`
@@ -234,7 +235,7 @@ func (a *engineStartAuthority) BeforeUnit(ctx context.Context, unit string) erro
 		Unit        string    `json:"unit"`
 		Manager     string    `json:"manager"`
 		CreatedAt   time.Time `json:"createdAt"`
-	}{"HostEngineUnitStartIntentV1", c.Digest(), unit, a.manager, time.Now().UTC()}
+	}{"HostEngineUnitStartIntentV1", c.Digest(), unit, a.manager, walltime.Now()}
 	if writeStageRecord(c.root, "engine.start."+unit+".intent.json", intent) != nil {
 		return errEngineInstall
 	}
@@ -271,7 +272,7 @@ func (a *engineStartAuthority) record(ctx context.Context, r hostsystemd.StartRe
 	c := s.staged.inputs.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if a.manager == "" || a.pending == "" || r.Unit != a.pending || r.Schema != "HostUnitStartV1" || r.EngineSHA256 != s.staged.files.SHA256() || r.Manager != a.manager || r.JobID == 0 || r.JobPath != "/org/freedesktop/systemd1/job/"+strconv.FormatUint(uint64(r.JobID), 10) || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(a.started) || r.ObservedAt.After(time.Now().UTC()) || c.checkOwnership(ctx) != nil {
+	if a.manager == "" || a.pending == "" || r.Unit != a.pending || r.Schema != "HostUnitStartV1" || r.EngineSHA256 != s.staged.files.SHA256() || r.Manager != a.manager || r.JobID == 0 || r.JobPath != "/org/freedesktop/systemd1/job/"+strconv.FormatUint(uint64(r.JobID), 10) || r.ObservedAt.Location() != time.UTC || r.ObservedAt.Before(a.started) || r.ObservedAt.After(walltime.Now()) || c.checkOwnership(ctx) != nil {
 		return errEngineInstall
 	}
 	suffix := "queued"

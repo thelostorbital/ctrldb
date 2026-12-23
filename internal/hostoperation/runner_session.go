@@ -20,6 +20,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // RunnerSession joins the original enrollment, listener and systemd invocation.
@@ -67,7 +68,7 @@ func StartEnrolledRunner(ctx context.Context, root *os.Root, releaseKey []byte, 
 	if err != nil {
 		return nil, errControllerChannel
 	}
-	input, err := ParseRunnerInput(raw, time.Now().UTC())
+	input, err := ParseRunnerInput(raw, walltime.Now())
 	if err != nil || root.Name() != input.StackDirectory() {
 		return nil, errControllerChannel
 	}
@@ -87,7 +88,7 @@ func StartEnrolledRunner(ctx context.Context, root *os.Root, releaseKey []byte, 
 		return nil, errControllerChannel
 	}
 	session.manager = manager
-	spec, err := hostsystemd.NewRunnerSpec(input.StackDirectory(), input.BundleSHA256(), pin, input.input.Request.OperationID, input.input.Request.ExpiresAt, time.Now().UTC())
+	spec, err := hostsystemd.NewRunnerSpec(input.StackDirectory(), input.BundleSHA256(), pin, input.input.Request.OperationID, input.input.Request.ExpiresAt, walltime.Now())
 	if err != nil {
 		return nil, errControllerChannel
 	}
@@ -158,7 +159,7 @@ func (a *runnerStartAuthority) Revalidate(ctx context.Context) error {
 		return errControllerChannel
 	}
 	result, err := readEnrollmentFile(root, "controller-enrollment.result.json", 4096)
-	if err != nil || a.input.VerifyEnrollment(intent, result, a.pin, time.Now().UTC()) != nil {
+	if err != nil || a.input.VerifyEnrollment(intent, result, a.pin, walltime.Now()) != nil {
 		return errControllerChannel
 	}
 	bundle, err := hostinstall.Inspect(ctx, root, a.releaseKey)
@@ -210,7 +211,7 @@ func (a *runnerStartAuthority) BeforeRunner(ctx context.Context, digest, manager
 			return errControllerChannel
 		}
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	intent := struct {
 		Schema       string    `json:"schema"`
 		OperationID  string    `json:"operationId"`
@@ -228,7 +229,7 @@ func (a *runnerStartAuthority) BeforeRunner(ctx context.Context, digest, manager
 	return nil
 }
 func (a *runnerStartAuthority) validReceipt(r hostsystemd.RunnerStartReceipt) bool {
-	return a != nil && a.manager != "" && r.Schema == "HostRunnerStartV1" && r.Manager == a.manager && r.RunnerSHA256 == a.spec.SHA256() && r.Unit == a.spec.Unit() && r.JobID > 0 && r.JobPath == fmtRunnerJob(r.JobID) && !r.ObservedAt.IsZero() && !r.ObservedAt.Before(a.intentAt) && r.ObservedAt.Location() == time.UTC && !r.ObservedAt.After(time.Now().UTC())
+	return a != nil && a.manager != "" && r.Schema == "HostRunnerStartV1" && r.Manager == a.manager && r.RunnerSHA256 == a.spec.SHA256() && r.Unit == a.spec.Unit() && r.JobID > 0 && r.JobPath == fmtRunnerJob(r.JobID) && !r.ObservedAt.IsZero() && !r.ObservedAt.Before(a.intentAt) && r.ObservedAt.Location() == time.UTC && !r.ObservedAt.After(walltime.Now())
 }
 func (a *runnerStartAuthority) RecordRunnerQueued(ctx context.Context, r hostsystemd.RunnerStartReceipt) error {
 	if !a.validReceipt(r) || a.queued != nil || r.Result != "" || r.RunningVerified || r.MainPID != 0 || r.InvocationID != "" {

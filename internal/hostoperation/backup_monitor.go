@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"time"
 )
 
@@ -26,7 +27,7 @@ func (c *ControllerChannel) monitorBackup(s *InitializedHost, desired host.PBMSt
 	defer cancel()
 	return monitorHostBackup(ctx, s, desired, receipt, c.claim.Digest(), c.claim.record.Request.ReplicaSet, c.claim.record.Request.ExpiresAt, 5*time.Second, func(report BackupObservation) error {
 		c.claim.mu.Lock()
-		err := c.claim.check(ctx, time.Now().UTC())
+		err := c.claim.check(ctx, walltime.Now())
 		if err == nil {
 			_, err = pbmWrite(c.claim, fmt.Sprintf("pbm.backup.observation.%04d.json", report.Sequence), report)
 		}
@@ -41,7 +42,7 @@ func (c *ControllerChannel) monitorBackup(s *InitializedHost, desired host.PBMSt
 // Sequential observations only; ownership refreshes use the existing reader
 // goroutine. Any read, persistence or stream error stops without redispatch.
 func monitorHostBackup(ctx context.Context, reader backupObserver, desired host.PBMStorageConfiguration, receipt hostmongo.BackupDispatchReceipt, claim, replica string, deadline time.Time, interval time.Duration, emit func(BackupObservation) error) error {
-	if ctx == nil || ctx.Err() != nil || reader == nil || emit == nil || interval <= 0 || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || !hashPattern.MatchString(claim) || !time.Now().UTC().Before(deadline) {
+	if ctx == nil || ctx.Err() != nil || reader == nil || emit == nil || interval <= 0 || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || !hashPattern.MatchString(claim) || !walltime.Now().Before(deadline) {
 		return errControllerChannel
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
@@ -53,7 +54,7 @@ func monitorHostBackup(ctx context.Context, reader backupObserver, desired host.
 		if err != nil {
 			return errControllerChannel
 		}
-		next, err := state.Next(raw, claim, receipt, desired, replica, deadline, time.Now().UTC())
+		next, err := state.Next(raw, claim, receipt, desired, replica, deadline, walltime.Now())
 		if err != nil || ctx.Err() != nil || emit(report) != nil || ctx.Err() != nil {
 			return errControllerChannel
 		}

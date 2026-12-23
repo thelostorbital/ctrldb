@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // EscrowWriteReceipt contains only provider identities and host-reported hashes.
@@ -52,7 +53,7 @@ func (s *InitializedHost) Escrow(ctx context.Context, desired host.EscrowConfigu
 		return EscrowWriteReceipt{}, errEscrow
 	}
 	s.escrowAttempted = true
-	receipt := EscrowWriteReceipt{Schema: "HostEscrowWriteV1", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Versions: []EscrowVersionWrite{}}
+	receipt := EscrowWriteReceipt{Schema: "HostEscrowWriteV1", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: walltime.Now(), Versions: []EscrowVersionWrite{}}
 	if a.recordIntent(ctx, "host.escrow.protection.json", json.RawMessage(permit.evidence)) != nil || a.recordIntent(ctx, "host.escrow.intent.json", receipt) != nil {
 		return receipt, errEscrow
 	}
@@ -87,14 +88,14 @@ type escrowAuthority struct {
 }
 
 func (a *escrowAuthority) check(ctx context.Context) error {
-	if !a.current(ctx) || a.state.pbm == nil || a.state.recovery == nil || a.state.pbm.Revalidate(ctx) != nil || a.state.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if !a.current(ctx) || a.state.pbm == nil || a.state.recovery == nil || a.state.pbm.Revalidate(ctx) != nil || a.state.recovery.Verify(ctx, walltime.Now()) != nil {
 		return errEscrow
 	}
 	return a.checkLocal(ctx)
 }
 
 func (a *escrowAuthority) current(ctx context.Context) bool {
-	return a != nil && a.state != nil && a.state.claim != nil && ctx != nil && ctx.Err() == nil && a.permit.matches(a.state.claim, a.desired, time.Now().UTC())
+	return a != nil && a.state != nil && a.state.claim != nil && ctx != nil && ctx.Err() == nil && a.permit.matches(a.state.claim, a.desired, walltime.Now())
 }
 
 // Local custody permits intent recording, not cloud dispatch or a successful
@@ -111,7 +112,7 @@ func (a *escrowAuthority) checkLocal(ctx context.Context) error {
 }
 
 func (a *escrowAuthority) checkLocalLocked(ctx context.Context) error {
-	if !a.current(ctx) || a.state.claim.check(ctx, time.Now().UTC()) != nil || !a.current(ctx) {
+	if !a.current(ctx) || a.state.claim.check(ctx, walltime.Now()) != nil || !a.current(ctx) {
 		return errEscrow
 	}
 	if a.verifyRecordsLocked() != nil || !a.current(ctx) {
@@ -167,7 +168,7 @@ func (a *escrowAuthority) recoveryValue(ctx context.Context, name string) ([]byt
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if a.state.recovery.verifyLocked(ctx, time.Now().UTC()) != nil || a.verifyRecordsLocked() != nil {
+	if a.state.recovery.verifyLocked(ctx, walltime.Now()) != nil || a.verifyRecordsLocked() != nil {
 		return nil, errEscrow
 	}
 	for _, file := range a.state.recovery.files {
@@ -203,7 +204,7 @@ func (a *escrowAuthority) addOne(ctx context.Context, client *http.Client, targe
 	}
 	sum := sha256.Sum256(value)
 	digest := hex.EncodeToString(sum[:])
-	at := time.Now().UTC()
+	at := walltime.Now()
 	intent := struct {
 		Schema      string    `json:"schema"`
 		ClaimSHA256 string    `json:"claimSHA256"`

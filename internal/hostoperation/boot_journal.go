@@ -21,6 +21,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const bootRunsDirectory = "boot-runs"
@@ -138,7 +139,7 @@ func inspectBootRuns(root *os.Root, bootID, authorizationSHA string, files host.
 		if err != nil {
 			return errBootAuthorization
 		}
-		valid := verifyBootHistory(child, entry.Name(), authorizationSHA, files, time.Now().UTC()) == nil
+		valid := verifyBootHistory(child, entry.Name(), authorizationSHA, files, walltime.Now()) == nil
 		closeErr := child.Close()
 		childAfter, afterErr := parent.Lstat(entry.Name())
 		if !valid || closeErr != nil || afterErr != nil || !os.SameFile(childInfo, childAfter) {
@@ -369,7 +370,7 @@ func newBootJournal(ctx context.Context, gate *automationGate, root *os.Root, id
 	if err != nil {
 		return nil, errBootAuthorization
 	}
-	if j.record(ctx, bootStep{Step: "intent", ObservedAt: time.Now().UTC()}) != nil {
+	if j.record(ctx, bootStep{Step: "intent", ObservedAt: walltime.Now()}) != nil {
 		return nil, errBootAuthorization
 	}
 	good = true

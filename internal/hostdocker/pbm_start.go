@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // PBMServiceAuthority must prove completed initialization and original job
@@ -105,7 +107,7 @@ func (g *JobGateway) StartPBM(ctx context.Context, service PBMService, authority
 	if field(obj, "Warnings", &warnings) == nil {
 		count = len(warnings)
 	}
-	creation := ServiceCreationReceipt{"HostPBMServiceCreationV1", g.state.backend.daemonID, id, service.digest, service.name, time.Now().UTC(), count}
+	creation := ServiceCreationReceipt{"HostPBMServiceCreationV1", g.state.backend.daemonID, id, service.digest, service.name, walltime.Now(), count}
 	evidence := &PBMServiceEvidenceError{creation}
 	recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	err = authority.RecordPBMCreated(recordCtx, creation)
@@ -133,7 +135,7 @@ func (g *JobGateway) StartPBM(ctx context.Context, service PBMService, authority
 	if err != nil {
 		return StartedPBMService{}, evidence
 	}
-	started := ServiceStartReceipt{"HostPBMServiceStartV1", creation, inspection.createdAt, time.Now().UTC(), true}
+	started := ServiceStartReceipt{"HostPBMServiceStartV1", creation, inspection.createdAt, walltime.Now(), true}
 	recordCtx, stop = context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	err = authority.RecordPBMStarted(recordCtx, started)
 	stop()
@@ -205,7 +207,7 @@ func (s StartedPBMService) inspectLocked(ctx context.Context) (ServiceRunningRec
 	}
 	created, err := time.Parse(time.RFC3339Nano, raw)
 	start, startErr := time.Parse(time.RFC3339Nano, state.StartedAt)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || startErr != nil || !created.Equal(s.started.ProviderCreatedAt) || start.After(s.started.ObservedAt) || now.Before(s.started.ObservedAt) {
 		return ServiceRunningReceipt{}, errEngine
 	}

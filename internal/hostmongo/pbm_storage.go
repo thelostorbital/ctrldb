@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -41,7 +42,7 @@ func ObservePBMStorage(ctx context.Context, id Identity, ca []byte, password hos
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return snapshot, errStorageObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return snapshot, errStorageObservation
 	}
@@ -63,7 +64,7 @@ func ObservePBMStorage(ctx context.Context, id Identity, ca []byte, password hos
 	if err != nil || verifyHello(first, id) != nil {
 		return snapshot, errStorageObservation
 	}
-	before, err := clusterClock(first, time.Now().UTC())
+	before, err := clusterClock(first, walltime.Now())
 	if err != nil {
 		return snapshot, errStorageObservation
 	}
@@ -83,7 +84,7 @@ func ObservePBMStorage(ctx context.Context, id Identity, ca []byte, password hos
 	if err != nil || ctx.Err() != nil {
 		return snapshot, errStorageObservation
 	}
-	snapshot, err = parsePBMStorage(result, last, id, desired, time.Now().UTC())
+	snapshot, err = parsePBMStorage(result, last, id, desired, walltime.Now())
 	if err != nil || before.after(snapshot.ClusterTime) {
 		return PBMStorageSnapshot{}, errStorageObservation
 	}

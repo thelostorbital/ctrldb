@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceBridgeName = "pitr-bridge.observed.json"
@@ -61,7 +62,7 @@ func (s *maintenanceSession) observePITRBridge(ctx context.Context) (PITRVerific
 		return fail()
 	}
 	bridge, err := hostmongo.ObservePBMPITRBridge(ctx, d.id, d.ca, d.password, d.desired, backup)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	input := PITRVerificationInput{s.backup, bridge, window}
 	if err != nil || !s.validBridgeInput(input, drain, now) || s.revalidate(ctx) != nil || d.recheck(ctx) != nil {
 		return fail()
@@ -72,7 +73,7 @@ func (s *maintenanceSession) observePITRBridge(ctx context.Context) (PITRVerific
 		s.failed = true
 		return PITRVerificationInput{}, ErrMaintenanceRequest
 	}
-	record := maintenanceBridgeRecord{"HostMaintenancePITRBridgeV1", s.intent.OperationID, s.request.SHA256(), drainSHA, input, input.SHA256(), time.Now().UTC()}
+	record := maintenanceBridgeRecord{"HostMaintenancePITRBridgeV1", s.intent.OperationID, s.request.SHA256(), drainSHA, input, input.SHA256(), walltime.Now()}
 	if !s.validBridgeRecord(record, drain) {
 		s.failed = true
 		return PITRVerificationInput{}, ErrMaintenanceRequest
@@ -112,7 +113,7 @@ func (s *maintenanceSession) checkBridgeJournal(dir *os.Root) error {
 func (s *maintenanceSession) validBridgeRecord(record maintenanceBridgeRecord, drain maintenanceDrainRecord) bool {
 	if s == nil || s.drainFile == nil || record.Schema != "HostMaintenancePITRBridgeV1" || record.OperationID != s.intent.OperationID || !s.journalHasRequest(record.RequestSHA256) ||
 		record.DrainSHA256 != maintenanceDigest(s.drainFile.data) || record.InputSHA256 != record.Input.SHA256() || !hashPattern.MatchString(record.InputSHA256) ||
-		record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(drain.RecordedAt) || record.RecordedAt.After(time.Now().UTC()) {
+		record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(drain.RecordedAt) || record.RecordedAt.After(walltime.Now()) {
 		return false
 	}
 	return s.validBridgeInput(record.Input, drain, record.RecordedAt)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // ImageAuthority must revalidate host ownership and persist single-use intent
@@ -116,7 +117,7 @@ func (c *Client) PullImage(ctx context.Context, reference string, authority Imag
 	if err != nil {
 		return ImageReceipt{}, errEngine
 	}
-	receipt := ImageReceipt{"HostImageAvailabilityV1", c.daemonID, reference, digest, time.Now().UTC()}
+	receipt := ImageReceipt{"HostImageAvailabilityV1", c.daemonID, reference, digest, walltime.Now()}
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer recordCancel()
 	if authority.RecordImage(recordCtx, receipt) != nil {

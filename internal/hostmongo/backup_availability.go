@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -18,7 +19,7 @@ func CheckBackupAvailability(ctx context.Context, id Identity, ca []byte, passwo
 	if ctx == nil || ctx.Err() != nil || epoch.Seconds == 0 {
 		return errBackupDispatch
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return errBackupDispatch
 	}
@@ -48,7 +49,7 @@ func checkBackupAvailability(ctx context.Context, id Identity, epoch Timestamp, 
 	if err != nil || verifyHello(hello, id) != nil {
 		return errBackupDispatch
 	}
-	before, err := clusterClock(hello, time.Now().UTC())
+	before, err := clusterClock(hello, walltime.Now())
 	if err != nil || epoch.after(before) {
 		return errBackupDispatch
 	}
@@ -65,7 +66,7 @@ func checkBackupAvailability(ctx context.Context, id Identity, epoch Timestamp, 
 	if err != nil || verifyHello(hello, id) != nil || ctx.Err() != nil {
 		return errBackupDispatch
 	}
-	after, err := clusterClock(hello, time.Now().UTC())
+	after, err := clusterClock(hello, walltime.Now())
 	if err != nil || before.after(after) {
 		return errBackupDispatch
 	}

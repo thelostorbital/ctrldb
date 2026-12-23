@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type maintenanceResumeRefresh struct {
@@ -219,23 +221,23 @@ func (s *maintenanceResumeSession) refreshEnvelope(ctx context.Context, signed [
 		len(s.journal.records) == 0 || len(s.journal.records) >= len(maintenanceResumeSteps) {
 		return fail()
 	}
-	next, err := VerifyMaintenanceEnvelope(s.root, s.pin, signed, time.Now().UTC())
+	next, err := VerifyMaintenanceEnvelope(s.root, s.pin, signed, walltime.Now())
 	previous := s.request
-	if err != nil || !validMaintenanceRefresh(previous, next, time.Now().UTC()) ||
+	if err != nil || !validMaintenanceRefresh(previous, next, walltime.Now()) ||
 		!next.matchesEnrollment(s.native.proof, s.enrollment) {
 		return fail()
 	}
 	// The old cloud generation may already have been renewed. Local custody
 	// stays pinned while the new generation is independently authenticated.
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, next, s.pin, s.metadata, s.api)
-	if err != nil || s.checkLocal(ctx) != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) ||
-		!validMaintenanceRefresh(previous, next, time.Now().UTC()) {
+	if err != nil || s.checkLocal(ctx) != nil || !owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) ||
+		!validMaintenanceRefresh(previous, next, walltime.Now()) {
 		return fail()
 	}
-	if s.journal.recordRefresh(ctx, previous, next, time.Now().UTC()) != nil {
+	if s.journal.recordRefresh(ctx, previous, next, walltime.Now()) != nil {
 		return fail()
 	}
-	if !validMaintenanceRefresh(previous, next, time.Now().UTC()) {
+	if !validMaintenanceRefresh(previous, next, walltime.Now()) {
 		return fail()
 	}
 	s.request = next
@@ -243,7 +245,7 @@ func (s *maintenanceResumeSession) refreshEnvelope(ctx context.Context, signed [
 		return fail()
 	}
 	owner, err = observeEnrolledMaintenanceRequest(ctx, s.root, next, s.pin, s.metadata, s.api)
-	if err != nil || s.checkLocal(ctx) != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) {
+	if err != nil || s.checkLocal(ctx) != nil || !owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) {
 		return fail()
 	}
 	return nil

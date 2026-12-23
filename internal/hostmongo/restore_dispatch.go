@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -119,7 +120,7 @@ func DispatchPBMRestoreCommand(ctx context.Context, id Identity, ca []byte, pass
 	if ctx == nil || ctx.Err() != nil || authority == nil {
 		return receipt, errRestoreDispatch
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return receipt, errRestoreDispatch
 	}
@@ -138,7 +139,7 @@ func DispatchPBMRestoreCommand(ctx context.Context, id Identity, ca []byte, pass
 	}()
 	return dispatchPBMRestoreCommand(ctx, id, r, authority, func(ctx context.Context, command bson.D) (bson.Raw, error) {
 		return pbmCommand(ctx, client.Database("admin"), command)
-	}, time.Now)
+	}, walltime.Now)
 }
 
 func dispatchPBMRestoreCommand(ctx context.Context, id Identity, r RestoreRequest, authority RestoreDispatchAuthority, command func(context.Context, bson.D) (bson.Raw, error), clock func() time.Time) (receipt RestoreDispatchReceipt, err error) {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -33,7 +34,7 @@ func observeApplicationRotationPostWrite(ctx context.Context, admin *mongo.Datab
 	}
 	primary, err := observePrimary(ctx, id, func(ctx context.Context) (bson.Raw, error) {
 		return pbmCommand(ctx, admin, bson.D{{Key: "hello", Value: 1}})
-	}, func() time.Time { return time.Now().UTC() })
+	}, func() time.Time { return walltime.Now() })
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}

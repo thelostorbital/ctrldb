@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // StartAuthority is an additional capability supplied by the SAME authority
@@ -91,7 +93,7 @@ func (j CreatedJob) Start(ctx context.Context) (StartedJob, error) {
 	if err != nil {
 		return StartedJob{}, errors.New("container start outcome unverified; preserve claim and investigate")
 	}
-	receipt := StartReceipt{Schema: "HostContainerStartV1", DaemonID: j.receipt.DaemonID, ContainerID: j.receipt.ContainerID, JobSHA256: j.receipt.JobSHA256, ObservedAt: time.Now().UTC(), ProviderCreatedAt: observation.createdAt, ProviderAcknowledged: true, ProviderQuiescenceVerified: false}
+	receipt := StartReceipt{Schema: "HostContainerStartV1", DaemonID: j.receipt.DaemonID, ContainerID: j.receipt.ContainerID, JobSHA256: j.receipt.JobSHA256, ObservedAt: walltime.Now(), ProviderCreatedAt: observation.createdAt, ProviderAcknowledged: true, ProviderQuiescenceVerified: false}
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer recordCancel()
 	if err := authority.RecordStarted(recordCtx, receipt); err != nil {

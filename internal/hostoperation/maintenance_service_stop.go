@@ -10,6 +10,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type MaintenanceServicesStopped struct {
@@ -99,7 +100,7 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		return fail()
 	}
 	s.mu.Lock()
-	until, err := s.admitServiceStop(time.Now().UTC())
+	until, err := s.admitServiceStop(walltime.Now())
 	if err != nil || s.serviceStopAttempted || s.engine != nil {
 		s.mu.Unlock()
 		return fail()
@@ -165,7 +166,7 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if _, err := s.serviceExitDeadline(now); err != nil || s.serviceStopFiles[0][2] == nil || s.serviceStopFiles[1][2] == nil {
 		s.failed = true
 		return MaintenanceServicesStopped{}, ErrMaintenanceRequest

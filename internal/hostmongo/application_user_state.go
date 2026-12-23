@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -36,7 +37,7 @@ func ObserveApplicationUser(ctx context.Context, id Identity, ca []byte, passwor
 	if ctx == nil || ctx.Err() != nil || !expected.valid() {
 		return result, errApplicationAccess
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return result, errApplicationAccess
 	}
@@ -70,7 +71,7 @@ func observeApplicationUser(ctx context.Context, admin *mongo.Database, expected
 	if err != nil || ctx.Err() != nil {
 		return ApplicationUserState{}, errApplicationAccess
 	}
-	return parseApplicationUserState(raw, expected, time.Now().UTC())
+	return parseApplicationUserState(raw, expected, walltime.Now())
 }
 
 func parseApplicationUserState(raw bson.Raw, expected ApplicationUser, now time.Time) (ApplicationUserState, error) {

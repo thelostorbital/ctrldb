@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // DispatchBackup uses the original initialized host, not a reopened claim or
@@ -128,7 +129,7 @@ func (a *hostBackupAuthority) checkStage(ctx context.Context) string {
 	if ctx.Err() != nil {
 		return accessContextStage(ctx, "context")
 	}
-	if !validBackupPermit(a.permit.permit, time.Now().UTC()) {
+	if !validBackupPermit(a.permit.permit, walltime.Now()) {
 		return "permit"
 	}
 	s, c, p := a.host, a.host.claim, a.permit.permit
@@ -150,7 +151,7 @@ func (a *hostBackupAuthority) checkStage(ctx context.Context) string {
 		return accessContextStage(ctx, "storage-observe")
 	}
 	started = time.Now()
-	err = s.recovery.Verify(ctx, time.Now().UTC())
+	err = s.recovery.Verify(ctx, walltime.Now())
 	phaseSince(ctx, "check-recovery", started)
 	if err != nil {
 		return accessContextStage(ctx, backupRecoveryStage(err))
@@ -162,7 +163,7 @@ func (a *hostBackupAuthority) checkStage(ctx context.Context) string {
 	if observed.ConfigID != p.StorageConfigID || observed.DocumentSHA256 != p.StorageDocumentSHA256 || observed.Epoch != p.StorageEpoch {
 		return "storage-permit"
 	}
-	if !validBackupPermit(p, time.Now().UTC()) {
+	if !validBackupPermit(p, walltime.Now()) {
 		return "permit-after-observe"
 	}
 	c.mu.Lock()
@@ -223,7 +224,7 @@ func (a *hostBackupAuthority) BeforeBackupCommand(ctx context.Context, intent ho
 		a.stage = accessContextStage(ctx, "availability")
 		return errInitialization
 	}
-	if len(a.records["pbm.backup.protection.json"].data) == 0 || !validBackupCommandIntent(intent, a.desired, time.Now().UTC()) {
+	if len(a.records["pbm.backup.protection.json"].data) == 0 || !validBackupCommandIntent(intent, a.desired, walltime.Now()) {
 		a.stage = "intent"
 		return errInitialization
 	}
@@ -306,7 +307,7 @@ func (a *hostBackupAuthority) checkAvailability(ctx context.Context) error {
 	if err != nil || hex.EncodeToString(sum[:]) != c.record.Request.CASHA256 {
 		return errInitialization
 	}
-	if hostmongo.CheckBackupAvailability(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, a.host.pbm.inputs.password, a.permit.permit.StorageEpoch) != nil || !validBackupPermit(a.permit.permit, time.Now().UTC()) {
+	if hostmongo.CheckBackupAvailability(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, a.host.pbm.inputs.password, a.permit.permit.StorageEpoch) != nil || !validBackupPermit(a.permit.permit, walltime.Now()) {
 		return errInitialization
 	}
 	return nil

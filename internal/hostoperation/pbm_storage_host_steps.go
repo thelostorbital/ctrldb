@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Owned by the original service and serialized by job.mu. No reconnect,
@@ -74,7 +75,7 @@ func (s *InitializedHost) StorageStep(ctx context.Context, desired host.PBMStora
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, storageStepCeiling)
 	defer stop()
-	if s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if s.recovery.Verify(ctx, walltime.Now()) != nil {
 		receipt := s.pbm.stopStorageSteps()
 		receipt.FailureStage = "host-recovery"
 		return receipt, errInitialization
@@ -127,7 +128,7 @@ func (s *StartedPBM) ConfigureStorageStep(ctx context.Context, desired host.PBMS
 		state = &pbmStorageStepState{authority: pbmStorageAuthority{service: s, desired: desired}, stopped: true}
 	}
 	stage = "storage-admission"
-	if len(a.heartbeatEvidence.data) == 0 || state.chain.ValidateNextPermit(permit, desired, request, r.PBMControllerKeySHA256, time.Now().UTC()) != nil {
+	if len(a.heartbeatEvidence.data) == 0 || state.chain.ValidateNextPermit(permit, desired, request, r.PBMControllerKeySHA256, walltime.Now()) != nil {
 		return receipt, errEngineInstall
 	}
 	a.storageAttempted, a.storageSteps = true, state
@@ -140,7 +141,7 @@ func (s *StartedPBM) ConfigureStorageStep(ctx context.Context, desired host.PBMS
 	// stay immutable and remain part of every subsequent custody check.
 	j.protection = &SignedPBMStorageProtection{permit: permit.permit.Protection, controllerKeySHA256: permit.keySHA256, evidence: permit.evidence}
 	j.protectionDigest = ""
-	receipt = PBMStorageStepReceipt{Schema: "HostPBMStorageStepV1", Step: permit.permit.Step, ClaimSHA256: request.ClaimSHA256, ContainerID: request.ContainerID, ConfigurationSHA256: request.ConfigurationSHA256, PermitSHA256: permit.digest, PreviousReceiptSHA256: state.chain.PreviousReceiptSHA256(), StartedAt: time.Now().UTC()}
+	receipt = PBMStorageStepReceipt{Schema: "HostPBMStorageStepV1", Step: permit.permit.Step, ClaimSHA256: request.ClaimSHA256, ContainerID: request.ContainerID, ConfigurationSHA256: request.ConfigurationSHA256, PermitSHA256: permit.digest, PreviousReceiptSHA256: state.chain.PreviousReceiptSHA256(), StartedAt: walltime.Now()}
 	stage = "storage-journal"
 	if receipt.Step == "admit" {
 		if j.check(ctx) != nil || state.admit(ctx, permit) != nil {
@@ -197,13 +198,13 @@ func (s *StartedPBM) ConfigureStorageStep(ctx context.Context, desired host.PBMS
 		return receipt, errEngineInstall
 	}
 	receipt.Progress, receipt.Storage = state.progress, j.receipt
-	receipt.Complete, receipt.CompletedAt = true, time.Now().UTC()
+	receipt.Complete, receipt.CompletedAt = true, walltime.Now()
 	raw, err := json.Marshal(receipt)
 	if err != nil {
 		return receipt, errEngineInstall
 	}
-	next, err := state.chain.AcceptReceipt(permit, raw, desired, request, r.PBMControllerKeySHA256, time.Now().UTC())
-	if err != nil || state.write(ctx, "pbm.storage.step."+receipt.Step+".result.json", receipt) != nil || ctx.Err() != nil || !validStorageStepPermit(permit.permit, time.Now().UTC()) {
+	next, err := state.chain.AcceptReceipt(permit, raw, desired, request, r.PBMControllerKeySHA256, walltime.Now())
+	if err != nil || state.write(ctx, "pbm.storage.step."+receipt.Step+".result.json", receipt) != nil || ctx.Err() != nil || !validStorageStepPermit(permit.permit, walltime.Now()) {
 		return receipt, errEngineInstall
 	}
 	state.chain, state.stopped = next, receipt.Step == "seal"

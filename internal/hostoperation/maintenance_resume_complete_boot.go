@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 func (s *maintenanceResumeSession) currentRecoveredHealth(now time.Time) bool {
@@ -92,7 +94,7 @@ func (s *maintenanceResumeSession) completeRecoveredBoot(ctx context.Context) (B
 		}
 		return BootStartResult{}, ErrMaintenanceRequest
 	}
-	if s == nil || s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(time.Now().UTC()) ||
+	if s == nil || s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) ||
 		s.engineAuthority == nil || s.bootJournal == nil || s.bootJournal.resume != s {
 		return fail()
 	}
@@ -107,16 +109,16 @@ func (s *maintenanceResumeSession) completeRecoveredBoot(ctx context.Context) (B
 	defer cancel()
 	a, journal := s.engineAuthority, s.bootJournal
 	health := s.completionHealth.Health.Health
-	if a.check(ctx) != nil || !s.currentCompletionHealth(time.Now().UTC()) ||
-		journal.record(ctx, bootStep{Step: "health", Manager: a.manager, Health: &health, ObservedAt: time.Now().UTC()}) != nil ||
-		s.checkResumedServices(ctx) != nil || a.check(ctx) != nil || !s.currentCompletionHealth(time.Now().UTC()) {
+	if a.check(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) ||
+		journal.record(ctx, bootStep{Step: "health", Manager: a.manager, Health: &health, ObservedAt: walltime.Now()}) != nil ||
+		s.checkResumedServices(ctx) != nil || a.check(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) {
 		return fail()
 	}
-	completedAt := time.Now().UTC()
+	completedAt := walltime.Now()
 	if journal.record(ctx, bootStep{Step: "complete", Manager: a.manager, ObservedAt: completedAt}) != nil ||
 		journal.revalidate() != nil ||
-		verifyBootHistory(journal.child, s.bootID, s.native.proof.SHA256(), s.expected.engine, time.Now().UTC()) != nil ||
-		s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(time.Now().UTC()) {
+		verifyBootHistory(journal.child, s.bootID, s.native.proof.SHA256(), s.expected.engine, walltime.Now()) != nil ||
+		s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) {
 		return fail()
 	}
 	result := BootStartResult{"HostBootStartResultV1", s.bootID, s.native.proof.SHA256(), s.expected.engine.SHA256(),

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // maintenanceProtocol authenticates each fixed command from the enrolled
@@ -89,7 +90,7 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 		p.loseAuthority()
 		return MaintenanceCommandResult{}, ErrMaintenanceRequest
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx == nil || ctx.Err() != nil || p.failed || p.execute == nil || !p.request.fresh(now) || !p.keyUnchanged() {
 		return fail()
 	}
@@ -113,7 +114,7 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 	stageCtx, cancel := context.WithDeadline(ctx, command.ValidUntil)
 	defer cancel()
 	receipt, err := p.execute(stageCtx, command)
-	completed := time.Now().UTC()
+	completed := walltime.Now()
 	if err != nil || stageCtx.Err() != nil || completed.Before(now) || !completed.Before(command.ValidUntil) || !p.request.fresh(completed) || !p.keyUnchanged() {
 		return fail()
 	}
@@ -212,7 +213,7 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 	}
 	switch command.Kind {
 	case "refresh":
-		next, err := VerifyMaintenanceEnvelope(p.root, p.pin, command.Payload, time.Now().UTC())
+		next, err := VerifyMaintenanceEnvelope(p.root, p.pin, command.Payload, walltime.Now())
 		if err != nil || s.refresh(ctx, next) != nil {
 			return nil, ErrMaintenanceRequest
 		}
@@ -234,7 +235,7 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 			SHA256 string `json:"sha256"`
 		}{maintenanceDigest(s.bytesFile.data)}, nil
 	case "route-bytes":
-		receipt, err := vmmaintenance.ParseRouteBytes(command.Payload, time.Now().UTC())
+		receipt, err := vmmaintenance.ParseRouteBytes(command.Payload, walltime.Now())
 		if err != nil || s.recordRouteBytes(ctx, receipt) != nil {
 			return nil, ErrMaintenanceRequest
 		}
@@ -242,7 +243,7 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 			SHA256 string `json:"sha256"`
 		}{maintenanceDigest(s.routeBytesFile.data)}, nil
 	case "provider-boundary":
-		receipt, err := vmmaintenance.ParseProviderBoundary(command.Payload, time.Now().UTC())
+		receipt, err := vmmaintenance.ParseProviderBoundary(command.Payload, walltime.Now())
 		if err != nil || s.recordProviderBoundary(ctx, receipt) != nil {
 			return nil, ErrMaintenanceRequest
 		}

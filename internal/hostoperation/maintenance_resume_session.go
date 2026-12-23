@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // This live custody is never reconstructed from journal bytes. Admission is
@@ -107,7 +107,7 @@ func beginMaintenanceResume(ctx context.Context, root *os.Root, releaseKey []byt
 	if ctx == nil || ctx.Err() != nil || root == nil || len(releaseKey) == 0 || version == "" {
 		return fail()
 	}
-	request, err := VerifyMaintenanceEnvelope(root, pin, signed, time.Now().UTC())
+	request, err := VerifyMaintenanceEnvelope(root, pin, signed, walltime.Now())
 	if err != nil || request.review.Action != "restart" || !request.review.PITREnabled {
 		return fail()
 	}
@@ -125,7 +125,7 @@ func beginMaintenanceResume(ctx context.Context, root *os.Root, releaseKey []byt
 			s.close()
 		}
 	}()
-	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, enrollment, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || root.Name() != proof.Configuration().StackDirectory || !request.matchesEnrollment(proof, enrollment) {
 		return fail()
 	}
@@ -144,7 +144,7 @@ func beginMaintenanceResume(ctx context.Context, root *os.Root, releaseKey []byt
 	if err != nil || files.SHA256() != c.EngineSHA256 || files.RuntimeSHA256() != c.RuntimeSHA256 {
 		return fail()
 	}
-	services, err := loadMaintenanceServices(root, proof, enrollment, time.Now().UTC())
+	services, err := loadMaintenanceServices(root, proof, enrollment, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -159,7 +159,7 @@ func beginMaintenanceResume(ctx context.Context, root *os.Root, releaseKey []byt
 		return fail()
 	}
 	s.bootID = bootID
-	history, err := readMaintenanceResumeHistory(ctx, root, request, proof.SHA256(), bootID, s.expected, time.Now().UTC())
+	history, err := readMaintenanceResumeHistory(ctx, root, request, proof.SHA256(), bootID, s.expected, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -168,7 +168,7 @@ func beginMaintenanceResume(ctx context.Context, root *os.Root, releaseKey []byt
 	// this new boot cannot be adopted as part of maintenance recovery.
 	if currentBootAuthorizedAt(root, activation.bootID, history.seal.StoppedBootID, proof.SHA256(), files) != nil ||
 		inspectPriorBootRuns(root, bootID, proof.SHA256(), files) != nil || s.revalidate(ctx) != nil ||
-		!history.current(ctx, request, bootID, time.Now().UTC()) {
+		!history.current(ctx, request, bootID, walltime.Now()) {
 		return fail()
 	}
 	accepted = true
@@ -184,7 +184,7 @@ func (s *maintenanceResumeSession) checkLocal(ctx context.Context) error {
 	fail := func() error { s.failed = true; return ErrMaintenanceRequest }
 	if s.failed || s.closed || ctx == nil || ctx.Err() != nil || s.root == nil ||
 		s.native == nil || s.history == nil || s.history.stopped == nil ||
-		s.metadata == nil || s.api == nil || !s.request.fresh(time.Now().UTC()) ||
+		s.metadata == nil || s.api == nil || !s.request.fresh(walltime.Now()) ||
 		s.gate.check(ctx) != nil || s.expected.services.revalidate(s.root) != nil ||
 		revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
 		s.history.stopped.checkJournal() != nil || s.native.recheck(ctx) != nil {
@@ -204,7 +204,7 @@ func (s *maintenanceResumeSession) checkLocal(ctx context.Context) error {
 	if err != nil || bootID != s.bootID || bootID == s.history.seal.StoppedBootID {
 		return fail()
 	}
-	if !s.request.fresh(time.Now().UTC()) || ctx.Err() != nil || s.gate.check(ctx) != nil {
+	if !s.request.fresh(walltime.Now()) || ctx.Err() != nil || s.gate.check(ctx) != nil {
 		return fail()
 	}
 	return nil
@@ -220,7 +220,7 @@ func (s *maintenanceResumeSession) revalidate(ctx context.Context) error {
 		return ErrMaintenanceRequest
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
-	if err != nil || s.checkLocal(ctx) != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) {
+	if err != nil || s.checkLocal(ctx) != nil || !owner.fresh(s.native.proof.Configuration().Control, walltime.Now()) {
 		s.failed = true
 		return ErrMaintenanceRequest
 	}

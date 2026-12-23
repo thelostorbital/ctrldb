@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const maintenanceStopSealName = "stop.completed.json"
@@ -165,7 +167,7 @@ func (s *maintenanceSession) finishStoppedMaintenance(ctx context.Context) (stri
 		s.mu.Unlock()
 		return fail()
 	}
-	seal, err := s.draftStopSeal(bootID, time.Now().UTC())
+	seal, err := s.draftStopSeal(bootID, walltime.Now())
 	if err == nil {
 		s.stopSealFile, err = s.writeMaintenanceStageFile(maintenanceStopSealName, seal)
 	}

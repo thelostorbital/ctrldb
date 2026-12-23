@@ -11,6 +11,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // applicationRotationProtocol owns a single retained native session. The only
@@ -96,7 +98,7 @@ func (p *applicationRotationProtocol) dispatch(ctx context.Context, raw []byte) 
 		p.loseAuthority()
 		return ApplicationRotationCommandResult{}, ErrApplicationRotationRequest
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx == nil || ctx.Err() != nil || p.failed || p.execute == nil || !p.request.fresh(now) || !p.keyUnchanged() {
 		return fail()
 	}
@@ -114,7 +116,7 @@ func (p *applicationRotationProtocol) dispatch(ctx context.Context, raw []byte) 
 	bounded, cancel := context.WithDeadline(ctx, command.ValidUntil)
 	defer cancel()
 	receipt, err := p.execute(bounded, command)
-	completed := time.Now().UTC()
+	completed := walltime.Now()
 	if err != nil || bounded.Err() != nil || completed.Before(now) || !completed.Before(command.ValidUntil) || !p.request.fresh(completed) || !p.keyUnchanged() {
 		return fail()
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // creationAuthority is deliberately private: only a fresh, staged, claimed
@@ -86,7 +87,7 @@ func (a *creationAuthority) BeforeCreate(ctx context.Context, j hostdocker.Job, 
 		return errors.New("container creation already attempted")
 	}
 	a.consumed = true
-	now := time.Now().UTC()
+	now := walltime.Now()
 	// Consuming the durable step before input revalidation ensures a failed
 	// revalidation cannot be retried with an older approval/attempt handle.
 	if _, err := a.attempt.BeginDispatch(ctx, now); err != nil {

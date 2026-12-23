@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errMonitoringPublish = errors.New("health publication incomplete; alerts will report the gap")
@@ -128,7 +130,7 @@ func healthSeries(o MonitoringObservation, now time.Time) ([]monitoringSeries, b
 // endpoint. It never retries: a lost or partial write is visible as a stale or
 // absent series, which the reviewed absence policies alert on.
 func writeSeries(ctx context.Context, client *http.Client, token escrowToken, project string, series []monitoringSeries) error {
-	if ctx == nil || ctx.Err() != nil || client == nil || !projectPattern.MatchString(project) || len(series) == 0 || len(series) > 200 || time.Now().UTC().Add(30*time.Second).After(token.expires) {
+	if ctx == nil || ctx.Err() != nil || client == nil || !projectPattern.MatchString(project) || len(series) == 0 || len(series) > 200 || walltime.Now().Add(30*time.Second).After(token.expires) {
 		return errMonitoringPublish
 	}
 	body, err := json.Marshal(struct {
@@ -154,13 +156,13 @@ func PublishEnrolledHealth(ctx context.Context, root *os.Root, releaseKey []byte
 	if err != nil {
 		return HealthPublication{}, errMonitoringPublish
 	}
-	proof, _, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, _, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || currentBootAuthorized(root, activation, proof) != nil || !noMaintenanceFence(root, proof.SHA256()) {
 		return HealthPublication{}, errMonitoringPublish
 	}
 	metadata := metadataClient()
 	defer metadata.CloseIdleConnections()
-	return publishObservation(ctx, metadata, escrowAPIClient(), observation, time.Now().UTC())
+	return publishObservation(ctx, metadata, escrowAPIClient(), observation, walltime.Now())
 }
 
 // The token is read from the link-local metadata server for the grant's exact

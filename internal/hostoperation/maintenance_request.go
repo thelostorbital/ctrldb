@@ -17,6 +17,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var ErrMaintenanceRequest = errors.New("VM maintenance request unavailable, expired or mismatched")
@@ -131,24 +132,24 @@ func (r ParsedMaintenanceRequest) fresh(now time.Time) bool {
 // The enrollment pin must come from authenticated original creation history.
 func observeEnrolledMaintenanceRequest(ctx context.Context, root *os.Root, r ParsedMaintenanceRequest, pin string, metadata, api *http.Client) (maintenanceLockObservation, error) {
 	fail := func() (maintenanceLockObservation, error) { return maintenanceLockObservation{}, ErrMaintenanceRequest }
-	if ctx == nil || ctx.Err() != nil || !r.fresh(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || !r.fresh(walltime.Now()) {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.request.ValidUntil)
 	defer cancel()
-	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || !r.matchesEnrollment(proof, records) {
 		return fail()
 	}
 	c := proof.Configuration()
 	owner, err := observeMaintenanceLock(ctx, c.Control, c.Resources, r.binding, r.prior, r.request.LockGeneration, metadata, api)
-	if err != nil || ctx.Err() != nil || !r.fresh(time.Now().UTC()) || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil {
+	if err != nil || ctx.Err() != nil || !r.fresh(walltime.Now()) || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil {
 		return fail()
 	}
 	if r.request.ValidUntil.Before(owner.validUntil) {
 		owner.validUntil = r.request.ValidUntil
 	}
-	if !owner.fresh(c.Control, time.Now().UTC()) {
+	if !owner.fresh(c.Control, walltime.Now()) {
 		return fail()
 	}
 	return owner, nil

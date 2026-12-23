@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // PITRVerificationInput binds the original completed backup and the host's
@@ -126,7 +127,7 @@ func (w *pitrVerificationWork) join() {
 	}
 }
 func (c *controllerContinuity) recordPITRBytes(parent context.Context, w *pitrVerificationWork, result pitrVerificationResult, until time.Time) error {
-	if w == nil || result.err != nil || !result.receipt.Matches(result.input, time.Now().UTC()) {
+	if w == nil || result.err != nil || !result.receipt.Matches(result.input, walltime.Now()) {
 		return errControllerOwnership
 	}
 	expected, ok := c.backupState.PITRVerificationInput()
@@ -140,7 +141,7 @@ func (c *controllerContinuity) recordPITRBytes(parent context.Context, w *pitrVe
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
-	if ctx.Err() != nil || w.recorder.RecordPITRBytes(ctx, result.input, result.receipt) != nil || ctx.Err() != nil || !result.receipt.Matches(result.input, time.Now().UTC()) {
+	if ctx.Err() != nil || w.recorder.RecordPITRBytes(ctx, result.input, result.receipt) != nil || ctx.Err() != nil || !result.receipt.Matches(result.input, walltime.Now()) {
 		return errControllerOwnership
 	}
 	if !stop() || ctx.Err() != nil {

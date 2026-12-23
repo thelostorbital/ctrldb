@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Held only by the original initialized host, under its mutex. A stopped step
@@ -45,7 +46,7 @@ func (s *InitializedHost) EscrowStep(ctx context.Context, desired host.EscrowCon
 	if progress == nil {
 		progress = &escrowStepState{authority: escrowAuthority{state: s, desired: desired}, stopped: true}
 	}
-	if !permit.matches(s.claim, desired, progress.next, progress.previous, time.Now().UTC()) {
+	if !permit.matches(s.claim, desired, progress.next, progress.previous, walltime.Now()) {
 		return receipt, errEscrow
 	}
 	s.escrowAttempted, s.escrowSteps = true, progress
@@ -58,7 +59,7 @@ func (s *InitializedHost) EscrowStep(ctx context.Context, desired host.EscrowCon
 	if a.checkLocal(ctx) != nil {
 		return receipt, errEscrow
 	}
-	receipt = EscrowStepReceipt{Schema: "HostEscrowStepWriteV1", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), Step: permit.permit.Step, PermitSHA256: permit.digest, PreviousReceiptSHA256: progress.previous, StartedAt: time.Now().UTC()}
+	receipt = EscrowStepReceipt{Schema: "HostEscrowStepWriteV1", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), Step: permit.permit.Step, PermitSHA256: permit.digest, PreviousReceiptSHA256: progress.previous, StartedAt: walltime.Now()}
 	prefix := "host.escrow.step." + receipt.Step
 	if a.recordIntent(ctx, prefix+".protection.json", json.RawMessage(permit.evidence)) != nil || a.recordIntent(ctx, prefix+".intent.json", receipt) != nil {
 		return receipt, errEscrow
@@ -85,12 +86,12 @@ func (s *InitializedHost) EscrowStep(ctx context.Context, desired host.EscrowCon
 		_ = a.recordAcknowledgement(prefix+".failed.json", receipt)
 		return receipt, errEscrow
 	}
-	receipt.Complete, receipt.CompletedAt = true, time.Now().UTC()
+	receipt.Complete, receipt.CompletedAt = true, walltime.Now()
 	raw, marshalErr := json.Marshal(receipt)
 	if marshalErr != nil {
 		return failedEscrowStepReceipt(receipt), errEscrow
 	}
-	if _, validationErr := permit.ValidateReceipt(raw, desired, true, time.Now().UTC()); validationErr != nil || a.recordIntent(ctx, prefix+".result.json", receipt) != nil || a.checkLocal(ctx) != nil {
+	if _, validationErr := permit.ValidateReceipt(raw, desired, true, walltime.Now()); validationErr != nil || a.recordIntent(ctx, prefix+".result.json", receipt) != nil || a.checkLocal(ctx) != nil {
 		failed := failedEscrowStepReceipt(receipt)
 		_ = a.recordAcknowledgement(prefix+".failed.json", failed)
 		return failed, errEscrow

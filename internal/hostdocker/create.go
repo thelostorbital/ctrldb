@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // CreationAuthority is supplied by the durable host operation, never by a CLI
@@ -87,7 +89,7 @@ func CreateJob(ctx context.Context, c *Client, j Job, authority CreationAuthorit
 	if field(obj, "Warnings", &values) == nil {
 		warnings = len(values)
 	}
-	receipt := CreationReceipt{"HostContainerCreationV1", c.daemonID, id, j.digest, j.name, time.Now().UTC(), warnings}
+	receipt := CreationReceipt{"HostContainerCreationV1", c.daemonID, id, j.digest, j.name, walltime.Now(), warnings}
 	// A canceled dispatch context cannot erase an already observed provider ID.
 	// This bounded recording phase grants no permission for another mutation.
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)

@@ -11,6 +11,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Maintenance messages are length-prefixed canonical JSON documents. The
@@ -90,7 +92,7 @@ func serveEnrolledMaintenance(parent context.Context, root *os.Root, releaseKey 
 	if resume {
 		create = newMaintenanceResumeProtocol
 	}
-	protocol, err := create(root, releaseKey, version, pin, signed, time.Now().UTC())
+	protocol, err := create(root, releaseKey, version, pin, signed, walltime.Now())
 	if err != nil {
 		return ErrMaintenanceRequest
 	}

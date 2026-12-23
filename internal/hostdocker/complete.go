@@ -11,6 +11,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 const logResponseLimit = 16 << 10
@@ -95,7 +97,7 @@ func (j StartedJob) Collect(ctx context.Context, maximum time.Duration) (Complet
 		return CompletedJob{}, errors.New("container changed during log collection; preserve claim and investigate")
 	}
 	sum := sha256.Sum256(stdout)
-	receipt := CompletionReceipt{"HostContainerCompletionV1", j.receipt.DaemonID, j.receipt.ContainerID, j.receipt.JobSHA256, observation.createdAt, observation.startedAt, observation.finishedAt, time.Now().UTC(), observation.exitCode, hex.EncodeToString(sum[:]), false}
+	receipt := CompletionReceipt{"HostContainerCompletionV1", j.receipt.DaemonID, j.receipt.ContainerID, j.receipt.JobSHA256, observation.createdAt, observation.startedAt, observation.finishedAt, walltime.Now(), observation.exitCode, hex.EncodeToString(sum[:]), false}
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer recordCancel()
 	if err := authority.RecordCompleted(recordCtx, receipt, stdout); err != nil {

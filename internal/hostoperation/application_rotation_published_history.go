@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // rotationPublishedHistory is read evidence, never a preparation state. The
@@ -165,7 +166,7 @@ func (s *ApplicationRotationCustody) observePublication(ctx context.Context) (Ap
 	if s.revalidate(ctx, s.request) != nil {
 		return fail()
 	}
-	h, err := loadRotationPublishedHistory(s.root, s.pin, s.request, time.Now().UTC())
+	h, err := loadRotationPublishedHistory(s.root, s.pin, s.request, walltime.Now())
 	if err != nil || h.preparation.AuthorizationSHA256 != s.native.proof.SHA256() || !h.matchesOriginal(s.history) {
 		return fail()
 	}
@@ -181,7 +182,7 @@ func (s *ApplicationRotationCustody) observePublication(ctx context.Context) (Ap
 	if d.proof.SHA256() != s.native.proof.SHA256() {
 		return fail()
 	}
-	pairs, earliest, err := readApplicationPairs(bounded, s.history, d.id, d.ca, d.password, hostmongo.ObserveApplicationUser, hostmongo.ObserveApplicationConnections, time.Now)
+	pairs, earliest, err := readApplicationPairs(bounded, s.history, d.id, d.ca, d.password, hostmongo.ObserveApplicationUser, hostmongo.ObserveApplicationConnections, walltime.Now)
 	if err != nil || !h.matchesPairs(pairs, s.request.request.Review.Profile) {
 		return fail()
 	}
@@ -189,7 +190,7 @@ func (s *ApplicationRotationCustody) observePublication(ctx context.Context) (Ap
 	if err != nil || h.check(s.root) != nil || s.revalidate(bounded, s.request) != nil || h.check(s.root) != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	until := earliest.Add(time.Minute)
 	for _, deadline := range []time.Time{s.request.request.ValidUntil, s.owner.validUntil, d.before.ValidUntil, after.ValidUntil, now.Add(30 * time.Second)} {
 		if deadline.Before(until) {

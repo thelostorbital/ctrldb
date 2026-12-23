@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // Host-written secrets: the four escrow sinks, application URI secrets and
@@ -71,7 +73,7 @@ func readEscrowToken(ctx context.Context, client *http.Client, writer, projectNu
 	if err != nil || strings.TrimSuffix(scopes, "\n") != "https://www.googleapis.com/auth/cloud-platform" {
 		return escrowToken{}, errEscrow
 	}
-	acquired := time.Now().UTC()
+	acquired := walltime.Now()
 	raw, err := metadataValueBounded(ctx, client, "instance/service-accounts/"+writer+"/token", 32<<10)
 	if err != nil {
 		return escrowToken{}, errEscrow
@@ -127,7 +129,7 @@ func newEscrowBody(data []byte) io.ReadCloser {
 // addEscrowVersion performs exactly one POST to Google's fixed TLS endpoint.
 // No endpoint override, automatic refresh, redirect, retry or value read exists.
 func addEscrowVersion(ctx context.Context, client *http.Client, parent, projectNumber string, regions []string, token escrowToken, value []byte, after time.Time) (EscrowVersionWrite, error) {
-	if ctx == nil || ctx.Err() != nil || client == nil || !validEscrowParent(parent, projectNumber) || len(regions) == 0 || len(value) == 0 || len(value) > 16<<10 || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
+	if ctx == nil || ctx.Err() != nil || client == nil || !validEscrowParent(parent, projectNumber) || len(regions) == 0 || len(value) == 0 || len(value) > 16<<10 || !walltime.Now().Add(30*time.Second).Before(token.expires) {
 		return EscrowVersionWrite{}, errEscrow
 	}
 	payload := struct {
@@ -150,7 +152,7 @@ func addEscrowVersion(ctx context.Context, client *http.Client, parent, projectN
 	}
 	// A complete valid provider response is evidence even if the operation's
 	// context expires now. Persist it before checking authority to continue.
-	return parseEscrowAddedVersion(raw, parent, projectNumber, regions, after, time.Now().UTC())
+	return parseEscrowAddedVersion(raw, parent, projectNumber, regions, after, walltime.Now())
 }
 
 func parseEscrowAddedVersion(raw []byte, parent, projectNumber string, regions []string, after, now time.Time) (EscrowVersionWrite, error) {

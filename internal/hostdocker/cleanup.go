@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // CleanupAuthority belongs to the same durable operation that created, started
@@ -91,7 +93,7 @@ func (g *JobGateway) CleanupCompleted(ctx context.Context, job CompletedJob) (Cl
 		return CleanupReceipt{}, errEngine
 	}
 	approved.removed = true
-	receipt := CleanupReceipt{"HostContainerCleanupV1", job.receipt, time.Now().UTC(), true}
+	receipt := CleanupReceipt{"HostContainerCleanupV1", job.receipt, walltime.Now(), true}
 	recordCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer stop()
 	if authority.RecordCleaned(recordCtx, receipt) != nil {

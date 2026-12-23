@@ -21,6 +21,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type RuntimeTransferRequest struct {
@@ -104,7 +105,7 @@ func validRuntimeReadbackDeadline(until, now time.Time) bool {
 
 func stageRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, input io.Reader, key []byte, version string, client *http.Client) (RuntimeTransferReceipt, error) {
 	fail := func() (RuntimeTransferReceipt, error) { return RuntimeTransferReceipt{}, errRuntimeTransfer }
-	if ctx == nil || ctx.Err() != nil || input == nil || !r.ValidAt(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || input == nil || !r.ValidAt(walltime.Now()) {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.ExpiresAt)
@@ -140,7 +141,7 @@ func stageRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, 
 	if a.Revalidate(ctx) != nil || installed.Revalidate(ctx) != nil || a.receipts != len(a.targets) {
 		return fail()
 	}
-	receipt := RuntimeTransferReceipt{"HostRuntimeStagedV1", r.SHA256(), r.CatalogSHA256, source, time.Now().UTC()}
+	receipt := RuntimeTransferReceipt{"HostRuntimeStagedV1", r.SHA256(), r.CatalogSHA256, source, walltime.Now()}
 	if a.write("runtime-transfer.result.json", receipt) != nil || a.Revalidate(ctx) != nil {
 		return fail()
 	}
@@ -148,7 +149,7 @@ func stageRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, 
 }
 
 func (a *runtimeTransferAuthority) Revalidate(ctx context.Context) error {
-	if a == nil || ctx == nil || ctx.Err() != nil || a.root == nil || a.root.Name() != a.request.Stack || a.version == "" || !a.validFor(time.Now().UTC()) {
+	if a == nil || ctx == nil || ctx.Err() != nil || a.root == nil || a.root.Name() != a.request.Stack || a.version == "" || !a.validFor(walltime.Now()) {
 		return errRuntimeTransfer
 	}
 	info, err := a.root.Stat(".")
@@ -208,7 +209,7 @@ func (a *runtimeTransferAuthority) BeforeInstall(ctx context.Context, digest str
 	}{"HostRuntimeTransferFilesV1", digest, targets})
 }
 func (a *runtimeTransferAuthority) RecordInstalled(ctx context.Context, r hostruntime.InstallReceipt) error {
-	if ctx == nil || ctx.Err() != nil || !a.started || a.receipts >= len(a.targets) || r.Schema != "HostRuntimeStagedV1" || r.CatalogSHA256 != a.request.CatalogSHA256 || r.Target != a.targets[a.receipts] || r.ObservedAt.IsZero() || r.ObservedAt.Location() != time.UTC || r.ObservedAt.After(time.Now().UTC()) {
+	if ctx == nil || ctx.Err() != nil || !a.started || a.receipts >= len(a.targets) || r.Schema != "HostRuntimeStagedV1" || r.CatalogSHA256 != a.request.CatalogSHA256 || r.Target != a.targets[a.receipts] || r.ObservedAt.IsZero() || r.ObservedAt.Location() != time.UTC || r.ObservedAt.After(walltime.Now()) {
 		return errRuntimeTransfer
 	}
 	a.receipts++
@@ -218,7 +219,7 @@ func (a *runtimeTransferAuthority) RecordInstalled(ctx context.Context, r hostru
 // VerifyStagedRuntime reads the original request/result and independently hashes
 // the source tree. It cannot create, install, repair or execute files.
 func VerifyStagedRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, receipt RuntimeTransferReceipt, key []byte, version string) (RuntimeTransferReceipt, error) {
-	if !r.ValidAt(time.Now().UTC()) {
+	if !r.ValidAt(walltime.Now()) {
 		return RuntimeTransferReceipt{}, errRuntimeTransfer
 	}
 	return verifyStagedRuntime(ctx, root, r, receipt, key, version, time.Time{})
@@ -229,7 +230,7 @@ func VerifyStagedRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRe
 // (UTC, second precision, at most five minutes away); the original request
 // must have been valid when the staging receipt was recorded.
 func VerifyStagedRuntimeUntil(ctx context.Context, root *os.Root, r RuntimeTransferRequest, receipt RuntimeTransferReceipt, key []byte, version string, until time.Time) (RuntimeTransferReceipt, error) {
-	if !validRuntimeReadbackDeadline(until, time.Now().UTC()) || !r.ValidAt(receipt.RecordedAt) {
+	if !validRuntimeReadbackDeadline(until, walltime.Now()) || !r.ValidAt(receipt.RecordedAt) {
 		return RuntimeTransferReceipt{}, errRuntimeTransfer
 	}
 	return verifyStagedRuntime(ctx, root, r, receipt, key, version, until)
@@ -258,7 +259,7 @@ func verifyStagedRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRe
 		}
 	}
 	source, _ := hostruntime.SourceDirectory(r.Stack)
-	if receipt.Schema != "HostRuntimeStagedV1" || receipt.RequestSHA256 != r.SHA256() || receipt.CatalogSHA256 != r.CatalogSHA256 || receipt.SourceDirectory != source || receipt.RecordedAt.IsZero() || receipt.RecordedAt.Location() != time.UTC || receipt.RecordedAt.After(time.Now().UTC()) || !receipt.RecordedAt.Before(r.ExpiresAt) {
+	if receipt.Schema != "HostRuntimeStagedV1" || receipt.RequestSHA256 != r.SHA256() || receipt.CatalogSHA256 != r.CatalogSHA256 || receipt.SourceDirectory != source || receipt.RecordedAt.IsZero() || receipt.RecordedAt.Location() != time.UTC || receipt.RecordedAt.After(walltime.Now()) || !receipt.RecordedAt.Before(r.ExpiresAt) {
 		return fail()
 	}
 	payload, err := hostruntime.ReviewPayload(ctx, source)

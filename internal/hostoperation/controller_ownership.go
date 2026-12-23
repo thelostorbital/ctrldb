@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errControllerOwnership = errors.New("controller ownership unavailable or interrupted; preserve claim and investigate")
@@ -60,7 +62,7 @@ func (c *Claim) controllerAllows(now time.Time) bool {
 		s.lost = true
 		return false
 	}
-	current := time.Now().UTC()
+	current := walltime.Now()
 	// Callers may sample now before waiting for Claim.mu while a refresh
 	// advances observedAt. That timestamp must belong to the original continuous
 	// window; the actual clock must still satisfy the latest signed proof.
@@ -102,12 +104,12 @@ func (c *Claim) RefreshControllerOwnership(ctx context.Context, document, signat
 	if err != nil {
 		return err
 	}
-	if c.check(ctx, time.Now().UTC()) != nil {
+	if c.check(ctx, walltime.Now()) != nil {
 		c.controller.lost = true
 		return errControllerOwnership
 	}
 	// Do not record a proof that expired while revalidating the host identity.
-	if _, err := c.parseOwnershipProof(document, signature, time.Now().UTC()); err != nil {
+	if _, err := c.parseOwnershipProof(document, signature, walltime.Now()); err != nil {
 		return err
 	}
 	evidence := struct {
@@ -129,7 +131,7 @@ func (c *Claim) RefreshControllerOwnership(ctx context.Context, document, signat
 		return errControllerOwnership
 	}
 	// The old window must still be continuous after the durable write.
-	if !c.controllerAllows(time.Now().UTC()) {
+	if !c.controllerAllows(walltime.Now()) {
 		return errControllerOwnership
 	}
 	identity, err := c.root.Lstat(name)
@@ -140,7 +142,7 @@ func (c *Claim) RefreshControllerOwnership(ctx context.Context, document, signat
 	c.controller.recordName, c.controller.record, c.controller.identity = name, encoded, identity
 	c.controller.sequence = p.Sequence
 	c.controller.observedAt, c.controller.until = p.ObservedAt, p.ValidUntil
-	if !c.controllerAllows(time.Now().UTC()) {
+	if !c.controllerAllows(walltime.Now()) {
 		return errControllerOwnership
 	}
 	return nil

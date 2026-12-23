@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var errActivation = errors.New("normal-operation activation refused or incomplete; preserve claim and records and investigate")
@@ -109,7 +110,7 @@ func (s *InitializedHost) Activate(ctx context.Context, key, document, signature
 	}
 	// The native root is the signed stack itself; the shared path below also
 	// requires the boot loader to bind that stack to the enrolled input.
-	proof, err := VerifyBootAuthorization(key, document, signature, time.Now().UTC())
+	proof, err := VerifyBootAuthorization(key, document, signature, walltime.Now())
 	if err != nil || s.claim.root == nil || s.claim.root.Name() != proof.grant.Configuration.StackDirectory {
 		return ActivationResult{}, errActivation
 	}
@@ -135,7 +136,7 @@ func (s *InitializedHost) activate(ctx context.Context, key, document, signature
 		return fail()
 	}
 	c := s.claim
-	now := time.Now().UTC()
+	now := walltime.Now()
 	proof, err := VerifyBootAuthorization(key, document, signature, now)
 	if err != nil || !proof.InstallableAt(now) {
 		return fail()
@@ -165,14 +166,14 @@ func (s *InitializedHost) activate(ctx context.Context, key, document, signature
 			return fail()
 		}
 	}
-	if !proof.InstallableAt(time.Now().UTC()) || ctx.Err() != nil {
+	if !proof.InstallableAt(walltime.Now()) || ctx.Err() != nil {
 		return fail()
 	}
 	if writeEnrollmentFile(c.root, bootAuthorizationName, document) != nil || writeEnrollmentFile(c.root, bootSignatureName, signature) != nil {
 		return fail()
 	}
 	pin := keyPin(key)
-	loaded, _, err := loadEnrolledBoot(c.root, pin, time.Now().UTC())
+	loaded, _, err := loadEnrolledBoot(c.root, pin, walltime.Now())
 	if err != nil || loaded.SHA256() != proof.SHA256() {
 		return fail()
 	}
@@ -187,11 +188,11 @@ func (s *InitializedHost) activate(ctx context.Context, key, document, signature
 	if err != nil || !authority.verified || !expectedAutomation(automation, units) {
 		return fail()
 	}
-	initialBoot := activationBootRecord{"HostActivationBootV1", c.Digest(), proof.SHA256(), bootID, time.Now().UTC()}
+	initialBoot := activationBootRecord{"HostActivationBootV1", c.Digest(), proof.SHA256(), bootID, walltime.Now()}
 	if writeStageRecord(c.root, activationBootName, initialBoot) != nil {
 		return fail()
 	}
-	return ActivationResult{Schema: "HostActivationResultV1", ClaimSHA256: c.Digest(), AuthorizationSHA256: proof.SHA256(), Automation: automation, RecordedAt: time.Now().UTC()}, nil
+	return ActivationResult{Schema: "HostActivationResultV1", ClaimSHA256: c.Digest(), AuthorizationSHA256: proof.SHA256(), Automation: automation, RecordedAt: walltime.Now()}, nil
 }
 
 // activationAutomationAuthority binds the single automation installation to
@@ -214,7 +215,7 @@ type activationAutomationRecord struct {
 }
 
 func (a *activationAutomationAuthority) Revalidate(ctx context.Context) error {
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if ctx == nil || ctx.Err() != nil || a.claim.check(ctx, now) != nil {
 		return errActivation
 	}

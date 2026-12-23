@@ -5,6 +5,7 @@ package hostmongo
 import (
 	"context"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"strings"
@@ -29,7 +30,7 @@ func ObservePBMBackupProgress(ctx context.Context, id Identity, ca []byte, passw
 	if _, err := expectedPBMStorage(desired); err != nil {
 		return progress, errBackupObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return progress, errBackupObservation
 	}
@@ -60,7 +61,7 @@ func observePBMBackupProgress(ctx context.Context, id Identity, desired host.PBM
 	if err != nil || verifyHello(first, id) != nil {
 		return fail()
 	}
-	before, err := clusterClock(first, time.Now().UTC())
+	before, err := clusterClock(first, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -72,7 +73,7 @@ func observePBMBackupProgress(ctx context.Context, id Identity, desired host.PBM
 	if err != nil || verifyHello(last, id) != nil || ctx.Err() != nil {
 		return fail()
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	after, err := clusterClock(last, now)
 	if err != nil || before.after(after) {
 		return fail()

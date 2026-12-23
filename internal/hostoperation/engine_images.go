@@ -13,6 +13,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // PrepareImages pulls the two compiled release images under the original host
@@ -106,7 +107,7 @@ func (a *engineImageAuthority) BeforePull(ctx context.Context, reference, daemon
 	if r.installed.verifyStartedLocked(ctx, r.running) != nil {
 		return errEngineInstall
 	}
-	a.started = time.Now().UTC()
+	a.started = walltime.Now()
 	intent := struct {
 		Schema       string    `json:"schema"`
 		ClaimSHA256  string    `json:"claimSHA256"`
@@ -122,7 +123,7 @@ func (a *engineImageAuthority) BeforePull(ctx context.Context, reference, daemon
 	return nil
 }
 func (a *engineImageAuthority) RecordImage(ctx context.Context, receipt hostdocker.ImageReceipt) error {
-	if a == nil || a.observation == nil || a.daemon == "" || a.recorded || receipt.Schema != "HostImageAvailabilityV1" || receipt.Reference != a.reference || receipt.DaemonID != a.daemon || receipt.ObservedAt.Location() != time.UTC || receipt.ObservedAt.Before(a.started) || receipt.ObservedAt.After(time.Now().UTC()) || !validImageDigest(receipt.ConfigDigest) || (a.reference == host.MongoImage && receipt.ConfigDigest != host.MongoImageConfigDigest) || (a.reference == host.PBMImage && receipt.ConfigDigest != host.PBMImageConfigDigest) {
+	if a == nil || a.observation == nil || a.daemon == "" || a.recorded || receipt.Schema != "HostImageAvailabilityV1" || receipt.Reference != a.reference || receipt.DaemonID != a.daemon || receipt.ObservedAt.Location() != time.UTC || receipt.ObservedAt.Before(a.started) || receipt.ObservedAt.After(walltime.Now()) || !validImageDigest(receipt.ConfigDigest) || (a.reference == host.MongoImage && receipt.ConfigDigest != host.MongoImageConfigDigest) || (a.reference == host.PBMImage && receipt.ConfigDigest != host.PBMImageConfigDigest) {
 		return errEngineInstall
 	}
 	c := a.observation.installed.state.staged.inputs.claim

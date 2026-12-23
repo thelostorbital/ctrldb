@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -28,7 +29,7 @@ func ObserveCanaries(ctx context.Context, id Identity, ca []byte, password host.
 	if ctx == nil || ctx.Err() != nil {
 		return observation, errCanary
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return observation, errCanary
 	}
@@ -47,7 +48,7 @@ func ObserveCanaries(ctx context.Context, id Identity, ca []byte, password host.
 	}()
 	return observeCanaries(ctx, id, func(ctx context.Context, database string, command bson.D) (bson.Raw, error) {
 		return pbmCommand(ctx, client.Database(database), command)
-	}, func() time.Time { return time.Now().UTC() })
+	}, func() time.Time { return walltime.Now() })
 }
 
 func observeCanaries(ctx context.Context, id Identity, command func(context.Context, string, bson.D) (bson.Raw, error), clock func() time.Time) (CanaryObservation, error) {

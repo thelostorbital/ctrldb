@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // MaintenanceAdmissionObservation is a short read-only confirmation of the
@@ -35,7 +36,7 @@ func InspectEnrolledMaintenanceAdmission(ctx context.Context, root *os.Root, rel
 	if ctx == nil || ctx.Err() != nil || root == nil {
 		return fail()
 	}
-	request, err := VerifyMaintenanceEnvelope(root, pin, envelope, time.Now().UTC())
+	request, err := VerifyMaintenanceEnvelope(root, pin, envelope, walltime.Now())
 	if err != nil {
 		return fail()
 	}
@@ -49,7 +50,7 @@ func inspectEnrolledMaintenanceAdmission(ctx context.Context, root *os.Root, rel
 	fail := func() (MaintenanceAdmissionObservation, error) {
 		return MaintenanceAdmissionObservation{}, ErrMaintenanceRequest
 	}
-	if ctx == nil || ctx.Err() != nil || root == nil || metadata == nil || api == nil || !request.fresh(time.Now().UTC()) || (request.review.Action != "stop" && request.review.Action != "restart") || !noMaintenanceFence(root) {
+	if ctx == nil || ctx.Err() != nil || root == nil || metadata == nil || api == nil || !request.fresh(walltime.Now()) || (request.review.Action != "stop" && request.review.Action != "restart") || !noMaintenanceFence(root) {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, request.request.ValidUntil)
@@ -58,7 +59,7 @@ func inspectEnrolledMaintenanceAdmission(ctx context.Context, root *os.Root, rel
 	if err != nil {
 		return fail()
 	}
-	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	proof, enrollment, activation, err := loadActivatedBoot(root, pin, walltime.Now())
 	if err != nil || !request.matchesEnrollment(proof, enrollment) || currentBootAuthorized(root, activation, proof) != nil || root.Name() != proof.Configuration().StackDirectory {
 		return fail()
 	}
@@ -71,7 +72,7 @@ func inspectEnrolledMaintenanceAdmission(ctx context.Context, root *os.Root, rel
 		return fail()
 	}
 	after, err := observeEnrolledMaintenanceRequest(ctx, root, request, pin, metadata, api)
-	now := time.Now().UTC()
+	now := walltime.Now()
 	if err != nil || !after.fresh(proof.Configuration().Control, now) || !after.held.Continues(before.held, now) || (after.held.SHA256() == before.held.SHA256()) != (after.generation == before.generation) ||
 		native.revalidate(ctx) != nil || revalidateBootEnrollment(root, enrollment) != nil || activation.revalidate(root) != nil || !noMaintenanceFence(root) {
 		return fail()

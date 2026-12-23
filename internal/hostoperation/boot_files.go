@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 type bootFileState struct {
@@ -42,7 +43,7 @@ func (s *SignedBootAuthorization) retainConfigurationFiles(ctx context.Context, 
 	if s == nil || ctx == nil || ctx.Err() != nil || root == nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 {
 		return nil, errBootAuthorization
 	}
-	verified, err := VerifyBootAuthorization(s.key, s.document, s.signature, time.Now().UTC())
+	verified, err := VerifyBootAuthorization(s.key, s.document, s.signature, walltime.Now())
 	if err != nil || root.Name() != verified.grant.Configuration.StackDirectory || verifyVisibleBootRoot(root) != nil {
 		return nil, errBootAuthorization
 	}

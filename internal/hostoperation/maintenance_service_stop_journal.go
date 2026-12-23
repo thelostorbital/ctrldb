@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 var maintenanceServiceStopNames = [2][3]string{
@@ -86,7 +87,7 @@ func (s *maintenanceSession) validServiceStopIntent(index int, record maintenanc
 		i.ExpiresAt.Location() != time.UTC || i.ExpiresAt.Nanosecond() != 0 || i.ExpiresAt.After(provider.ValidUntil.Add(MaxMaintenanceServiceExitWait)) ||
 		i.ExpiresAt.After(r.ObservedAt.Add(5*time.Minute)) ||
 		record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC || record.RecordedAt.Before(r.ObservedAt) ||
-		record.RecordedAt.After(time.Now().UTC()) || !record.RecordedAt.Before(i.ExpiresAt) {
+		record.RecordedAt.After(walltime.Now()) || !record.RecordedAt.Before(i.ExpiresAt) {
 		return false
 	}
 	if index == 1 {
@@ -102,7 +103,7 @@ func validMaintenanceServiceSignal(record maintenanceServiceStopSignalRecord, in
 	return record.Schema == "HostMaintenanceServiceStopSignalV1" && record.OperationID == intent.OperationID && record.IntentSHA256 == intentSHA &&
 		record.Receipt.Schema == "HostServiceStopSignalV1" && record.Receipt.Intent == intent.Intent &&
 		record.Receipt.AcknowledgedAt.Location() == time.UTC && !record.Receipt.AcknowledgedAt.Before(intent.RecordedAt) &&
-		record.RecordedAt.Location() == time.UTC && !record.RecordedAt.Before(record.Receipt.AcknowledgedAt) && !record.RecordedAt.After(time.Now().UTC())
+		record.RecordedAt.Location() == time.UTC && !record.RecordedAt.Before(record.Receipt.AcknowledgedAt) && !record.RecordedAt.After(walltime.Now())
 }
 
 func validMaintenanceServiceStopped(record maintenanceServiceStoppedRecord, signal maintenanceServiceStopSignalRecord, signalSHA string) bool {
@@ -111,7 +112,7 @@ func validMaintenanceServiceStopped(record maintenanceServiceStoppedRecord, sign
 		r.Schema == "HostServiceStoppedV1" && r.Signal == signal.Receipt && r.ProviderFinishedAt.Location() == time.UTC &&
 		!r.ProviderFinishedAt.Before(signal.Receipt.Intent.Running.ObservedAt) && r.ObservedAt.Location() == time.UTC &&
 		!r.ObservedAt.Before(r.ProviderFinishedAt) && !r.ObservedAt.Before(signal.RecordedAt) && !r.ObservedAt.Before(signal.Receipt.AcknowledgedAt) && r.ObservedAt.Before(r.Signal.Intent.ExpiresAt) &&
-		record.RecordedAt.Location() == time.UTC && !record.RecordedAt.Before(r.ObservedAt) && !record.RecordedAt.Before(signal.RecordedAt) && !record.RecordedAt.After(time.Now().UTC())
+		record.RecordedAt.Location() == time.UTC && !record.RecordedAt.Before(r.ObservedAt) && !record.RecordedAt.Before(signal.RecordedAt) && !record.RecordedAt.After(walltime.Now())
 }
 
 func (s *maintenanceSession) checkServiceStopJournal(dir *os.Root) error {

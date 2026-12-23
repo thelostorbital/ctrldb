@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -44,7 +45,7 @@ func ObservePBMRestore(ctx context.Context, id Identity, ca []byte, password hos
 	if ctx == nil || ctx.Err() != nil || intent.Kind != "restore" || VerifyRestoreCommandIntent(intent) != nil {
 		return progress, errRestoreObservation
 	}
-	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	opts, err := clientOptions(id, ca, password, walltime.Now())
 	if err != nil {
 		return progress, errRestoreObservation
 	}
@@ -63,7 +64,7 @@ func ObservePBMRestore(ctx context.Context, id Identity, ca []byte, password hos
 	}()
 	return observePBMRestore(ctx, id, intent, func(ctx context.Context, c bson.D) (bson.Raw, error) {
 		return pbmCommand(ctx, client.Database("admin"), c)
-	}, func() time.Time { return time.Now().UTC() })
+	}, func() time.Time { return walltime.Now() })
 }
 
 func restoreFindCommand(name string) bson.D {

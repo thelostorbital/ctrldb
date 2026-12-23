@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // StartAuthority must bind the loaded engine, verified runtime and volume to
@@ -173,7 +174,7 @@ func (l *LoadedUnits) StartUnits(ctx context.Context, a StartAuthority) (*Runnin
 		if obj.CallWithContext(ctx, manager+".StartUnit", dbus.FlagNoAutoStart, unit, "fail").Store(&job) != nil || jobID(job) == 0 || c.state.untrusted.Load() {
 			return nil, errManager
 		}
-		receipt := StartReceipt{Schema: "HostUnitStartV1", EngineSHA256: l.files.SHA256(), Manager: owner, Unit: unit, JobPath: string(job), JobID: jobID(job), ObservedAt: time.Now().UTC()}
+		receipt := StartReceipt{Schema: "HostUnitStartV1", EngineSHA256: l.files.SHA256(), Manager: owner, Unit: unit, JobPath: string(job), JobID: jobID(job), ObservedAt: walltime.Now()}
 		if recordStart(ctx, a, receipt, false) != nil {
 			return nil, errManager
 		}
@@ -186,7 +187,7 @@ func (l *LoadedUnits) StartUnits(ctx context.Context, a StartAuthority) (*Runnin
 			receipt.MainPID, receipt.InvocationID, err = checkRunningDefinition(ctx, c, l.files, unit, l.directory)
 		}
 		receipt.RunningVerified = event.result == "done" && err == nil
-		receipt.ObservedAt = time.Now().UTC()
+		receipt.ObservedAt = walltime.Now()
 		if recordStart(ctx, a, receipt, true) != nil || event.result != "done" || err != nil {
 			return nil, errManager
 		}

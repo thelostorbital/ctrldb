@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"io"
 	"sync"
 	"time"
@@ -267,7 +268,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
-	if ctx.Err() != nil || time.Now().UTC().Before(previous) {
+	if ctx.Err() != nil || walltime.Now().Before(previous) {
 		return fail()
 	}
 	stage = "refresh-issue"
@@ -286,7 +287,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 	}
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
 	stage = "refresh-proof"
-	proof, err := c.verifyProof(document, signature, sequence, previous, time.Now().UTC())
+	proof, err := c.verifyProof(document, signature, sequence, previous, walltime.Now())
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
@@ -303,7 +304,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 		return fail()
 	}
 	stage = "refresh-dispatch-proof"
-	if _, err := c.verifyProof(document, signature, sequence, previous, time.Now().UTC()); err != nil {
+	if _, err := c.verifyProof(document, signature, sequence, previous, walltime.Now()); err != nil {
 		return fail()
 	}
 	stage = "refresh-write"

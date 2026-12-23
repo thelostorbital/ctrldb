@@ -11,6 +11,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // BootEnableAuthority must verify the approved normal-operation handoff,
@@ -85,7 +86,7 @@ func (r *RunningUnits) EnableAtBoot(ctx context.Context, a BootEnableAuthority) 
 	case <-ctx.Done():
 		return nil, receipt, errManager
 	}
-	receipt = BootEnableReceipt{Schema: "HostEngineBootEnableV1", EngineSHA256: l.files.SHA256(), Manager: c.state.owner.Load().(string), Unit: l.files.UnitName(), Change: engineBootLink(l.directory, l.files.UnitName()), ObservedAt: time.Now().UTC()}
+	receipt = BootEnableReceipt{Schema: "HostEngineBootEnableV1", EngineSHA256: l.files.SHA256(), Manager: c.state.owner.Load().(string), Unit: l.files.UnitName(), Change: engineBootLink(l.directory, l.files.UnitName()), ObservedAt: walltime.Now()}
 	identity, err := os.Lstat(receipt.Change.Source)
 	if err != nil || checkBootDirectory(l.directory, true) != nil || l.checkStartState(ctx, r.receipts) != nil || a.BeforeEnable(ctx, receipt) != nil || a.Revalidate(ctx) != nil || l.checkStartState(ctx, r.receipts) != nil || checkBootDirectory(l.directory, true) != nil || ctx.Err() != nil {
 		return nil, receipt, errManager
@@ -99,7 +100,7 @@ func (r *RunningUnits) EnableAtBoot(ctx context.Context, a BootEnableAuthority) 
 	var changes []UnitFileChange
 	call := c.state.conn.Object(receipt.Manager, managerPath).CallWithContext(ctx, manager+".EnableUnitFiles", dbus.FlagNoAutoStart, []string{receipt.Unit}, false, false)
 	receipt.ReplyAccepted = call.Store(&carriesInstallInfo, &changes) == nil && carriesInstallInfo && len(changes) == 1 && changes[0] == receipt.Change && !c.state.untrusted.Load()
-	receipt.ObservedAt = time.Now().UTC()
+	receipt.ObservedAt = walltime.Now()
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	err = a.RecordEnableResult(recordCtx, receipt)
 	recordCancel()
@@ -115,7 +116,7 @@ func (r *RunningUnits) EnableAtBoot(ctx context.Context, a BootEnableAuthority) 
 		return nil, receipt, errManager
 	}
 	receipt.EnabledVerified = true
-	receipt.ObservedAt = time.Now().UTC()
+	receipt.ObservedAt = walltime.Now()
 	if a.RecordBootVerified(ctx, receipt) != nil || a.Revalidate(ctx) != nil || ctx.Err() != nil || enabled.check(ctx) != nil {
 		return nil, receipt, errManager
 	}

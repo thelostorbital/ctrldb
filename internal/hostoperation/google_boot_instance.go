@@ -16,6 +16,7 @@ import (
 	compute "cloud.google.com/go/compute/apiv1"
 	"cloud.google.com/go/compute/apiv1/computepb"
 	"github.com/googleapis/gax-go/v2"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 	"google.golang.org/api/option"
 )
 
@@ -24,7 +25,7 @@ const bootInstanceKeys = "id name zone status disks boot index interface type mo
 // Only the transport changes. The caller retains the original incarnation,
 // attachment, account, state and two-observation checks on the raw projection.
 func googleBootInstance(ctx context.Context, client *http.Client, token escrowToken, expected BootResourceIdentity, target any) error {
-	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !expected.valid() || token.value == "" || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
+	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !expected.valid() || token.value == "" || !walltime.Now().Add(30*time.Second).Before(token.expires) {
 		return errBootIdentity
 	}
 	base := *client
@@ -52,7 +53,7 @@ const bootDiskKeys = "id name zone status users"
 // googleBootDisk reads one attached disk's projection through the official
 // Compute client with the same single-request transport as the instance read.
 func googleBootDisk(ctx context.Context, client *http.Client, token escrowToken, expected BootResourceIdentity, disk BootDiskIdentity, target any) error {
-	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !expected.valid() || disk.Name == "" || token.value == "" || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
+	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !expected.valid() || disk.Name == "" || token.value == "" || !walltime.Now().Add(30*time.Second).Before(token.expires) {
 		return errBootIdentity
 	}
 	if disk != expected.BootDisk && disk != expected.DataDisk {
@@ -91,7 +92,7 @@ type googleBootInstanceHTTP struct {
 }
 
 func (t *googleBootInstanceHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request == nil || request.URL == nil || t.sent || t.ctx.Err() != nil || request.Context().Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(t.token.expires) ||
+	if request == nil || request.URL == nil || t.sent || t.ctx.Err() != nil || request.Context().Err() != nil || !walltime.Now().Add(30*time.Second).Before(t.token.expires) ||
 		request.Method != http.MethodGet || request.Body != nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" ||
 		request.URL.User != nil || request.URL.Fragment != "" || request.URL.RawQuery != "" || request.URL.EscapedPath() != t.path ||
 		(request.Host != "" && request.Host != request.URL.Host) || request.Header.Get("Authorization") != "" || request.Header.Get("X-Goog-User-Project") != "" {

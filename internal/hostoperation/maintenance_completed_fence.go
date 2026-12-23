@@ -6,10 +6,10 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
 // The expected authorization hash comes from the caller's already verified
@@ -23,7 +23,7 @@ func completedMaintenanceFence(root *os.Root, authorizationSHA string) bool {
 	if err != nil || len(key) != 32 {
 		return false
 	}
-	now := time.Now().UTC()
+	now := walltime.Now()
 	proof, enrollment, activation, err := loadActivatedBoot(root, maintenanceDigest(key), now)
 	if err != nil || proof.SHA256() != authorizationSHA || root.Name() != proof.Configuration().StackDirectory ||
 		!bytes.Equal(key, enrollment["controller-session.pub"].data) {

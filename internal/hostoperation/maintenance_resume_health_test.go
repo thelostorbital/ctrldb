@@ -4,6 +4,7 @@ package hostoperation
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -93,5 +94,32 @@ func TestMaintenanceResumeHealthKeepsOriginalBridgeIdentity(t *testing.T) {
 		if sameResumeBridge(prior, bad) {
 			t.Fatal("changed recovery bridge accepted")
 		}
+	}
+}
+
+func TestResumedDatabaseIsAwaitedUntilReadyOrRefused(t *testing.T) {
+	refused := errors.New("refused")
+	for name, tt := range map[string]struct {
+		readyAt, refusedAt, passes int
+		ok                         bool
+	}{"ready at once": {1, 0, 1, true}, "agent reports later": {3, 0, 3, true}, "refusal is final": {0, 2, 2, false}} {
+		t.Run(name, func(t *testing.T) {
+			passes := 0
+			err := awaitResumedDatabase(context.Background(), time.Millisecond, func(context.Context) (bool, error) {
+				passes++
+				if passes == tt.refusedAt {
+					return true, refused
+				}
+				return passes == tt.readyAt, nil
+			})
+			if (err == nil) != tt.ok || passes != tt.passes {
+				t.Fatal("wrong wait", err, passes)
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if awaitResumedDatabase(ctx, time.Millisecond, func(context.Context) (bool, error) { return false, nil }) == nil {
+		t.Fatal("wait outlived its stage deadline")
 	}
 }

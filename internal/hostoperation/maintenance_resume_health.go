@@ -100,6 +100,32 @@ func samePausedRecovery(original maintenanceDrainRecord, observed hostmongo.PBMP
 	return window == old
 }
 
+const resumedDatabaseInterval = 3 * time.Second
+
+// awaitResumedDatabase repeats one complete read-only pass until it reports
+// ready. Each pass is judged alone. A refusal or the stage deadline ends it.
+func awaitResumedDatabase(ctx context.Context, interval time.Duration, observe func(context.Context) (bool, error)) error {
+	for {
+		if ctx.Err() != nil {
+			return ErrMaintenanceRequest
+		}
+		ready, err := observe(ctx)
+		if err != nil || ctx.Err() != nil {
+			return ErrMaintenanceRequest
+		}
+		if ready {
+			return nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ErrMaintenanceRequest
+		case <-timer.C:
+		}
+	}
+}
+
 func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (maintenanceResumeHealth, error) {
 	fail := func() (maintenanceResumeHealth, error) {
 		if s != nil {
@@ -131,32 +157,42 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 		return fail()
 	}
 	// The health record is bracketed by two new host inspections; the checks
-	// between them may reuse the first (bootHostCustody.recheck).
-	if s.native.revalidate(ctx) != nil {
-		return fail()
-	}
-	s.native.mu.Lock()
-	before := s.native.observation
-	s.native.mu.Unlock()
-	// Bracket the primary/agent reads with the exact original paused document,
-	// empty PBM worker locks and unchanged finalized recovery index.
-	first, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, original.Observation.Paused, original.Backup)
-	if err != nil || !samePausedRecovery(original, first, d.id.ReplicaSet, walltime.Now()) {
-		return fail()
-	}
+	// between them may reuse the first (bootHostCustody.recheck). MongoDB needs
+	// some seconds to become primary after its start, and PBM's agent more to
+	// report again, so a pass that finds either not ready is repeated in full.
+	var before BootHostObservation
+	var first hostmongo.PBMPITRDrainObservation
+	var health DatabaseHealthObservation
 	var primaryAt, agentAt time.Time
-	health, err := readDatabaseHealth(ctx, d.id, d.ca, d.password,
-		func(ctx context.Context, id hostmongo.Identity, ca []byte, password host.Secret) (hostmongo.PrimarySnapshot, error) {
-			value, err := hostmongo.ObservePrimary(ctx, id, ca, password)
-			primaryAt = value.ObservedAt
-			return value, err
-		},
-		func(ctx context.Context, id hostmongo.Identity, ca []byte, password host.Secret) (hostmongo.Snapshot, error) {
-			value, err := hostmongo.ObservePBM(ctx, id, ca, password)
-			agentAt = value.ObservedAt
-			return value, err
-		})
-	if err != nil || !health.PrimaryAvailable || !health.PBMAgentAvailable || !health.PBMStorageReachable {
+	if awaitResumedDatabase(ctx, resumedDatabaseInterval, func(ctx context.Context) (bool, error) {
+		if s.native.revalidate(ctx) != nil {
+			return false, ErrMaintenanceRequest
+		}
+		s.native.mu.Lock()
+		before = s.native.observation
+		s.native.mu.Unlock()
+		// Bracket the primary/agent reads with the exact original paused
+		// document, empty PBM worker locks and unchanged finalized recovery index.
+		first, err = hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, original.Observation.Paused, original.Backup)
+		if err != nil || !samePausedRecovery(original, first, d.id.ReplicaSet, walltime.Now()) {
+			return false, ErrMaintenanceRequest
+		}
+		health, err = readDatabaseHealth(ctx, d.id, d.ca, d.password,
+			func(ctx context.Context, id hostmongo.Identity, ca []byte, password host.Secret) (hostmongo.PrimarySnapshot, error) {
+				value, err := hostmongo.ObservePrimary(ctx, id, ca, password)
+				primaryAt = value.ObservedAt
+				return value, err
+			},
+			func(ctx context.Context, id hostmongo.Identity, ca []byte, password host.Secret) (hostmongo.Snapshot, error) {
+				value, err := hostmongo.ObservePBM(ctx, id, ca, password)
+				agentAt = value.ObservedAt
+				return value, err
+			})
+		if err != nil {
+			return false, ErrMaintenanceRequest
+		}
+		return health.PrimaryAvailable && health.PBMAgentAvailable && health.PBMStorageReachable, nil
+	}) != nil {
 		return fail()
 	}
 	last, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, first.Paused, original.Backup)

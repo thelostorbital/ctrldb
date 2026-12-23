@@ -280,6 +280,50 @@ func (s *maintenanceControllerSession) refreshRestartBeforeStopWithin(owner *con
 	return s.refreshRestartIfNeeded(owner)
 }
 
+// stopServicesRenewing stops the services while the next host request is
+// signed, and sends that request as soon as they have stopped. The host takes
+// no other command during the stop, which uses most of the held request, and
+// signing alone takes 10 to 45 s at live provider speed: a renewal that only
+// started afterwards outlived the held request (live-timings run bf65d403).
+func (s *maintenanceControllerSession) stopServicesRenewing(owner *control.DeploymentOwnership, until time.Time) error {
+	if s == nil || owner == nil {
+		return s.refuseReceiptCommand()
+	}
+	s.renewal.Lock()
+	defer s.renewal.Unlock()
+	type renewal struct {
+		signed []byte
+		err    error
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	next := make(chan renewal, 1)
+	go func() {
+		signed, err := owner.SignedVMMaintenanceHostRequest(ctx, s.approval, s.key, s.history.basis.boot.grant.SessionKeySHA256())
+		next <- renewal{signed, err}
+	}()
+	if err := s.stopServices(until); err != nil {
+		cancel()
+		<-next
+		return err
+	}
+	renewed := <-next
+	s.mu.Lock()
+	covered := s.current() && (!s.requestUntil.Before(s.last.Add(restartRequestRenewalMargin)) || !s.requestUntil.Before(s.approval.ValidUntil()))
+	s.mu.Unlock()
+	if covered {
+		return nil
+	}
+	if renewed.err != nil {
+		return s.refuseAt("request renewal during service stop > signing", renewed.err)
+	}
+	deadline := s.restartDeadline()
+	if deadline.IsZero() {
+		return s.refuseAt("request renewal during service stop > deadline")
+	}
+	return s.refresh(renewed.signed, deadline)
+}
+
 func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.DeploymentOwnership) error {
 	return s.refreshRestartWithin(owner, restartRequestRenewalMargin)
 }
@@ -371,7 +415,7 @@ func (s *maintenanceControllerSession) prepareOriginalRestart(c *ReadClient, own
 		allowance time.Duration
 		run       func(time.Time) error
 	}{
-		{restartStopChainAllowance, s.stopServices},
+		{restartStopChainAllowance, func(until time.Time) error { return s.stopServicesRenewing(owner, until) }},
 		{restartStopChainAllowance, func(time.Time) error {
 			return s.verifyProviderForEngineStop(c, owner, admission.RunningForecastJSON, admission.RetainedForecastJSON)
 		}},

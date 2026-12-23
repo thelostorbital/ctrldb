@@ -495,7 +495,7 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 					recovered := false
 					for _, record := range records {
 						name := record.Name()
-						if strings.HasPrefix(name, resumePrefix) && strings.HasSuffix(name, "-intent.json") {
+						if strings.HasPrefix(name, resumePrefix+"command-") && strings.HasSuffix(name, "-intent.json") {
 							raw, err := os.ReadFile(filepath.Join(b.source.directory.Path(), name))
 							var intent struct{ SignedCommand []byte }
 							var envelope hostoperation.MaintenanceCommandEnvelope

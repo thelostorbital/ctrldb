@@ -93,7 +93,7 @@ func (s *maintenanceResumeController) verifyRecovery(c *ReadClient, owner *contr
 	s.mu.Unlock()
 	var evidence maintenanceResumeEvidence
 	err := whileRenewingRequest(func() error { return s.refreshRestartIfNeeded(owner) }, func() (err error) {
-		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes)
+		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes, nil)
 		return err
 	})
 	s.mu.Lock()
@@ -122,9 +122,10 @@ type maintenanceResumeEvidence struct {
 // host exchanges while these provider reads run (they take minutes at provider
 // speed), so the reads are bounded by the session limit, not by one request.
 // The caller consumes the session on error. Both recovery stages use the same
-// concrete SDK reads, each with its own authenticated input.
+// concrete SDK reads, each with its own authenticated input. beforeRoute, when
+// set, runs once the PITR bytes are verified and before the route is read.
 func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input hostoperation.PITRVerificationInput,
-	running, retained []byte, maxBytes int64) (maintenanceResumeEvidence, error) {
+	running, retained []byte, maxBytes int64, beforeRoute func() error) (maintenanceResumeEvidence, error) {
 	fail := func() (maintenanceResumeEvidence, error) { return maintenanceResumeEvidence{}, errVMMaintenanceSession }
 	current := func() bool {
 		s.mu.Lock()
@@ -148,6 +149,11 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 	pitr, err := verifier.VerifyPITRBytes(ctx, input)
 	if err != nil || !current() {
 		return fail()
+	}
+	if beforeRoute != nil {
+		if err := beforeRoute(); err != nil || !current() {
+			return fail()
+		}
 	}
 	route, err := c.verifyOriginalVMMaintenanceRouteBytes(ctx, h, input, pitr, maxBytes-pitr.Size)
 	if err != nil || !current() {

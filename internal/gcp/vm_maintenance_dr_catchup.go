@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -147,14 +148,47 @@ func (s *maintenanceControllerSession) catchUpDRCopy(c *ReadClient) error {
 		return errMaintenanceDRCatchUp
 	}
 	s.mu.Lock()
-	ok := s.current() && s.drained != nil && s.bridged == nil && s.journal != nil && s.history != nil && s.history.basis != nil && s.history.basis.source != nil
-	if ok {
-		_, exists := s.journal.records["dr-catch-up-intent"]
-		ok = !exists
-	}
-	h, ctx := s.history, s.ctx
+	ok := s.current() && s.drained != nil && s.bridged == nil && s.journal != nil
+	h, ctx, journal := s.history, s.ctx, s.journal
 	s.mu.Unlock()
 	if !ok {
+		return refusalError{errMaintenanceDRCatchUp, "DR catch-up session"}
+	}
+	return c.catchUpMaintenanceDR(ctx, h, journal, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.current() && ctx.Err() == nil
+	})
+}
+
+// catchUpDRCopy copies the first chunk written after PITR resumed. The
+// completion check requires every chunk of the recovered window in DR, and the
+// hourly run would come too late. It runs between the chunk's own byte check,
+// which needs the host's fresh window, and the route check.
+func (s *maintenanceResumeController) catchUpDRCopy(c *ReadClient) error {
+	if s == nil || c == nil || c.clock == nil {
+		return errMaintenanceDRCatchUp
+	}
+	s.mu.Lock()
+	ok := s.current() && s.recovered != nil && s.completionRecovery == nil
+	ctx, journal := s.ctx, s.journal
+	s.mu.Unlock()
+	if !ok {
+		return refusalError{errMaintenanceDRCatchUp, "DR catch-up session"}
+	}
+	return c.catchUpMaintenanceDR(ctx, s.parent.history, journal, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.current() && ctx.Err() == nil
+	})
+}
+
+// catchUpMaintenanceDR runs the deployment's transfer job once per journal.
+func (c *ReadClient) catchUpMaintenanceDR(ctx context.Context, h *originalVMMaintenanceHistory, journal *deploymentWriteJournalFiles, stillCurrent func() bool) error {
+	if h == nil || h.basis == nil || h.basis.source == nil || journal == nil {
+		return refusalError{errMaintenanceDRCatchUp, "DR catch-up session"}
+	}
+	if _, exists := journal.record("dr-catch-up-intent"); exists {
 		return refusalError{errMaintenanceDRCatchUp, "DR catch-up session"}
 	}
 	transfer, ok := h.basis.source.drTransfer()
@@ -162,11 +196,6 @@ func (s *maintenanceControllerSession) catchUpDRCopy(c *ReadClient) error {
 		return refusalError{errMaintenanceDRCatchUp, "DR catch-up job record"}
 	}
 	account, project, number := h.review.Account, h.review.Project, h.review.ProjectNumber
-	stillCurrent := func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.current() && ctx.Err() == nil
-	}
 	clock := func() time.Time { return c.clock().UTC() }
 	ops := maintenanceDRCatchUpOps{
 		now: clock,
@@ -194,7 +223,7 @@ func (s *maintenanceControllerSession) catchUpDRCopy(c *ReadClient) error {
 				return nil, errMaintenanceDRCatchUp
 			}
 			target := drTransferWriteTarget{Account: account, Project: project, Kind: "run", Name: job, RequestID: id, Body: body}
-			if !target.valid() || !stillCurrent() || s.journal.write("dr-catch-up-intent", struct {
+			if !target.valid() || !stillCurrent() || journal.write("dr-catch-up-intent", struct {
 				Schema, ReviewSHA256, JobSHA256 string
 				Target                          drTransferWriteTarget
 				RecordedAt                      time.Time
@@ -204,12 +233,12 @@ func (s *maintenanceControllerSession) catchUpDRCopy(c *ReadClient) error {
 			dispatched := clock()
 			raw, dispatchErr := c.mutateDRTransfer(ctx, target)
 			// Record before judging the response or the session.
-			if s.journal.write("dr-catch-up-response", struct {
+			if journal.write("dr-catch-up-response", struct {
 				Schema, IntentSHA256     string
 				Response                 json.RawMessage
 				TransportSucceeded       bool
 				DispatchedAt, ReceivedAt time.Time
-			}{"VMMaintenanceDRCatchUpResponseV1", backupHash(s.journal.records["dr-catch-up-intent"].data), json.RawMessage(validJSONOrNull(raw)), dispatchErr == nil, dispatched, clock()}) != nil ||
+			}{"VMMaintenanceDRCatchUpResponseV1", backupHash(journal.data("dr-catch-up-intent")), json.RawMessage(validJSONOrNull(raw)), dispatchErr == nil, dispatched, clock()}) != nil ||
 				dispatchErr != nil || !stillCurrent() {
 				return nil, errMaintenanceDRCatchUp
 			}
@@ -217,8 +246,8 @@ func (s *maintenanceControllerSession) catchUpDRCopy(c *ReadClient) error {
 		},
 	}
 	operation, err := catchUpMaintenanceDRCopy(ops, transfer.Job, clock().Add(maintenanceDRCatchUpWait))
-	if _, dispatched := s.journal.records["dr-catch-up-intent"]; dispatched {
-		if s.journal.write("dr-catch-up-outcome", struct {
+	if _, dispatched := journal.record("dr-catch-up-intent"); dispatched {
+		if journal.write("dr-catch-up-outcome", struct {
 			Schema, Operation string
 			Succeeded         bool
 			RecordedAt        time.Time

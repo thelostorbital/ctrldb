@@ -464,6 +464,12 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 						t.Fatal("restart result lacks exact durable completion", err)
 					}
 					assertMaintenanceDRCatchUpBeforeBridge(t, b.source.directory.Path(), prefix)
+					// The first chunk after the restart is copied to DR as well.
+					var copied struct{ Succeeded bool }
+					raw, err = os.ReadFile(filepath.Join(b.source.directory.Path(), strings.TrimSuffix(prefix, ".")+"-resume.dr-catch-up-outcome.json"))
+					if err != nil || json.Unmarshal(raw, &copied) != nil || !copied.Succeeded {
+						t.Fatal("restart lacks the DR copy of its first new chunk", err)
+					}
 				}
 				if uncertainRelease {
 					if err == nil || !json.Valid(result) {

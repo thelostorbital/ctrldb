@@ -38,7 +38,7 @@ func (v vmMaintenanceCredential) matches(h *originalVMMaintenanceHistory, a cont
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.history != h || j.approval.Scope() != a.Scope() || !j.consumed || !j.custodyCurrent() || !j.unchanged() || len(j.records["ready"].data) == 0 || !originalMaintenanceLoginMatches(h, a, now) || now.Before(j.started) || !now.Before(v.access.ExpiresAt) || v.access.ExpiresAt.After(j.until) {
+	if j.history != h || j.approval.Scope() != a.Scope() || !j.consumed || !j.custodyCurrent() || !j.unchanged() || len(j.data("ready")) == 0 || !originalMaintenanceLoginMatches(h, a, now) || now.Before(j.started) || !now.Before(v.access.ExpiresAt) || v.access.ExpiresAt.After(j.until) {
 		return false
 	}
 	return originalMaintenanceAccessMatches(h.basis, v.access, now, 5*time.Minute)
@@ -244,7 +244,7 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		if j.write("dispatch", struct {
 			Schema, IntentSHA256, AdmissionSHA256 string
 			At                                    time.Time
-		}{"VMMaintenanceCredentialDispatchV1", backupHash(j.records["intent"].data), backupHash(j.records["admission"].data), last}) != nil || !fresh() {
+		}{"VMMaintenanceCredentialDispatchV1", backupHash(j.data("intent")), backupHash(j.data("admission")), last}) != nil || !fresh() {
 			return refuse("dispatch record")
 		}
 		dispatched := last
@@ -306,7 +306,7 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 	if j.write("ready", struct {
 		Schema, ResultSHA256    string
 		CompletedAt, ValidUntil time.Time
-	}{"VMMaintenanceCredentialReadyV1", backupHash(j.records["result"].data), now, access.ExpiresAt}) != nil {
+	}{"VMMaintenanceCredentialReadyV1", backupHash(j.data("result")), now, access.ExpiresAt}) != nil {
 		return fail()
 	}
 	finished := clock().UTC()

@@ -84,10 +84,10 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		return fail(4)
 	}
 	prefix := "provider-" + action
-	if _, exists := s.journal.records[prefix+"-intent"]; exists {
+	if _, exists := s.journal.record(prefix + "-intent"); exists {
 		return fail(5)
 	}
-	if _, exists := s.journal.records[prefix+"-boundary"]; exists {
+	if _, exists := s.journal.record(prefix + "-boundary"); exists {
 		return fail(6)
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, until.Sub(s.last))
@@ -120,7 +120,7 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		Disks                                                  [2][2][]byte
 		ObservedAt, ValidUntil                                 time.Time
 	}{"OriginalVMMaintenancePowerIntentV1", s.approval.Scope().EnvelopeSHA256, h.digest,
-		backupHash(s.journal.records["intent"].data), target, before.instances, before.disks, before.observedAt, before.validUntil}) != nil ||
+		backupHash(s.journal.data("intent")), target, before.instances, before.disks, before.observedAt, before.validUntil}) != nil ||
 		!s.providerCurrent() || ctx.Err() != nil || !admitted() || !before.current(target, expected, s.last) {
 		return fail(10)
 	}
@@ -133,7 +133,7 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		Response                 []byte
 		TransportSucceeded       bool
 		DispatchedAt, ReceivedAt time.Time
-	}{"OriginalVMMaintenancePowerResponseV1", backupHash(s.journal.records[prefix+"-intent"].data), raw, dispatchErr == nil, dispatched, received}) != nil {
+	}{"OriginalVMMaintenancePowerResponseV1", backupHash(s.journal.data(prefix + "-intent")), raw, dispatchErr == nil, dispatched, received}) != nil {
 		return fail(11)
 	}
 	submission, parseErr := parseInstancePowerSubmission(raw, target, dispatched, received)
@@ -171,8 +171,8 @@ func (s *maintenanceControllerSession) changePower(action, requestID string, unt
 		Instances                            [3][]byte
 		Disks                                [2][2][]byte
 		ObservedAt, ValidUntil, RecordedAt   time.Time
-	}{"OriginalVMMaintenancePowerOutcomeV1", backupHash(s.journal.records[prefix+"-intent"].data),
-		backupHash(s.journal.records[prefix+"-response"].data), succeeded, observed.operation,
+	}{"OriginalVMMaintenancePowerOutcomeV1", backupHash(s.journal.data(prefix + "-intent")),
+		backupHash(s.journal.data(prefix + "-response")), succeeded, observed.operation,
 		observed.instances, observed.disks, observed.observedAt, observed.validUntil, s.clock().UTC()}) != nil ||
 		!succeeded || !s.providerCurrent() || ctx.Err() != nil || !observed.current(expected, action, s.last) {
 		return fail(12)

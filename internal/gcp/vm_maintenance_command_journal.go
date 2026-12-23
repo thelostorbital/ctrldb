@@ -158,7 +158,7 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 	if s.journal.write(prefix+"-intent", struct {
 		Schema, SessionIntentSHA256, ChallengeSHA256 string
 		SignedCommand                                []byte
-	}{"VMMaintenanceHostCommandIntentV1", backupHash(s.journal.records["intent"].data), backupHash(s.journal.records["challenge"].data), signed}) != nil || !s.current() || (kind == "begin" && !s.last.Before(s.admissionUntil)) {
+	}{"VMMaintenanceHostCommandIntentV1", backupHash(s.journal.data("intent")), backupHash(s.journal.data("challenge")), signed}) != nil || !s.current() || (kind == "begin" && !s.last.Before(s.admissionUntil)) {
 		return fail(7)
 	}
 	var result hostoperation.MaintenanceCommandResult
@@ -178,7 +178,7 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 		Schema, CommandIntentSHA256 string
 		Succeeded                   bool
 		RecordedAt                  time.Time
-	}{"VMMaintenanceHostCommandOutcomeV1", backupHash(s.journal.records[prefix+"-intent"].data), exchangeErr == nil, s.clock().UTC()})
+	}{"VMMaintenanceHostCommandOutcomeV1", backupHash(s.journal.data(prefix + "-intent")), exchangeErr == nil, s.clock().UTC()})
 	switch {
 	case recordErr != nil:
 		return fail(8)
@@ -255,8 +255,23 @@ func (s *maintenanceControllerSession) lapsed() string {
 	return reason
 }
 
+// maintenanceJournalUnchanged also refuses files the journal did not write. The
+// signed request is renewed in the background while other work writes records,
+// so the listing and the records are compared under one lock: a record file
+// that is on disk but not yet in the map would otherwise look foreign and
+// refuse the restart (race found 24 Dec 2026, run 19115036).
 func maintenanceJournalUnchanged(j *deploymentWriteJournalFiles) bool {
-	if j == nil || !j.unchanged() {
+	if j == nil {
+		return false
+	}
+	j.recordsMu.Lock()
+	defer j.recordsMu.Unlock()
+	return maintenanceJournalUnchangedLocked(j)
+}
+
+// maintenanceJournalUnchangedLocked is for a caller that holds recordsMu.
+func maintenanceJournalUnchangedLocked(j *deploymentWriteJournalFiles) bool {
+	if !j.unchangedLocked() {
 		return false
 	}
 	entries, err := os.ReadDir(j.directory.Path())

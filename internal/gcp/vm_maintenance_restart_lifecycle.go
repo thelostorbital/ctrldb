@@ -95,7 +95,7 @@ func (v *originalVMRestartCompletion) result(now time.Time) ([]byte, error) {
 		v.resumed.parent != v.parent || !v.resumed.controllerCompleted ||
 		!v.parent.approval.ValidAt(now) || v.parent.history == nil || !v.parent.history.current(now) ||
 		!v.parent.credentialEvidenceUnchanged() || !maintenanceJournalUnchanged(v.parent.journal) || !maintenanceJournalUnchanged(v.resumed.journal) ||
-		len(v.data) == 0 || !bytes.Equal(v.data, v.parent.journal.records["restart-completed"].data) {
+		len(v.data) == 0 || !bytes.Equal(v.data, v.parent.journal.data("restart-completed")) {
 		return nil, errVMMaintenanceSession
 	}
 	return bytes.Clone(v.data), nil

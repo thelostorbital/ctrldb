@@ -125,7 +125,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 				}
 				completion = backupHash(raw)
 				resumeJournal = maintenanceJournalDigest(child.journal)
-				controllerCompletion = backupHash(child.journal.records["completed"].data)
+				controllerCompletion = backupHash(child.journal.data("completed"))
 				finalHealthAt = child.completionHealth.Health.Health.ObservedAt
 				finalUntil = maintenanceEarliestDeadline(c.clock().UTC(), child.until, child.requestUntil,
 					child.completionRecovery.PITR.ValidUntil, child.completionRecovery.Route.ValidUntil, child.completionRecovery.Boundary.ValidUntil)
@@ -150,12 +150,12 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 			ResumeJournalSHA256, HostCompletionSHA256, ControllerCompletionSHA256       string
 			VerifiedAt, ValidUntil                                                      time.Time
 		}{"OriginalVMRestartVerifiedV1", s.approval.Scope().EnvelopeSHA256, s.history.digest,
-			backupHash(s.journal.records["provider-stop-outcome"].data), backupHash(s.journal.records["provider-start-outcome"].data),
+			backupHash(s.journal.data("provider-stop-outcome")), backupHash(s.journal.data("provider-start-outcome")),
 			resumeJournal, completion, controllerCompletion, now, finalUntil}) != nil || !maintenanceJournalUnchanged(s.journal) {
 			s.failed = true
 			return errVMMaintenanceSession
 		}
-		verified = bytes.Clone(s.journal.records["restart-verified"].data)
+		verified = bytes.Clone(s.journal.data("restart-verified"))
 		return nil
 	})
 	now := c.clock().UTC()
@@ -190,7 +190,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 	}
 	completed := &originalVMRestartCompletion{parent: parent, resumed: resumed, owner: o.Owned.Owner,
 		healthAt: finalHealthAt, verifiedAt: finished, until: releaseUntil,
-		data: bytes.Clone(parent.journal.records["restart-completed"].data)}
+		data: bytes.Clone(parent.journal.data("restart-completed"))}
 	if _, err := completed.result(finished); err != nil {
 		return fail()
 	}

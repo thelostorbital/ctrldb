@@ -139,7 +139,7 @@ func (s *maintenanceControllerSession) verifyProviderForEngineStop(c *ReadClient
 	recorded := s.current() && !boundary.ObservedAt.Before(entered) &&
 		boundary.Matches(h.digest, s.approval.Scope().EnvelopeSHA256, h.review.RecoverySHA256, s.last)
 	if recorded {
-		_, exists := s.journal.records["provider-engine-stop-boundary"]
+		_, exists := s.journal.record("provider-engine-stop-boundary")
 		recorded = !exists && s.journal.write("provider-engine-stop-boundary", boundary) == nil
 	}
 	if !recorded {

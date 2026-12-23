@@ -172,7 +172,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			session.mu.Lock()
 			defer session.mu.Unlock()
 			finished := session.finished && !session.failed
-			finalOutcome = backupHash(journal.records[fmt.Sprintf("command-%06d-outcome", session.sequence)].data)
+			finalOutcome = backupHash(journal.data(fmt.Sprintf("command-%06d-outcome", session.sequence)))
 			if workErr != nil || !finished || sessionCtx.Err() != nil || !maintenanceJournalUnchanged(journal) || !h.current(clock().UTC()) {
 				return errVMMaintenanceSession
 			}
@@ -229,7 +229,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		Schema, ApprovalSHA256, ReviewSHA256, IntentSHA256, ChallengeSHA256, FinalOutcomeSHA256, OwnerEvidenceSHA256 string
 		Ownership                                                                                                    json.RawMessage
 		CompletedAt                                                                                                  time.Time
-	}{"OriginalVMMaintenanceHostSessionV1", approval.Scope().EnvelopeSHA256, h.digest, backupHash(journal.records["intent"].data), backupHash(journal.records["challenge"].data), finalOutcome, evidence.SHA256(), evidence.JSON(), now}
+	}{"OriginalVMMaintenanceHostSessionV1", approval.Scope().EnvelopeSHA256, h.digest, backupHash(journal.data("intent")), backupHash(journal.data("challenge")), finalOutcome, evidence.SHA256(), evidence.JSON(), now}
 	if journal.write("session-completed", receipt) != nil || !maintenanceJournalUnchanged(journal) {
 		return fail()
 	}
@@ -237,7 +237,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 	if ctx.Err() != nil || finished.Before(now) || !finished.Before(until) || !approval.ValidAt(finished) || !evidence.FreshAt(finished) || !h.current(finished) {
 		return fail()
 	}
-	return bytes.Clone(journal.records["session-completed"].data), nil
+	return bytes.Clone(journal.data("session-completed")), nil
 }
 
 func (c *ReadClient) duringOwnedOriginalVMMaintenanceSession(ctx context.Context, o OriginalVMMaintenanceOwnedInspectionOptions, credential *maintenanceHostCredential, work func(*maintenanceControllerSession) error) ([]byte, error) {

@@ -47,7 +47,7 @@ func (s *maintenanceControllerSession) beginRecoveryPhase(owner *control.Deploym
 		Succeeded                   bool
 		RecordedAt                  time.Time
 	}
-	raw := s.journal.records[fmt.Sprintf("command-%06d-outcome", s.sequence)].data
+	raw := s.journal.data(fmt.Sprintf("command-%06d-outcome", s.sequence))
 	if !canonicalGrowthRecord(raw, &final) || final.Schema != "VMMaintenanceHostCommandOutcomeV1" || !final.Succeeded ||
 		!maintenanceTimeBetween(final.RecordedAt, time.Time{}, s.last) {
 		return fail()
@@ -58,8 +58,8 @@ func (s *maintenanceControllerSession) beginRecoveryPhase(owner *control.Deploym
 	if s.journal.write("recovery-phase", struct {
 		Schema, StopOutcomeSHA256, StartOutcomeSHA256, FinishedHostSHA256 string
 		EnteredAt, ValidUntil                                             time.Time
-	}{"OriginalVMMaintenanceRecoveryPhaseV1", backupHash(s.journal.records["provider-stop-outcome"].data),
-		backupHash(s.journal.records["provider-start-outcome"].data), backupHash(raw), s.last, s.until}) != nil ||
+	}{"OriginalVMMaintenanceRecoveryPhaseV1", backupHash(s.journal.data("provider-stop-outcome")),
+		backupHash(s.journal.data("provider-start-outcome")), backupHash(raw), s.last, s.until}) != nil ||
 		!s.providerCurrent() || !s.powerStarted.current(expected, "start", s.last) {
 		return fail()
 	}

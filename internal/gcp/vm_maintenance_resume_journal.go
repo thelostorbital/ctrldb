@@ -16,7 +16,12 @@ import (
 )
 
 func maintenanceJournalDigest(j *deploymentWriteJournalFiles) string {
-	if !maintenanceJournalUnchanged(j) {
+	if j == nil {
+		return ""
+	}
+	j.recordsMu.Lock()
+	defer j.recordsMu.Unlock()
+	if !maintenanceJournalUnchangedLocked(j) {
 		return ""
 	}
 	digests := make(map[string]string, len(j.records))
@@ -37,8 +42,8 @@ func prepareMaintenanceResumeJournal(parent *maintenanceControllerSession, signe
 		return nil, errVMMaintenanceSession
 	}
 	digest := maintenanceJournalDigest(parent.journal)
-	if !maintenanceNonzeroHash(digest) || len(parent.journal.records["provider-start-outcome"].data) == 0 ||
-		len(parent.journal.records["provider-stop-outcome"].data) == 0 {
+	if !maintenanceNonzeroHash(digest) || len(parent.journal.data("provider-start-outcome")) == 0 ||
+		len(parent.journal.data("provider-stop-outcome")) == 0 {
 		return nil, errVMMaintenanceSession
 	}
 	directory := parent.journal.directory
@@ -62,7 +67,7 @@ func prepareMaintenanceResumeJournal(parent *maintenanceControllerSession, signe
 		SignedRequest                                                                                           []byte
 		IntendedAt, ValidUntil                                                                                  time.Time
 	}{"VMMaintenanceResumeHostIntentV1", parent.approval.Scope().EnvelopeSHA256, parent.history.digest, digest,
-		backupHash(parent.journal.records["provider-stop-outcome"].data), backupHash(parent.journal.records["provider-start-outcome"].data),
+		backupHash(parent.journal.data("provider-stop-outcome")), backupHash(parent.journal.data("provider-start-outcome")),
 		bytes.Clone(signed), at, until}) != nil || maintenanceJournalDigest(parent.journal) != digest || parent.ctx.Err() != nil {
 		return nil, errVMMaintenanceSession
 	}
@@ -116,7 +121,7 @@ func (s *maintenanceResumeController) exchange(kind string, payload []byte, unti
 	if s.journal.write(prefix+"-intent", struct {
 		Schema, SessionIntentSHA256, ChallengeSHA256 string
 		SignedCommand                                []byte
-	}{"VMMaintenanceResumeHostCommandIntentV1", backupHash(s.journal.records["intent"].data), backupHash(s.journal.records["challenge"].data), signed}) != nil || !s.current() {
+	}{"VMMaintenanceResumeHostCommandIntentV1", backupHash(s.journal.data("intent")), backupHash(s.journal.data("challenge")), signed}) != nil || !s.current() {
 		return fail()
 	}
 	s.commandStarted = command.IssuedAt
@@ -136,7 +141,7 @@ func (s *maintenanceResumeController) exchange(kind string, payload []byte, unti
 		Schema, CommandIntentSHA256 string
 		Succeeded                   bool
 		RecordedAt                  time.Time
-	}{"VMMaintenanceResumeHostCommandOutcomeV1", backupHash(s.journal.records[prefix+"-intent"].data), exchangeErr == nil, p.clock().UTC()})
+	}{"VMMaintenanceResumeHostCommandOutcomeV1", backupHash(s.journal.data(prefix + "-intent")), exchangeErr == nil, p.clock().UTC()})
 	if recordErr != nil || exchangeErr != nil || !s.current() {
 		return fail()
 	}

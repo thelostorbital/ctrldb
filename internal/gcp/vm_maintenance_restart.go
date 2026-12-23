@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
@@ -280,6 +281,18 @@ func (s *maintenanceControllerSession) refreshRestartBeforeStopWithin(owner *con
 	return s.refreshRestartIfNeeded(owner)
 }
 
+// extendsMaintenanceRequest reports whether a newly signed request lasts longer
+// than the held one. A request lasts no longer than the owner's latest lock
+// renewal, so one signed soon after another can end at the same time. The host
+// accepts only a longer one; the held request is then as good and is kept
+// (live-timings run bf92da0d refused a renewal seven seconds after another).
+// An unreadable request is left to refresh, which refuses it by name.
+func extendsMaintenanceRequest(signed []byte, held time.Time) bool {
+	var envelope hostoperation.MaintenanceEnvelope
+	var request hostoperation.MaintenanceRequest
+	return !canonicalGrowthRecord(signed, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) || request.ValidUntil.After(held)
+}
+
 // stopServicesRenewing stops the services while the next host request is
 // signed, and sends that request as soon as they have stopped. The host takes
 // no other command during the stop, which uses most of the held request, and
@@ -291,31 +304,54 @@ func (s *maintenanceControllerSession) stopServicesRenewing(owner *control.Deplo
 	}
 	s.renewal.Lock()
 	defer s.renewal.Unlock()
+	s.mu.Lock()
+	held, limit := s.requestUntil, s.approval.ValidUntil()
+	s.mu.Unlock()
 	type renewal struct {
 		signed []byte
 		err    error
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
-	next := make(chan renewal, 1)
+	next, stopped := make(chan renewal, 1), make(chan struct{})
 	go func() {
-		signed, err := owner.SignedVMMaintenanceHostRequest(ctx, s.approval, s.key, s.history.basis.boot.grant.SessionKeySHA256())
-		next <- renewal{signed, err}
+		// Before the owner's next lock renewal a new request ends with the held
+		// one, so sign again until it lasts long enough for the check that
+		// follows. Signing may renew the lock: it is never cancelled, only not
+		// repeated once the stop has ended.
+		for {
+			signed, err := owner.SignedVMMaintenanceHostRequest(s.ctx, s.approval, s.key, s.history.basis.boot.grant.SessionKeySHA256())
+			if err != nil || extendsMaintenanceRequest(signed, held.Add(restartEngineStopAllowance)) || extendsMaintenanceRequest(signed, limit.Add(-time.Nanosecond)) {
+				next <- renewal{signed, err}
+				return
+			}
+			select {
+			case <-stopped:
+				next <- renewal{signed, nil}
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
 	}()
-	if err := s.stopServices(until); err != nil {
-		cancel()
-		<-next
+	err := s.stopServices(until)
+	close(stopped)
+	renewed := <-next
+	if err != nil {
 		return err
 	}
-	renewed := <-next
 	s.mu.Lock()
-	covered := s.current() && (!s.requestUntil.Before(s.last.Add(restartRequestRenewalMargin)) || !s.requestUntil.Before(s.approval.ValidUntil()))
+	covered := s.current() && (!s.requestUntil.Before(s.last.Add(restartRequestRenewalMargin)) || !s.requestUntil.Before(limit))
 	s.mu.Unlock()
 	if covered {
 		return nil
 	}
 	if renewed.err != nil {
 		return s.refuseAt("request renewal during service stop > signing", renewed.err)
+	}
+	s.mu.Lock()
+	kept := s.current() && !extendsMaintenanceRequest(renewed.signed, s.requestUntil)
+	s.mu.Unlock()
+	if kept {
+		// The next stage renews again before it runs.
+		return nil
 	}
 	deadline := s.restartDeadline()
 	if deadline.IsZero() {
@@ -360,6 +396,10 @@ func (s *maintenanceControllerSession) refreshRestartWithin(owner *control.Deplo
 	// The refresh's deadline is taken after signing, from the still-current
 	// request and session bounds.
 	s.mu.Lock()
+	if s.current() && !extendsMaintenanceRequest(signed, s.requestUntil) {
+		s.mu.Unlock()
+		return nil
+	}
 	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
 	if !s.fenceAcknowledged {
 		bounds = append(bounds, s.admissionUntil)
@@ -468,6 +508,12 @@ func (s *maintenanceResumeController) refreshRestartIfNeeded(owner *control.Depl
 	signed, err := owner.SignedVMMaintenanceHostRequest(s.ctx, p.approval, p.key, p.history.basis.boot.grant.SessionKeySHA256())
 	if err != nil || until.IsZero() {
 		return s.refuse()
+	}
+	s.mu.Lock()
+	kept := s.current() && !extendsMaintenanceRequest(signed, s.requestUntil)
+	s.mu.Unlock()
+	if kept {
+		return nil
 	}
 	return s.refresh(signed, until)
 }

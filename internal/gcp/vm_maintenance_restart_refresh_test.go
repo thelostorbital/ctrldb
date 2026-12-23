@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
@@ -205,5 +206,32 @@ func TestRestartStopRenewsOnlyWhenRequestCannotCoverStopChain(t *testing.T) {
 		})
 	if err == nil || failure != "" || !skipped || !renewedShort {
 		t.Fatal("stop-chain renewal rule", err, failure, skipped, renewedShort)
+	}
+}
+
+// A request signed soon after another ends with it: the owner's latest lock
+// renewal bounds both. The held request is then kept, not refused.
+func TestMaintenanceRequestRenewalKeepsAnEquallyLongRequest(t *testing.T) {
+	f := newMaintenanceSessionFixture(t, "restart")
+	defer func() { _ = f.manager.Stop(context.Background()) }()
+	signed, err := f.owner.SignedVMMaintenanceHostRequest(context.Background(), f.approval, f.key, f.h.basis.boot.grant.SessionKeySHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope hostoperation.MaintenanceEnvelope
+	var request hostoperation.MaintenanceRequest
+	if !canonicalGrowthRecord(signed, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) {
+		t.Fatal("request fixture")
+	}
+	for held, want := range map[time.Time]bool{
+		request.ValidUntil: false, request.ValidUntil.Add(time.Second): false, request.ValidUntil.Add(-time.Nanosecond): true,
+	} {
+		if extendsMaintenanceRequest(signed, held) != want {
+			t.Fatal("wrong renewal decision", request.ValidUntil, held)
+		}
+	}
+	// refresh refuses an unreadable request by name.
+	if !extendsMaintenanceRequest([]byte("{}"), request.ValidUntil) {
+		t.Fatal("unreadable request silently kept")
 	}
 }

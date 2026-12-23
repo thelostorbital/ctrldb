@@ -110,6 +110,41 @@ func (c *bootHostCustody) revalidate(ctx context.Context) error {
 	return nil
 }
 
+// bootHostReuseMargin leaves a reused inspection time to serve the step it
+// admits before its own validity ends.
+const bootHostReuseMargin = 5 * time.Second
+
+// reusable reports whether a completed inspection is still inside its own
+// validity (30 seconds from its provider reads), less the margin.
+func (o BootHostObservation) reusable(now time.Time) bool {
+	return !o.ObservedAt.IsZero() && !now.Before(o.ObservedAt) && now.Before(o.ValidUntil.Add(-bootHostReuseMargin))
+}
+
+// recheck verifies the retained configuration, runtime and volume, and repeats
+// the full host inspection only once the last one nears the end of its own
+// validity, as an ordinary boot does before each manager effect. The full
+// inspection reads the provider and hashes the 250 MB runtime again (about 3 s
+// on a real host); live attempts 176, 177 and 179 spent the stop window on
+// repeating it. Callers that need a new inspection use revalidate.
+func (c *bootHostCustody) recheck(ctx context.Context) error {
+	if c == nil {
+		return errBootAuthorization
+	}
+	c.mu.Lock()
+	if c.closed || c.failed || ctx == nil || ctx.Err() != nil || c.root == nil || c.proof == nil || c.runtime == nil || c.volume == nil || c.configuration == nil ||
+		c.configuration.revalidate(ctx) != nil || c.runtime.Revalidate(ctx) != nil || c.volume.Revalidate(ctx) != nil || ctx.Err() != nil {
+		c.failed = true
+		c.mu.Unlock()
+		return errBootAuthorization
+	}
+	reuse := c.observation.reusable(time.Now().UTC())
+	c.mu.Unlock()
+	if reuse {
+		return nil
+	}
+	return c.revalidate(ctx)
+}
+
 func (s *SignedBootAuthorization) retainHost(ctx context.Context, root *os.Root, releaseKey []byte, version string) (*bootHostCustody, error) {
 	fail := func() (*bootHostCustody, error) { return nil, errBootAuthorization }
 	if s == nil || ctx == nil || ctx.Err() != nil || root == nil || version == "" || len(releaseKey) == 0 || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 {

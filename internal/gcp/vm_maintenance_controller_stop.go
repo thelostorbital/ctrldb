@@ -19,12 +19,12 @@ import (
 // The authenticated host verifies original container creation and clean exits.
 // The controller additionally binds that response to this operation, recovery
 // boundary, configured stack and command time before permitting engine stop.
-// The provider check admits PBM's stop signal, which must be acknowledged
-// before it expires; MongoDB's signal follows PBM's clean exit and the host's
-// own owner, paused-PITR and engine rechecks. Both stops end at most
+// The one-minute provider check must still be valid when the command is sent
+// and when it starts on the host. Each signal then follows the host's own new
+// owner, paused-PITR, host and engine checks, and both clean exits end at most
 // hostoperation.MaxMaintenanceServiceExitWait after the check, within the
-// signed request (owner decisions 2026-12-20 and 2026-12-22: live attempts
-// 171, 176 and 177 ran out of the one-minute check).
+// signed request (owner decision 2026-12-23: live attempts 171, 176, 177 and
+// 179 ran out of the one-minute check).
 func (s *maintenanceControllerSession) stopServices(until time.Time) error {
 	if s == nil {
 		return s.refuseReceiptCommand()
@@ -39,8 +39,7 @@ func (s *maintenanceControllerSession) stopServices(until time.Time) error {
 	c := s.history.basis.boot.grant.Configuration()
 	layout, err := hostlayout.New(c.StackDirectory, c.DataMount)
 	request, started, operation, journal := s.request.SHA256(), s.last, s.approval.Scope().OperationID, s.providerJournalSHA256
-	signalBy := s.providerBoundary.ValidUntil
-	deadline := signalBy.Add(hostoperation.MaxMaintenanceServiceExitWait)
+	deadline := s.providerBoundary.ValidUntil.Add(hostoperation.MaxMaintenanceServiceExitWait)
 	if s.routeBytes.ValidUntil.Before(deadline) {
 		deadline = s.routeBytes.ValidUntil
 	}
@@ -55,8 +54,8 @@ func (s *maintenanceControllerSession) stopServices(until time.Time) error {
 	_, err = s.exchange("stop-services", nil, until, func(ctx context.Context, result hostoperation.MaintenanceCommandResult) error {
 		var receipt hostoperation.MaintenanceServicesStopped
 		if ctx.Err() != nil || s.request.SHA256() != request || !canonicalGrowthRecord(result.Receipt, &receipt) ||
-			!validMaintenanceServicesStopped(receipt, operation, journal, layout.StackName(), started, result.CompletedAt, signalBy, deadline) ||
-			!validMaintenanceServicesStopped(receipt, operation, journal, layout.StackName(), started, s.clock().UTC(), signalBy, deadline) {
+			!validMaintenanceServicesStopped(receipt, operation, journal, layout.StackName(), started, result.CompletedAt, deadline) ||
+			!validMaintenanceServicesStopped(receipt, operation, journal, layout.StackName(), started, s.clock().UTC(), deadline) {
 			return errVMMaintenanceSession
 		}
 		s.servicesStopped = &receipt
@@ -163,7 +162,7 @@ func maintenanceTimeBetween(value, from, to time.Time) bool {
 	return iamValidUTC(value) && !value.Before(from) && !value.After(to)
 }
 
-func validMaintenanceServiceStopped(r hostdocker.ServiceStoppedReceipt, kind, name string, started, now, signalBy, deadline time.Time) bool {
+func validMaintenanceServiceStopped(r hostdocker.ServiceStoppedReceipt, kind, name string, started, now, deadline time.Time) bool {
 	i, running := r.Signal.Intent, r.Signal.Intent.Running
 	creation := running.Creation
 	prefix, signal := "HostMongo", "SIGTERM"
@@ -180,18 +179,18 @@ func validMaintenanceServiceStopped(r hostdocker.ServiceStoppedReceipt, kind, na
 		maintenanceTimeBetween(creation.ObservedAt, running.ProviderCreatedAt, running.ObservedAt) &&
 		maintenanceTimeBetween(running.ProviderStartedAt, running.ProviderCreatedAt, running.ObservedAt) &&
 		maintenanceTimeBetween(running.ObservedAt, started, r.Signal.AcknowledgedAt) &&
-		maintenanceTimeBetween(r.Signal.AcknowledgedAt, running.ObservedAt, r.ObservedAt) && r.Signal.AcknowledgedAt.Before(signalBy) &&
+		maintenanceTimeBetween(r.Signal.AcknowledgedAt, running.ObservedAt, r.ObservedAt) && r.Signal.AcknowledgedAt.Before(i.ExpiresAt) &&
 		maintenanceTimeBetween(r.ProviderFinishedAt, running.ObservedAt, r.ObservedAt) &&
 		maintenanceTimeBetween(r.ObservedAt, started, now)
 }
 
-func validMaintenanceServicesStopped(r hostoperation.MaintenanceServicesStopped, operation, journal, stack string, started, now, signalBy, deadline time.Time) bool {
+func validMaintenanceServicesStopped(r hostoperation.MaintenanceServicesStopped, operation, journal, stack string, started, now, deadline time.Time) bool {
 	return iamValidUTC(started) && iamValidUTC(now) && now.Before(deadline) &&
 		r.Schema == "HostMaintenanceServicesStoppedV1" && r.OperationID == operation && r.ProviderBoundarySHA256 == journal &&
 		maintenanceTimeBetween(r.ObservedAt, started, now) &&
 		now.Before(r.PBM.Signal.Intent.ExpiresAt) && now.Before(r.MongoDB.Signal.Intent.ExpiresAt) &&
-		validMaintenanceServiceStopped(r.PBM, "pbm", stack+"-pbm", started, r.ObservedAt, signalBy, deadline) &&
-		validMaintenanceServiceStopped(r.MongoDB, "mongodb", stack+"-mongod", started, r.ObservedAt, deadline, deadline) &&
+		validMaintenanceServiceStopped(r.PBM, "pbm", stack+"-pbm", started, r.ObservedAt, deadline) &&
+		validMaintenanceServiceStopped(r.MongoDB, "mongodb", stack+"-mongod", started, r.ObservedAt, deadline) &&
 		!r.MongoDB.Signal.AcknowledgedAt.Before(r.PBM.ObservedAt) &&
 		r.PBM.Signal.Intent.Running.Creation.ContainerID != r.MongoDB.Signal.Intent.Running.Creation.ContainerID &&
 		r.PBM.Signal.Intent.Running.Creation.DaemonID == r.MongoDB.Signal.Intent.Running.Creation.DaemonID &&

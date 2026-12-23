@@ -32,9 +32,9 @@ func newMaintenanceResumeProtocol(root *os.Root, releaseKey []byte, version, pin
 	}
 	p.previous = maintenanceDigest(raw)
 	trustedReleaseKey, admission := append([]byte(nil), releaseKey...), append([]byte(nil), signed...)
-	p.execute = func(ctx context.Context, command MaintenanceCommand) (any, error) {
+	p.execute = timedMaintenanceCommand(func(ctx context.Context, command MaintenanceCommand) (any, error) {
 		return p.executeResumeHost(ctx, trustedReleaseKey, version, admission, command)
-	}
+	})
 	return p, nil
 }
 

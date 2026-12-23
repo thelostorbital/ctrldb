@@ -55,7 +55,7 @@ func (s *maintenanceSession) refresh(ctx context.Context, next ParsedMaintenance
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fail := func() error { s.failed = true; return ErrMaintenanceRequest }
-	if s.failed || !validMaintenanceRefresh(s.request, next, time.Now().UTC()) || s.gate.check(ctx) != nil || s.native == nil || s.native.revalidate(ctx) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+	if s.failed || !validMaintenanceRefresh(s.request, next, time.Now().UTC()) || s.gate.check(ctx) != nil || s.native == nil || s.native.recheck(ctx) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
 		return fail()
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, next, s.pin, s.metadata, s.api)
@@ -65,7 +65,7 @@ func (s *maintenanceSession) refresh(ctx context.Context, next ParsedMaintenance
 	if s.recordRefresh(next, time.Now().UTC()) != nil {
 		return fail()
 	}
-	if s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || s.checkJournal() != nil || !validMaintenanceRefresh(s.request, next, time.Now().UTC()) {
+	if s.gate.check(ctx) != nil || s.native.recheck(ctx) != nil || s.checkJournal() != nil || !validMaintenanceRefresh(s.request, next, time.Now().UTC()) {
 		return fail()
 	}
 	s.request = next

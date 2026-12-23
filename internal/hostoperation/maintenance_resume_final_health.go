@@ -113,6 +113,11 @@ func (s *maintenanceResumeSession) readRecoveredHealth(ctx context.Context) (mai
 	ctx, cancel := context.WithDeadline(ctx, s.request.request.ValidUntil)
 	defer cancel()
 	d := s.database
+	// The health record is bracketed by two new host inspections; the checks
+	// between them may reuse the first (bootHostCustody.recheck).
+	if s.native.revalidate(ctx) != nil {
+		return fail()
+	}
 	s.native.mu.Lock()
 	before := s.native.observation
 	s.native.mu.Unlock()
@@ -160,7 +165,7 @@ func (s *maintenanceResumeSession) readRecoveredHealth(ctx context.Context) (mai
 	last, err := hostmongo.ObservePBMStorage(ctx, d.id, d.ca, d.password, d.desired)
 	if err != nil || !matchesResumedStorage(storage, last, time.Now().UTC()) ||
 		last.ObservedAt.Before(bridge.ObservedAt) || !timestampAtLeast(last.ClusterTime, window.ClusterTime) ||
-		d.recheck(ctx) != nil || s.checkResumedServices(ctx) != nil {
+		d.recheck(ctx) != nil || s.checkResumedServices(ctx) != nil || s.native.revalidate(ctx) != nil {
 		return fail()
 	}
 	now := time.Now().UTC()

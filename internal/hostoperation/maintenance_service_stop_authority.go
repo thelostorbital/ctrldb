@@ -34,20 +34,17 @@ func (a *maintenanceServiceStopAuthority) BeforeServiceStop(ctx context.Context,
 	a.beforeAttempted = true
 	s := a.session
 	if s == nil || ctx == nil || ctx.Err() != nil || a.index < 0 || a.index > 1 || intent.ExpiresAt != a.until || s.engine == nil ||
-		(a.index == 1 && a.previous.RecheckStopped(ctx) != nil) || s.recheckPITRStopBoundary(ctx) != nil || s.revalidate(ctx) != nil || s.engine.Revalidate(ctx) != nil {
+		(a.index == 1 && a.previous.RecheckStopped(ctx) != nil) || s.recheckPITRStopBoundary(ctx) != nil || s.engine.Revalidate(ctx) != nil {
 		return ErrMaintenanceRequest
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// PBM's signal needs a current provider check. MongoDB's follows PBM's
-	// clean exit, after the owner, paused-PITR, engine and PBM-stopped checks
-	// above, within the capability's expiry (a.until), which also bounds the
-	// clean-exit waits (owner decision 2026-12-22, after live attempts 176 and
-	// 177 ran out of the one-minute check before signalling).
+	// The provider check admitted the stop command (admitServiceStop). Each
+	// signal follows the checks above, which end with a new owner read and host
+	// inspection, within the capability's expiry (a.until).
 	now := time.Now().UTC()
-	_, signalErr := s.serviceSignalDeadline(now)
 	until, err := s.serviceExitDeadline(now)
-	if (a.index == 0 && signalErr != nil) || err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
+	if err != nil || ctx.Err() != nil || !s.serviceStopAttempted || s.serviceStopFiles[a.index][0] != nil || a.until.After(until) {
 		return ErrMaintenanceRequest
 	}
 	record := maintenanceServiceStopIntentRecord{"HostMaintenanceServiceStopIntentV1", s.intent.OperationID, s.request.SHA256(),
@@ -72,8 +69,8 @@ func (a *maintenanceServiceStopAuthority) BeforeServiceStop(ctx context.Context,
 
 // The docker gate calls this straight after BeforeServiceStop, which has just
 // read the live owner; it rechecks native host, engine and journal custody
-// without a second owner read (about 9 s on a real host, live attempt 176) or
-// a MongoDB read. The full paused-PITR and owner check precedes EACH signal.
+// without a second owner or MongoDB read. The full paused-PITR and owner check
+// precedes EACH signal.
 func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Context, intent hostdocker.ServiceStopIntent) error {
 	if a == nil {
 		return ErrMaintenanceRequest
@@ -93,6 +90,38 @@ func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Cont
 	}
 	var record maintenanceServiceStopIntentRecord
 	if !decodeAutomationRecord(s.serviceStopFiles[a.index][0].data, &record) || record.Intent != intent {
+		return ErrMaintenanceRequest
+	}
+	return nil
+}
+
+// RevalidateServiceStopped rechecks custody around a later read of a service
+// whose clean exit is already durable. The permit to signal has been used by
+// then, so its expiry does not matter: the engine stop runs after its own
+// provider check, minutes later. The live request and the route bytes must
+// still be valid.
+func (a *maintenanceServiceStopAuthority) RevalidateServiceStopped(ctx context.Context, intent hostdocker.ServiceStopIntent) error {
+	if a == nil {
+		return ErrMaintenanceRequest
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.session
+	if s == nil || ctx == nil || ctx.Err() != nil || a.intent == nil || *a.intent != intent || a.index < 0 || a.index > 1 || s.engine == nil ||
+		s.revalidateLocal(ctx) != nil || s.engine.Revalidate(ctx) != nil {
+		return ErrMaintenanceRequest
+	}
+	return a.stoppedEvidence(ctx, intent)
+}
+
+// Caller holds a.mu.
+func (a *maintenanceServiceStopAuthority) stoppedEvidence(ctx context.Context, intent hostdocker.ServiceStopIntent) error {
+	s := a.session
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var record maintenanceServiceStoppedRecord
+	if _, _, err := s.serviceStopEvidence(time.Now().UTC()); err != nil || ctx.Err() != nil || s.serviceStopFiles[a.index][2] == nil ||
+		!decodeAutomationRecord(s.serviceStopFiles[a.index][2].data, &record) || record.Receipt.Signal.Intent != intent {
 		return ErrMaintenanceRequest
 	}
 	return nil

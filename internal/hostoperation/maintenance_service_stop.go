@@ -21,40 +21,29 @@ type MaintenanceServicesStopped struct {
 	ObservedAt             time.Time                        `json:"observedAt"`
 }
 
-// MaxMaintenanceServiceExitWait bounds how long after the provider check the
-// services may take to stop. The provider check admits PBM's stop signal
-// (owner decision 2026-12-20: live attempt 171 had 35 s left inside the
-// one-minute check, not enough for PBM and MongoDB to stop on a real host).
-// MongoDB's signal follows PBM's clean exit and the host's own owner,
-// paused-PITR and engine rechecks, inside this same bound (owner decision
-// 2026-12-22: attempts 176 and 177 ran out of the one-minute check before
-// signalling). The signed request and the route bytes bound it too.
+// MaxMaintenanceServiceExitWait is how long after the one-minute provider
+// check ends both services may take to stop: three minutes from the check. The
+// check must still be valid when the stop command starts on the host. Each
+// signal then follows the host's own new owner, paused-PITR, host and engine
+// checks (owner decision 2026-12-23: live attempt 179 could not send even
+// PBM's signal inside the one-minute check). The signed request and the route
+// bytes bound it too.
 const MaxMaintenanceServiceExitWait = 2 * time.Minute
 
-// Caller holds s.mu. Historic journal validity is separate from evidence that
-// is still fresh enough to admit a new signal. A refresh may keep the same owner
-// alive; it cannot extend the recovery/provider byte evidence window.
-func (s *maintenanceSession) serviceSignalDeadline(now time.Time) (time.Time, error) {
-	provider, route, err := s.serviceStopEvidence(now)
+// Caller holds s.mu. admitServiceStop requires a provider check that is still
+// valid when the stop command starts and returns the deadline for the whole
+// stop. A refresh may keep the same owner alive; it cannot extend the
+// recovery/provider byte evidence window.
+func (s *maintenanceSession) admitServiceStop(now time.Time) (time.Time, error) {
+	provider, _, err := s.serviceStopEvidence(now)
 	if err != nil || !provider.Boundary.ValidAt(now) || !now.Before(provider.ValidUntil) {
 		return time.Time{}, ErrMaintenanceRequest
 	}
-	until := provider.ValidUntil
-	for _, bound := range []time.Time{s.request.request.ValidUntil, route.Route.ValidUntil} {
-		if bound.Before(until) {
-			until = bound
-		}
-	}
-	until = until.Truncate(time.Second)
-	if !now.Before(until) {
-		return time.Time{}, ErrMaintenanceRequest
-	}
-	return until, nil
+	return s.serviceExitDeadline(now)
 }
 
-// Caller holds s.mu. serviceExitDeadline bounds the clean-exit wait and its
-// custody rechecks once the signal was sent inside the provider check. It is
-// never used to admit a signal.
+// Caller holds s.mu. serviceExitDeadline bounds both signals, both clean exits
+// and their custody rechecks once the stop command was admitted.
 func (s *maintenanceSession) serviceExitDeadline(now time.Time) (time.Time, error) {
 	provider, route, err := s.serviceStopEvidence(now)
 	if err != nil {
@@ -102,10 +91,8 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		return fail()
 	}
 	s.mu.Lock()
-	now := time.Now().UTC()
-	signalUntil, err := s.serviceSignalDeadline(now)
-	until, exitErr := s.serviceExitDeadline(now)
-	if err != nil || exitErr != nil || s.serviceStopAttempted || s.engine != nil {
+	until, err := s.admitServiceStop(time.Now().UTC())
+	if err != nil || s.serviceStopAttempted || s.engine != nil {
 		s.mu.Unlock()
 		return fail()
 	}
@@ -113,11 +100,10 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	s.mu.Unlock()
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
+	step := maintenanceSteps("stop-services")
 	// Each signal's authority (BeforeServiceStop) rechecks paused PITR, the
-	// owner and the engine immediately before that signal. An owner check on
-	// a real host takes about 9 s and the signals must be acknowledged inside
-	// the one-minute provider check, so nothing before them repeats it (live
-	// attempt 176 spent the window on repeated checks and sent no signal).
+	// owner, the host and the engine immediately before that signal, so nothing
+	// before them repeats those checks.
 	if s.database.recheck(ctx) != nil {
 		return fail()
 	}
@@ -140,6 +126,7 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		return fail()
 	}
 	s.engine, s.engineFiles = engine, files
+	step("engine inspected")
 	var stops [2]hostdocker.ServiceStop
 	var clients [2]*hostdocker.Client
 	retained := false
@@ -159,8 +146,8 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		}
 	}
 	var stopped [2]hostdocker.ServiceStoppedReceipt
-	for index, signalBy := range [2]time.Time{signalUntil, until} {
-		stopped[index], err = waitMaintenanceServiceStopped(ctx, stops[index], signalBy)
+	for index, name := range [2]string{"pbm", "mongodb"} {
+		stopped[index], err = waitMaintenanceServiceStopped(ctx, stops[index], func(at string) { step(name + " " + at) })
 		if err != nil {
 			return fail()
 		}
@@ -170,7 +157,7 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now = time.Now().UTC()
+	now := time.Now().UTC()
 	if _, err := s.serviceExitDeadline(now); err != nil || s.serviceStopFiles[0][2] == nil || s.serviceStopFiles[1][2] == nil {
 		s.failed = true
 		return MaintenanceServicesStopped{}, ErrMaintenanceRequest
@@ -214,19 +201,15 @@ func (s *maintenanceSession) prepareServiceStop(ctx context.Context, index int, 
 	return stop, client, nil
 }
 
-// The signal must be acknowledged before signalUntil (the provider check for
-// PBM, the exit deadline for MongoDB); the clean-exit wait runs to ctx's
-// deadline.
-func waitMaintenanceServiceStopped(ctx context.Context, stop hostdocker.ServiceStop, signalUntil time.Time) (hostdocker.ServiceStoppedReceipt, error) {
+// The signal and the clean-exit wait both end at ctx's deadline.
+func waitMaintenanceServiceStopped(ctx context.Context, stop hostdocker.ServiceStop, step func(string)) (hostdocker.ServiceStoppedReceipt, error) {
 	fail := func() (hostdocker.ServiceStoppedReceipt, error) {
 		return hostdocker.ServiceStoppedReceipt{}, ErrMaintenanceRequest
 	}
-	signalCtx, cancel := context.WithDeadline(ctx, signalUntil)
-	signal, err := stop.Signal(signalCtx)
-	cancel()
-	if err != nil || !signal.AcknowledgedAt.Before(signalUntil) {
+	if _, err := stop.Signal(ctx); err != nil {
 		return fail()
 	}
+	step("signalled")
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -235,6 +218,7 @@ func waitMaintenanceServiceStopped(ctx context.Context, stop hostdocker.ServiceS
 			return fail()
 		}
 		if !pending {
+			step("stopped")
 			return result, nil
 		}
 		select {

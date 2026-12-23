@@ -37,11 +37,14 @@ type ServiceStoppedReceipt struct {
 
 // Callbacks must persist each original outcome under continuous ownership.
 // BeforeServiceStop consumes one admission; RevalidateServiceStop checks the
-// intent, original private inputs, process custody and live ownership. Callbacks
+// intent, original private inputs, process custody and live ownership.
+// RevalidateServiceStopped checks the same custody once the clean exit is
+// recorded, when the expired permit to signal no longer matters. Callbacks
 // cannot issue requests on this client because its request gate may be held.
 type ServiceStopAuthority interface {
 	BeforeServiceStop(context.Context, ServiceStopIntent) error
 	RevalidateServiceStop(context.Context, ServiceStopIntent) error
+	RevalidateServiceStopped(context.Context, ServiceStopIntent) error
 	RecordServiceStopSignal(context.Context, ServiceStopSignalReceipt) error
 	RecordServiceStopped(context.Context, ServiceStoppedReceipt) error
 }
@@ -270,8 +273,9 @@ func (s ServiceStop) InspectStopped(ctx context.Context) (result ServiceStoppedR
 }
 
 // RecheckStopped proves that the original acknowledged clean exit still holds.
-// It only reads; it cannot signal again or replay an outcome callback. Any
-// failed recheck permanently invalidates this capability's fresh exit proof.
+// It only reads; it cannot signal again or replay an outcome callback. The
+// caller's context bounds it, not the used permit's expiry. Any failed recheck
+// permanently invalidates this capability's fresh exit proof.
 func (s ServiceStop) RecheckStopped(ctx context.Context) (err error) {
 	if s.state == nil {
 		return errEngine
@@ -285,13 +289,11 @@ func (s ServiceStop) RecheckStopped(ctx context.Context) (err error) {
 			state.client.Close()
 		}
 	}()
-	if ctx == nil || ctx.Err() != nil || state.stopped.Schema != "HostServiceStoppedV1" || !state.recordAttempted || !time.Now().Before(state.until) {
+	if ctx == nil || ctx.Err() != nil || state.stopped.Schema != "HostServiceStoppedV1" || !state.recordAttempted {
 		return errEngine
 	}
-	ctx, cancel := context.WithDeadline(ctx, state.until)
-	defer cancel()
 	intent := state.acknowledged.Intent
-	if state.authority.RevalidateServiceStop(ctx, intent) != nil {
+	if state.authority.RevalidateServiceStopped(ctx, intent) != nil {
 		return errEngine
 	}
 	data, err := state.client.get(ctx, api+"/containers/"+intent.Running.Creation.ContainerID+"/json")
@@ -303,7 +305,7 @@ func (s ServiceStop) RecheckStopped(ctx context.Context) (err error) {
 		return errEngine
 	}
 	inspection, err := parseInspect(data, binding.ContainerID, binding.DaemonID)
-	if err != nil || inspection.createdAt != intent.Running.ProviderCreatedAt || inspection.startedAt != intent.Running.ProviderStartedAt || inspection.finishedAt != state.stopped.ProviderFinishedAt || state.authority.RevalidateServiceStop(ctx, intent) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
+	if err != nil || inspection.createdAt != intent.Running.ProviderCreatedAt || inspection.startedAt != intent.Running.ProviderStartedAt || inspection.finishedAt != state.stopped.ProviderFinishedAt || state.authority.RevalidateServiceStopped(ctx, intent) != nil || ctx.Err() != nil {
 		return errEngine
 	}
 	return nil

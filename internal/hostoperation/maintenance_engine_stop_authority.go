@@ -25,9 +25,9 @@ type maintenanceEngineStopAuthority struct {
 // Caller holds a.mu, never s.mu. Docker reads are available only before the
 // first acknowledged native stop. The native primitive independently verifies
 // both systemd invocations around callbacks and every subsequent StopUnit.
-// With owner, the live owner is read again (about 9 s on a real host, live
-// attempt 176): before the engine stop and before each unit stop. The
-// callbacks that follow those at once recheck local custody only.
+// With owner, the live owner is read and the host inspected again: before the
+// engine stop and before each unit stop. The callbacks that follow those at
+// once recheck local custody only.
 func (a *maintenanceEngineStopAuthority) revalidate(ctx context.Context, services, owner bool) error {
 	s := a.session
 	if s == nil || ctx == nil || ctx.Err() != nil || s.native == nil || s.engine == nil {

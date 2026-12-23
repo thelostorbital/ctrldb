@@ -231,6 +231,7 @@ func (s *maintenanceSession) writeIntent(ctx context.Context, intent Maintenance
 // Every later effect must retain the gate and re-read the same live held
 // ownership lineage. Expiry, changed local records or a lost native descriptor
 // permanently invalidates this session. There is no resume from journal bytes.
+// It always ends with a new full host inspection (about 3 s on a real host).
 func (s *maintenanceSession) revalidate(ctx context.Context) error {
 	if s == nil {
 		return ErrMaintenanceRequest
@@ -248,11 +249,11 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 	return nil
 }
 
-// revalidateLocal is revalidate without the live owner read: the retained
-// gate, native custody, a fresh signed request, enrollment, activation and the
-// journal. The owner read takes about 9 s on a real host (live attempt 176),
-// so a step that is followed at once by an effect's own full revalidate uses
-// this instead of reading the owner twice inside one provider check.
+// revalidateLocal is revalidate without the live owner read and without a new
+// host inspection while the last one is still valid (bootHostCustody.recheck):
+// the retained gate, native custody, a fresh signed request, enrollment,
+// activation and the journal. Steps around an effect use it; the effect itself
+// follows a full revalidate.
 func (s *maintenanceSession) revalidateLocal(ctx context.Context) error {
 	if s == nil {
 		return ErrMaintenanceRequest
@@ -268,7 +269,7 @@ func (s *maintenanceSession) revalidateLocal(ctx context.Context) error {
 
 // Caller holds s.mu.
 func (s *maintenanceSession) revalidateLocalLocked(ctx context.Context) error {
-	if ctx == nil || s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+	if ctx == nil || s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.recheck(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
 		return ErrMaintenanceRequest
 	}
 	return nil

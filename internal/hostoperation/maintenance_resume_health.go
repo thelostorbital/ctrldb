@@ -129,6 +129,11 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 	if s.history.stopped.drainFile == nil || !decodeAutomationRecord(s.history.stopped.drainFile.data, &original) {
 		return fail()
 	}
+	// The health record is bracketed by two new host inspections; the checks
+	// between them may reuse the first (bootHostCustody.recheck).
+	if s.native.revalidate(ctx) != nil {
+		return fail()
+	}
 	s.native.mu.Lock()
 	before := s.native.observation
 	s.native.mu.Unlock()
@@ -166,6 +171,9 @@ func (s *maintenanceResumeSession) observeResumeHealth(ctx context.Context) (mai
 		!sameResumeBridge(priorBridge.Input.Bridge, bridge) ||
 		!s.history.stopped.validBridgeInput(input, original, time.Now().UTC()) ||
 		d.recheck(ctx) != nil || s.checkResumedServices(ctx) != nil {
+		return fail()
+	}
+	if s.native.revalidate(ctx) != nil {
 		return fail()
 	}
 	s.native.mu.Lock()

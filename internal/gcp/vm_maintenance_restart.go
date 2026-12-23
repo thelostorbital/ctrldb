@@ -245,11 +245,11 @@ const restartStopChainAllowance = 60 * time.Second
 
 // restartBeforeVMReadAllowance is how much of the signed host request must
 // remain when a pre-stop provider check reaches its VM read; less, and the
-// request is renewed there. It covers the VM read (about 13 s live), the
-// check's host record and the stop chain, so the stop that follows needs no
+// request is renewed there. It covers the VM read and its rechecks (about 17 s
+// live) and leaves the stop about 80 s of the request, so the stop needs no
 // renewal inside the one-minute check (live attempt 176 renewed after the
-// check and left the host 18 s to signal).
-const restartBeforeVMReadAllowance = restartStopChainAllowance + 30*time.Second
+// check).
+const restartBeforeVMReadAllowance = restartStopChainAllowance + 40*time.Second
 
 // restartEngineStopAllowance covers stop-engine and the finish that runs on
 // the held request once the engine is stopped. It is shorter: the engine's
@@ -257,9 +257,9 @@ const restartBeforeVMReadAllowance = restartStopChainAllowance + 30*time.Second
 const restartEngineStopAllowance = 30 * time.Second
 
 // refreshRestartBeforeStop renews before a stop stage only when the held
-// request cannot cover the rest of that stage. Stop signals must be sent
-// inside the provider check, which lasts one minute after its reads
-// complete; a renewal signs from fresh ownership reads (about 45 s at live
+// request cannot cover the rest of that stage. The stop command must start
+// on the host inside the provider check, which lasts one minute from its VM
+// read; a renewal signs from fresh ownership reads (about 45 s at live
 // provider speed) and cannot extend that bound. Live attempt 170 renewed with
 // 79 s of the request left, and the provider check expired before
 // stop-services was sent.

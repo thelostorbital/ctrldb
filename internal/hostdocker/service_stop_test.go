@@ -37,6 +37,12 @@ func (j *stopJournal) RevalidateServiceStop(_ context.Context, i ServiceStopInte
 	}
 	return nil
 }
+func (j *stopJournal) RevalidateServiceStopped(_ context.Context, i ServiceStopIntent) error {
+	if j.stops != 1 || i != j.intent || j.fault == "revalidate" {
+		return errEngine
+	}
+	return nil
+}
 func (j *stopJournal) RecordServiceStopSignal(_ context.Context, r ServiceStopSignalReceipt) error {
 	j.signals++
 	if r.Intent != j.intent || j.fault == "signal record" {
@@ -54,7 +60,7 @@ func (j *stopJournal) RecordServiceStopped(_ context.Context, r ServiceStoppedRe
 
 func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 	for _, kind := range []string{"mongodb", "pbm"} {
-		for _, fault := range []string{"", "pending", "refused", "revalidate", "lost ownership", "wrong ID", "changed process", "changed mount", "disconnect", "signal record", "stop record", "exit error", "OOM", "exec", "old exit", "changed start", "restart policy", "recheck/running", "recheck/finish", "recheck/start", "recheck/created", "recheck/mount", "recheck/ownership", "recheck/cancel", "recheck/expiry"} {
+		for _, fault := range []string{"", "pending", "refused", "revalidate", "lost ownership", "wrong ID", "changed process", "changed mount", "disconnect", "signal record", "stop record", "exit error", "OOM", "exec", "old exit", "changed start", "restart policy", "recheck/running", "recheck/finish", "recheck/start", "recheck/created", "recheck/mount", "recheck/ownership", "recheck/cancel"} {
 			t.Run(kind+"/"+fault, func(t *testing.T) {
 				mongoService, pbmService := serviceFixture(t), pbmServiceFixture(t)
 				body, name, entrypoint, image, digest, signal, schema := mongoService.body, mongoService.name, "/usr/bin/mongod", host.MongoImageConfigDigest, mongoService.digest, "SIGTERM", "HostMongoServiceCreationV1"
@@ -204,6 +210,14 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 						if err := copy.RecheckStopped(context.Background()); err != nil {
 							t.Fatal("unchanged stopped service refused", err)
 						}
+						// The engine stop rechecks the exit minutes later, after the
+						// permit to signal has expired.
+						originalUntil := capability.state.until
+						capability.state.until = time.Now().UTC().Add(-time.Second)
+						if err := copy.RecheckStopped(context.Background()); err != nil {
+							t.Fatal("expired signal permit refused an unchanged clean exit", err)
+						}
+						capability.state.until = originalUntil
 						rechecking.Store(true)
 						checkCtx, cancelCheck := context.WithCancel(context.Background())
 						if fault == "recheck/ownership" {
@@ -211,10 +225,6 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 						}
 						if fault == "recheck/cancel" {
 							cancelCheck()
-						}
-						originalUntil := capability.state.until
-						if fault == "recheck/expiry" {
-							capability.state.until = time.Now().UTC().Add(-time.Second)
 						}
 						checkErr := copy.RecheckStopped(checkCtx)
 						cancelCheck()
@@ -224,7 +234,6 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 						if checkErr != nil {
 							rechecking.Store(false)
 							journal.fault = ""
-							capability.state.until = originalUntil
 							before := reads.Load()
 							if capability.RecheckStopped(context.Background()) == nil || reads.Load() != before {
 								t.Fatal("failed recheck regained authority")

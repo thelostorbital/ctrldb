@@ -109,6 +109,28 @@ func TestBootTLSValidatesCurrentSignedMaterial(t *testing.T) {
 	}
 }
 
+func TestBootHostInspectionIsReusedOnlyInsideItsOwnValidity(t *testing.T) {
+	at := time.Now().UTC()
+	o := BootHostObservation{ObservedAt: at, ValidUntil: at.Add(30 * time.Second)}
+	for offset, want := range map[time.Duration]bool{
+		-time.Nanosecond: false, 0: true, 24 * time.Second: true,
+		30*time.Second - bootHostReuseMargin: false, 30 * time.Second: false,
+	} {
+		if o.reusable(at.Add(offset)) != want {
+			t.Fatal("wrong reuse decision", offset)
+		}
+	}
+	if (BootHostObservation{}).reusable(at) {
+		t.Fatal("missing inspection reused")
+	}
+	// Reuse never replaces retained custody.
+	for _, c := range []*bootHostCustody{nil, {observation: o}, {observation: o, closed: true}, {observation: o, failed: true}} {
+		if c.recheck(context.Background()) == nil {
+			t.Fatal("inspection reused without retained custody")
+		}
+	}
+}
+
 func TestBootHostRefusesMissingInputsAndUnsupportedRuntime(t *testing.T) {
 	grant, pub, key, now := bootAuthorizationFixture(t)
 	raw, sig := signBootFixture(t, grant, key)

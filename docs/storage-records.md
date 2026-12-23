@@ -1102,10 +1102,12 @@ corresponding `service-mongo-stop.*.json` files. Each record binds its preceding
 record, original container creation, live process and daemon identities, and
 short authorization deadline. MongoDB's intent additionally binds PBM's clean
 exit record. The signal acknowledgement alone never proves a clean exit.
-PBM's signal must be acknowledged while the one-minute provider check is still
-valid. MongoDB's signal follows PBM's clean exit and fresh owner, paused-PITR
-and engine checks; it and both clean exits must finish within two minutes after
-the provider check, the signed request and the route-byte receipt.
+The one-minute provider check must still be valid when the stop command starts
+on the host. Each signal follows new owner, paused-PITR, host and engine checks,
+and MongoDB's also follows PBM's clean exit. Both signals and both clean exits
+must finish within three minutes of the provider check, and within the signed
+request and the route-byte receipt. The engine stop later rechecks both recorded
+clean exits; the expired permit to signal does not matter then.
 
 Fresh read-only checks require PBM to remain stopped before and while MongoDB
 stops, and both exact clean exits must still hold before returning success.

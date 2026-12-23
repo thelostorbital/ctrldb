@@ -156,18 +156,17 @@ func TestMaintenanceServiceStopJournalRequiresOriginalOrderedIncarnations(t *tes
 		}
 		return until.Truncate(time.Second)
 	}
-	until, err := s.serviceSignalDeadline(provider.RecordedAt)
-	if err != nil || !until.Equal(bounded(provider.ValidUntil)) {
+	// The provider check must be valid when the stop command starts; both
+	// signals and exits may outlast it by MaxMaintenanceServiceExitWait, within
+	// the request and the route bytes (owner decision 2026-12-23).
+	exit, err := s.admitServiceStop(provider.RecordedAt)
+	if err != nil || !exit.Equal(bounded(provider.ValidUntil.Add(MaxMaintenanceServiceExitWait))) {
 		t.Fatal("fresh bounded recovery refused", err)
 	}
-	if _, err := s.serviceSignalDeadline(provider.ValidUntil); err == nil {
-		t.Fatal("expired recovery admitted a signal")
+	if _, err := s.admitServiceStop(provider.ValidUntil); err == nil {
+		t.Fatal("expired provider check admitted a stop command")
 	}
-	// The clean-exit wait after a signal sent inside the provider check may
-	// outlast the check by MaxMaintenanceServiceExitWait, within the request
-	// and the route bytes (owner decision 2026-12-20).
-	exit, err := s.serviceExitDeadline(provider.RecordedAt)
-	if err != nil || !exit.Equal(bounded(provider.ValidUntil.Add(MaxMaintenanceServiceExitWait))) || exit.Before(until) {
+	if again, err := s.serviceExitDeadline(provider.RecordedAt); err != nil || !again.Equal(exit) {
 		t.Fatal("clean-exit wait not bounded by the request", err)
 	}
 	if provider.ValidUntil.Before(exit) {
@@ -207,14 +206,8 @@ func TestMaintenanceServiceStopJournalRequiresOriginalOrderedIncarnations(t *tes
 			"long deadline": func(v *maintenanceServiceStopIntentRecord) {
 				v.Intent.ExpiresAt = provider.ValidUntil.Add(MaxMaintenanceServiceExitWait + 2*time.Second).Truncate(time.Second)
 			},
-			"signal after the provider check": func(v *maintenanceServiceStopIntentRecord) { v.RecordedAt = provider.ValidUntil },
+			"signal after its deadline": func(v *maintenanceServiceStopIntentRecord) { v.RecordedAt = v.Intent.ExpiresAt },
 		} {
-			// Only PBM's signal is gated by the provider check; MongoDB's
-			// follows PBM's clean exit within the exit deadline (owner
-			// decision 2026-12-22).
-			if index == 1 && name == "signal after the provider check" {
-				continue
-			}
 			t.Run(name+original.Intent.Service, func(t *testing.T) {
 				bad := original
 				alter(&bad)
@@ -316,6 +309,31 @@ func TestMaintenanceServiceStoppedOutcomeRequiresExactAcknowledgement(t *testing
 				t.Fatal("outcome recording retried")
 			}
 		})
+	}
+}
+
+// Live attempts would next have refused at the engine stop: its recheck of
+// both stopped services used the permit to signal, which had expired.
+func TestMaintenanceStoppedServiceEvidenceOutlivesTheSignalPermit(t *testing.T) {
+	s, _, _, _ := serviceStopJournalFixture(t)
+	intent, _, _ := writeServiceStopFixture(t, s, 0, 2)
+	a := &maintenanceServiceStopAuthority{session: s, index: 0, until: time.Now().UTC().Add(-time.Second), intent: &intent.Intent}
+	if a.stoppedEvidence(context.Background(), intent.Intent) == nil {
+		t.Fatal("stop evidence accepted before a durable clean exit")
+	}
+	s, _, _, _ = serviceStopJournalFixture(t)
+	intent, _, _ = writeServiceStopFixture(t, s, 0, 3)
+	a.session, a.intent = s, &intent.Intent
+	if err := a.stoppedEvidence(context.Background(), intent.Intent); err != nil {
+		t.Fatal("durable clean exit refused after the permit expired", err)
+	}
+	other := intent.Intent
+	other.Running.PID++
+	if a.stoppedEvidence(context.Background(), other) == nil {
+		t.Fatal("another incarnation's clean exit accepted")
+	}
+	if a.RevalidateServiceStopped(context.Background(), intent.Intent) == nil {
+		t.Fatal("stop evidence accepted without native custody")
 	}
 }
 

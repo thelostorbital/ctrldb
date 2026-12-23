@@ -150,33 +150,24 @@ func TestMaintenanceStopReceiptValidation(t *testing.T) {
 	}
 	original := hostoperation.MaintenanceServicesStopped{Schema: "HostMaintenanceServicesStoppedV1", OperationID: "op-example", ProviderBoundarySHA256: strings.Repeat("a", 64), PBM: service("pbm", "HostPBM", "-pbm", "c", "SIGINT"), MongoDB: service("mongodb", "HostMongo", "-mongod", "d", "SIGTERM"), ObservedAt: now}
 	valid := func(r hostoperation.MaintenanceServicesStopped) bool {
-		return validMaintenanceServicesStopped(r, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, now, now.Add(time.Second), until)
+		return validMaintenanceServicesStopped(r, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, now, until)
 	}
 	if !valid(original) {
 		t.Fatal("valid service receipt rejected")
 	}
-	// The provider check admits the signals; the clean-exit capability may
-	// outlive it (owner decision 2026-12-20). A signal acknowledged at or
-	// after the check's end is refused.
-	if validMaintenanceServicesStopped(original, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, now, now, until) {
-		t.Fatal("signal after the provider check accepted")
-	}
-	// Only PBM's signal needs the provider check; MongoDB's follows PBM's
-	// clean exit and may be acknowledged after it, before the exit deadline
-	// (owner decision 2026-12-22, after live attempts 176 and 177).
+	// The provider check gates the command, not the signals: both may be
+	// acknowledged later, before the exit deadline (owner decision 2026-12-23).
 	later := original
-	at := now.Add(2 * time.Second)
-	later.MongoDB.Signal.AcknowledgedAt, later.MongoDB.ProviderFinishedAt, later.MongoDB.ObservedAt, later.ObservedAt = at, at, at, at
-	if !validMaintenanceServicesStopped(later, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, at, now.Add(time.Second), until) {
-		t.Fatal("MongoDB signal after the provider check refused")
+	at := now.Add(50 * time.Second)
+	for _, stopped := range []*hostdocker.ServiceStoppedReceipt{&later.PBM, &later.MongoDB} {
+		stopped.Signal.AcknowledgedAt, stopped.ProviderFinishedAt, stopped.ObservedAt = at, at, at
 	}
-	if validMaintenanceServicesStopped(later, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, at, now.Add(time.Second), at) {
-		t.Fatal("MongoDB signal at the exit deadline accepted")
+	later.ObservedAt = at
+	if !validMaintenanceServicesStopped(later, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, at, until) {
+		t.Fatal("stops inside the exit deadline refused")
 	}
-	pbmLate := later
-	pbmLate.PBM.Signal.AcknowledgedAt, pbmLate.PBM.ProviderFinishedAt, pbmLate.PBM.ObservedAt = at, at, at
-	if validMaintenanceServicesStopped(pbmLate, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, at, now.Add(time.Second), until) {
-		t.Fatal("PBM signal after the provider check accepted")
+	if validMaintenanceServicesStopped(later, original.OperationID, original.ProviderBoundarySHA256, layout.StackName(), now, at, at) {
+		t.Fatal("stops at the exit deadline accepted")
 	}
 	for _, mutate := range []func(*hostoperation.MaintenanceServicesStopped){
 		func(r *hostoperation.MaintenanceServicesStopped) { r.OperationID = "foreign" },

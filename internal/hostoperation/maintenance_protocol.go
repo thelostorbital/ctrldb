@@ -61,9 +61,9 @@ func newMaintenanceProtocol(root *os.Root, releaseKey []byte, version, pin strin
 	}
 	p := &maintenanceProtocol{root: root, key: key, keyInfo: info, pin: pin, request: request, challenge: challenge, previous: maintenanceDigest(raw)}
 	trustedReleaseKey := append([]byte(nil), releaseKey...)
-	p.execute = func(ctx context.Context, command MaintenanceCommand) (any, error) {
+	p.execute = timedMaintenanceCommand(func(ctx context.Context, command MaintenanceCommand) (any, error) {
 		return p.executeHost(ctx, trustedReleaseKey, version, command)
-	}
+	})
 	return p, nil
 }
 

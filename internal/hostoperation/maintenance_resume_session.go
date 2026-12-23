@@ -187,7 +187,7 @@ func (s *maintenanceResumeSession) checkLocal(ctx context.Context) error {
 		s.metadata == nil || s.api == nil || !s.request.fresh(time.Now().UTC()) ||
 		s.gate.check(ctx) != nil || s.expected.services.revalidate(s.root) != nil ||
 		revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
-		s.history.stopped.checkJournal() != nil || s.native.revalidate(ctx) != nil {
+		s.history.stopped.checkJournal() != nil || s.native.recheck(ctx) != nil {
 		return fail()
 	}
 	if (s.journal != nil && s.journal.revalidate() != nil) ||

@@ -115,6 +115,11 @@ func TestMaintenanceStopCommandsRequireCleanBoundReceipts(t *testing.T) {
 				engine.ObservedAt, engine.CompletedAt = f.clock(), f.clock()
 				engine.ValidUntil = engine.CompletedAt.Add(30 * time.Second)
 				s.engineBoundary = &engine
+				// The ten-minute byte proof may expire during that check (owner
+				// decision 2026-12-23).
+				expired := *s.routeBytes
+				expired.ValidUntil = f.clock()
+				s.routeBytes = &expired
 				s.mu.Unlock()
 				if tt.fault == "canceled after services" {
 					cancel()

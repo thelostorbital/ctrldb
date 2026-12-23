@@ -20,11 +20,12 @@ type MaintenanceEngineStopped struct {
 // Caller holds s.mu. The engine stop follows its own fresh provider check,
 // made by the controller after the services stopped (owner decision
 // 2026-12-20, like each VM power change since 5 Dec); the host bounds it by
-// the signed request and the route bytes, and every step rechecks that both
-// services are still the exact stopped incarnations.
+// the signed request, and every step rechecks that both services are still the
+// exact stopped incarnations. The byte proof admitted the service stop and may
+// expire during that provider check, which reads the recovery route again
+// (owner decision 2026-12-23).
 func (s *maintenanceSession) engineStopDeadline(now time.Time) (time.Time, error) {
-	_, route, err := s.serviceStopEvidence(now)
-	if err != nil || s.engineFiles.SHA256() == "" {
+	if !s.stopSessionCurrent(now) || s.engineFiles.SHA256() == "" {
 		return time.Time{}, ErrMaintenanceRequest
 	}
 	for _, files := range s.serviceStopFiles {
@@ -33,11 +34,7 @@ func (s *maintenanceSession) engineStopDeadline(now time.Time) (time.Time, error
 			return time.Time{}, ErrMaintenanceRequest
 		}
 	}
-	until := s.request.request.ValidUntil
-	if route.Route.ValidUntil.Before(until) {
-		until = route.Route.ValidUntil
-	}
-	until = until.Truncate(time.Second)
+	until := s.request.request.ValidUntil.Truncate(time.Second)
 	if !now.Before(until) {
 		return time.Time{}, ErrMaintenanceRequest
 	}

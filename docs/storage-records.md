@@ -1107,7 +1107,8 @@ on the host. Each signal follows new owner, paused-PITR, host and engine checks,
 and MongoDB's also follows PBM's clean exit. Both signals and both clean exits
 must finish within three minutes of the provider check, and within the signed
 request and the route-byte receipt. The engine stop later rechecks both recorded
-clean exits; the expired permit to signal does not matter then.
+clean exits after its own provider check, which reads the recovery route again;
+the permit to signal and the ten-minute byte proof may have expired by then.
 
 Fresh read-only checks require PBM to remain stopped before and while MongoDB
 stops, and both exact clean exits must still hold before returning success.

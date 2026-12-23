@@ -62,11 +62,19 @@ func (s *maintenanceSession) serviceExitDeadline(now time.Time) (time.Time, erro
 	return until, nil
 }
 
-// Caller holds s.mu.
+// Caller holds s.mu. stopSessionCurrent requires the live signed request and
+// the unchanged journal, including the provider check and byte proof that
+// admitted the service stop. It does not require those two to be valid still.
+func (s *maintenanceSession) stopSessionCurrent(now time.Time) bool {
+	return s != nil && !s.failed && s.providerBoundaryFile != nil && s.routeBytesFile != nil && s.request.fresh(now) && s.checkJournal() == nil
+}
+
+// Caller holds s.mu. The byte proof must be valid until both services have
+// stopped.
 func (s *maintenanceSession) serviceStopEvidence(now time.Time) (maintenanceProviderBoundaryRecord, maintenanceRouteBytesRecord, error) {
 	var provider maintenanceProviderBoundaryRecord
 	var route maintenanceRouteBytesRecord
-	if s == nil || s.failed || s.providerBoundaryFile == nil || s.routeBytesFile == nil || !s.request.fresh(now) || s.checkJournal() != nil ||
+	if !s.stopSessionCurrent(now) ||
 		!decodeAutomationRecord(s.providerBoundaryFile.data, &provider) || !decodeAutomationRecord(s.routeBytesFile.data, &route) ||
 		!route.Route.ValidAt(now) {
 		return provider, route, ErrMaintenanceRequest

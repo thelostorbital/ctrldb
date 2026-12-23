@@ -101,17 +101,9 @@ func TestMaintenanceEngineStopJournalBindsRecoveryAndOrderedInvocations(t *testi
 		t.Fatal("completed engine stop cleared fence")
 	}
 	// The engine stop has its own controller provider check (owner decision
-	// 2026-12-20): the host bounds it by the signed request and the route
-	// bytes, not by the services' clean-exit capabilities.
-	var route maintenanceRouteBytesRecord
-	if !decodeAutomationRecord(s.routeBytesFile.data, &route) {
-		t.Fatal("route fixture")
-	}
-	expected := s.request.request.ValidUntil
-	if route.Route.ValidUntil.Before(expected) {
-		expected = route.Route.ValidUntil
-	}
-	expected = expected.Truncate(time.Second)
+	// 2026-12-20): the host bounds it by the signed request, not by the
+	// services' clean-exit capabilities or the byte proof (2026-12-23).
+	expected := s.request.request.ValidUntil.Truncate(time.Second)
 	if until, err := s.engineStopDeadline(intent.RecordedAt); err != nil || until != expected {
 		t.Fatal("bounded engine deadline refused", err)
 	}

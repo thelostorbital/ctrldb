@@ -98,8 +98,7 @@ func (a *maintenanceServiceStopAuthority) RevalidateServiceStop(ctx context.Cont
 // RevalidateServiceStopped rechecks custody around a later read of a service
 // whose clean exit is already durable. The permit to signal has been used by
 // then, so its expiry does not matter: the engine stop runs after its own
-// provider check, minutes later. The live request and the route bytes must
-// still be valid.
+// provider check, minutes later. The signed request must still be live.
 func (a *maintenanceServiceStopAuthority) RevalidateServiceStopped(ctx context.Context, intent hostdocker.ServiceStopIntent) error {
 	if a == nil {
 		return ErrMaintenanceRequest
@@ -120,7 +119,7 @@ func (a *maintenanceServiceStopAuthority) stoppedEvidence(ctx context.Context, i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var record maintenanceServiceStoppedRecord
-	if _, _, err := s.serviceStopEvidence(time.Now().UTC()); err != nil || ctx.Err() != nil || s.serviceStopFiles[a.index][2] == nil ||
+	if !s.stopSessionCurrent(time.Now().UTC()) || ctx.Err() != nil || s.serviceStopFiles[a.index][2] == nil ||
 		!decodeAutomationRecord(s.serviceStopFiles[a.index][2].data, &record) || record.Receipt.Signal.Intent != intent {
 		return ErrMaintenanceRequest
 	}

@@ -69,8 +69,8 @@ func (s *maintenanceControllerSession) stopEngine(until time.Time) error {
 		return s.refuseReceiptCommand()
 	}
 	s.mu.Lock()
-	if !s.current() || s.servicesStopped == nil || s.providerBoundary == nil || s.engineBoundary == nil || s.routeBytes == nil || s.engineStopped != nil ||
-		!s.engineBoundary.ValidAt(s.last) || !s.routeBytes.ValidAt(s.last) {
+	if !s.current() || s.servicesStopped == nil || s.providerBoundary == nil || s.engineBoundary == nil || s.engineStopped != nil ||
+		!s.engineBoundary.ValidAt(s.last) {
 		s.failed = true
 		s.mu.Unlock()
 		return s.refuseAt("stop engine > recovery evidence not current")
@@ -81,11 +81,10 @@ func (s *maintenanceControllerSession) stopEngine(until time.Time) error {
 	services := *s.servicesStopped
 	// The engine stop's own provider check bounds it; the services' clean-exit
 	// capabilities may already have expired, and the host rechecks that both
-	// stopped incarnations are unchanged before and during the stop.
+	// stopped incarnations are unchanged before and during the stop. The byte
+	// proof was required until both services had stopped and may have expired
+	// (owner decision 2026-12-23); this check read the recovery route again.
 	deadline := s.engineBoundary.ValidUntil
-	if s.routeBytes.ValidUntil.Before(deadline) {
-		deadline = s.routeBytes.ValidUntil
-	}
 	s.mu.Unlock()
 	if err != nil || !started.Before(deadline) {
 		return s.refuseReceiptCommand()

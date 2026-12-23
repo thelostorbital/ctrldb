@@ -14,7 +14,11 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/provision"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
+
+// errRestartPITRSpan refuses a restart proposal before any record or lock.
+var errRestartPITRSpan = errors.New("restart review refused; nothing was changed")
 
 var errHostInspectionPrepare = errors.New("approved host inspection did not complete and release ownership; preserve records and investigate")
 
@@ -123,6 +127,14 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 	}
 	if _, err = checkGrowthMonthlyWorkload(basis.source, input.Workload, input.Month, started); err != nil {
 		return result, err
+	}
+	// Refused here, before the intent, the lock and the certificate, because the
+	// review itself could never be approved.
+	if policy, err := basis.source.plan.DiskGrowthBackupPolicy(input.Month, approvedAt(basis.source.approval)); err != nil {
+		return result, errHostInspectionPrepare
+	} else if o.Action == "restart" && policy.PITREnabled && !vmmaintenance.SupportsRestartPITRSpan(policy.PITRSpanMinutes) {
+		return result, fmt.Errorf("%w: a restart waits for one new PITR chunk, so spec.pbm.pitr.oplogSpanMin must be at most %d minutes; this deployment uses %d",
+			errRestartPITRSpan, vmmaintenance.MaxRestartPITRSpanMinutes, policy.PITRSpanMinutes)
 	}
 	checked := c.clock().UTC()
 	if ctx.Err() != nil || checked.Before(started) || !h.current(checked) || !basis.current(checked) {

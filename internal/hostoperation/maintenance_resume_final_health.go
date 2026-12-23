@@ -8,6 +8,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"github.com/thelostorbital/ctrldb/internal/walltime"
 )
 
@@ -64,7 +65,7 @@ func (s *maintenanceResumeSession) observeRecoveredHealth(ctx context.Context) (
 		return fail()
 	}
 	s.mu.Lock()
-	if s.recovered != nil || s.recoveredProbes >= 64 || len(s.journal.records) != 11 {
+	if s.recovered != nil || s.recoveredProbes >= vmmaintenance.MaxRecoveryProbes || len(s.journal.records) != 11 {
 		s.mu.Unlock()
 		return fail()
 	}

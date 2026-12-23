@@ -223,3 +223,23 @@ func TestVMMaintenanceReviewPreservesDisabledPITR(t *testing.T) {
 		t.Fatal("PITR configuration drift accepted")
 	}
 }
+
+func TestVMMaintenanceRestartRequiresSupportedPITRSpan(t *testing.T) {
+	for span, want := range map[string]bool{"20": true, "21": false} {
+		request, _ := requestFixtureWith(t, func(text string) string {
+			return strings.Replace(text, "oplogSpanMin: 15", "oplogSpanMin: "+span, 1)
+		})
+		plan, err := Compile(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, action := range []string{"stop", "restart"} {
+			r := vmMaintenanceReviewFixture(t)
+			r.Action, r.ApplyPlan = action, plan.JSON()
+			// Stopping waits for no chunk, so any span may be stopped.
+			if _, err := ParseVMMaintenanceReview(vmReviewBytes(t, r)); (err == nil) != (want || action == "stop") {
+				t.Fatal("wrong decision", action, span, err)
+			}
+		}
+	}
+}

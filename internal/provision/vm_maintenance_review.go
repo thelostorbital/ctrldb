@@ -103,7 +103,8 @@ func (r VMMaintenanceReview) validate() error {
 		Spec struct {
 			PBM struct {
 				PITR struct {
-					Enabled bool `json:"enabled"`
+					Enabled bool  `json:"enabled"`
+					Span    int64 `json:"oplogSpanMin"`
 				} `json:"pitr"`
 			} `json:"pbm"`
 			Host struct {
@@ -125,6 +126,11 @@ func (r VMMaintenanceReview) validate() error {
 	}
 	h := manifest.Spec.Host
 	if r.PITREnabled != manifest.Spec.PBM.PITR.Enabled {
+		return fail()
+	}
+	// A restart completes only after PBM stores one new chunk, one span after
+	// PITR resumes; a longer span cannot fit the restart's time limit.
+	if r.Action == "restart" && r.PITREnabled && !vmmaintenance.SupportsRestartPITRSpan(manifest.Spec.PBM.PITR.Span) {
 		return fail()
 	}
 	if r.BootSizeGiB != h.Boot.Size || r.BootType != h.Boot.Type || r.DataType != h.Data.Type || r.DeviceName != h.Data.Device || r.Stack != h.Stack || r.MountPoint != h.Data.Mount || !hostvolume.ValidUUID(r.FilesystemUUID) || r.DataSizeGiB < c.DataDiskGiB() || r.DataSizeGiB > 65536 {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 func validMaintenanceRecoveredHealth(r hostoperation.MaintenanceRecoveredHealth, prior hostoperation.MaintenanceResumeHealth,
@@ -51,7 +52,7 @@ func (s *maintenanceResumeController) observeRecoveredHealth(until time.Time) (b
 		return false, errVMMaintenanceSession
 	}
 	s.mu.Lock()
-	if !s.current() || s.pitr == nil || s.health == nil || s.recovered != nil || s.recoveredProbes >= 64 {
+	if !s.current() || s.pitr == nil || s.health == nil || s.recovered != nil || s.recoveredProbes >= vmmaintenance.MaxRecoveryProbes {
 		s.failed = true
 		if s.wire != nil {
 			_ = s.wire.Close()

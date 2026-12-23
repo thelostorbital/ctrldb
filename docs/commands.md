@@ -1266,9 +1266,15 @@ review bundle. A failed output write also returns exit 8 and preserves partial
 files; the message distinguishes a verified release from an uncertain release.
 Investigate the saved records before another operation.
 
-The VM review is valid for at most 30 minutes. The approval expires with it, so
-`vm-approve` and `vm-restart` must both run inside that window; nothing extends
-it. Inspect all four files before approving the VM action:
+The VM review is valid for at most 90 minutes. The approval expires with it, so
+`vm-approve` and the whole of `vm-restart` must finish inside that window;
+nothing extends it. One restart may take up to 75 minutes. At measured provider
+speed it takes about 38 minutes plus one PITR span, because it completes only
+after PBM has stored one new chunk and that chunk is copied to the DR bucket;
+the database is available again before that wait. A restart review is therefore
+refused, before any lock or certificate, when `spec.pbm.pitr.oplogSpanMin` is
+above 20. Approve and start promptly, so a full restart fits the time left.
+Inspect all four files before approving the VM action:
 
 ```sh
 ctrldb provision vm-approve \

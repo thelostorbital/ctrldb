@@ -13,6 +13,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 type OriginalVMRestartOptions struct {
@@ -542,7 +543,7 @@ func (s *maintenanceResumeController) recoverOriginalRestart(c *ReadClient, owne
 		return err
 	}
 	recovered := false
-	for range 64 {
+	for range vmmaintenance.MaxRecoveryProbes {
 		if err := s.refreshRestartIfNeeded(owner); err != nil {
 			return err
 		}
@@ -578,15 +579,19 @@ func (s *maintenanceResumeController) recoverOriginalRestart(c *ReadClient, owne
 	return nil
 }
 
+// maintenanceRecoveryProbeInterval is the wait between recovered-health
+// probes; package tests shorten it.
+var maintenanceRecoveryProbeInterval = vmmaintenance.RecoveryProbeInterval
+
 func waitMaintenanceRecoveryProbe(ctx context.Context, clock func() time.Time, until time.Time) error {
 	if ctx == nil || ctx.Err() != nil || clock == nil {
 		return errVMMaintenanceSession
 	}
 	now := clock().UTC()
-	if !iamValidUTC(now) || !iamValidUTC(until) || !now.Add(5*time.Second).Before(until) {
+	if !iamValidUTC(now) || !iamValidUTC(until) || !now.Add(maintenanceRecoveryProbeInterval).Before(until) {
 		return errVMMaintenanceSession
 	}
-	timer := time.NewTimer(5 * time.Second)
+	timer := time.NewTimer(maintenanceRecoveryProbeInterval)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

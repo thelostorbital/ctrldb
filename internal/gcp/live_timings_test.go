@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 // liveCalls counts the provider calls a live-timings test makes, by API, so a
@@ -144,7 +146,14 @@ func liveTimingsDelay(ctx context.Context, d time.Duration) bool {
 var liveHostCommandSeconds = map[string]float64{
 	"begin": 10, "refresh": 9, "pause-pitr": 47, "drain-pitr": 12, "bridge-pitr": 12, "pitr-bytes": 6,
 	"route-bytes": 18, "provider-boundary": 2, "stop-services": 60, "stop-engine": 25,
+	// Not yet measured live: allowances from the steps each command makes.
+	"resume-begin": 5, "resume-engine": 5, "resume-services": 15, "resume-health": 10, "resume-pitr": 12,
+	"resume-recovered-health": 6, "resume-completion-health": 8, "resume-complete-boot": 3, "resume-complete": 3,
 }
+
+// livePITRSpanNanos is how long the emulated PBM takes to close the first
+// chunk after PITR resumes; zero closes it before the second probe.
+var livePITRSpanNanos atomic.Int64
 
 // liveHostCommandDelay waits as long as a real host takes to answer kind,
 // only under live timings.
@@ -233,6 +242,21 @@ func TestOriginalVMRestartLifecycleWithLiveTimingsThroughSDK(t *testing.T) {
 	withLiveTimings(t)
 	// The production path: vm-restart issues its own preparation and recovery
 	// credentials instead of using fixture access made before the preview.
+	runMaintenancePreviewSDK(t, 1, true, "credentials-none-release")
+}
+
+// A restart that really waits for the first chunk of the longest supported PITR
+// span, at the production probe pace. Provider and host calls answer at once:
+// with live timings as well, the test would exceed the runner's one-hour limit,
+// so the live-timings test instead requires room for this wait. No ordinary
+// test waited, which hid that 64 probes five seconds apart ended long before
+// a 15-minute chunk (24 Dec 2026).
+func TestOriginalVMRestartWaitsForLongestPITRSpanThroughSDK(t *testing.T) {
+	if !selectedAlone(t) {
+		t.Skip("real 20-minute wait: run alone (cloud-test/plans/live-wait-vm-restart.json)")
+	}
+	livePITRSpanNanos.Store(int64(vmmaintenance.MaxRestartPITRSpanMinutes*time.Minute + 20*time.Second))
+	t.Cleanup(func() { livePITRSpanNanos.Store(0) })
 	runMaintenancePreviewSDK(t, 1, true, "credentials-none-release")
 }
 

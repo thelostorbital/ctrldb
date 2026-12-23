@@ -23,6 +23,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -196,6 +197,11 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 	tamperedRelease := lifecycle && (restartFault[0] == "maintenance-release-tamper" || restartFault[0] == "maintenance-credential-tamper")
 	fullRestart := len(restartFault) != 0 && (restartFault[0] == "none" || restartFault[0] == "corrupt-recovered-dr" || uncertainRelease || tamperedRelease || credentialLifecycle)
 	corruptRecovery := len(restartFault) != 0 && restartFault[0] == "corrupt-recovered-dr"
+	if liveEmulationLatencyNanos.Load() == 0 && livePITRSpanNanos.Load() == 0 {
+		saved := maintenanceRecoveryProbeInterval
+		maintenanceRecoveryProbeInterval = 5 * time.Second
+		t.Cleanup(func() { maintenanceRecoveryProbeInterval = saved })
+	}
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
 	b, original, now, controllerKey := originalMaintenanceFixtureWithKey(t)
 	h, err := readOriginalVMMaintenanceHistory(b.source.directory, growthSourceJSON(t, original), now)
@@ -442,6 +448,12 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 						SessionAccess: sessionAccess, MaxRecoveryBytes: 1 << 20})
 				}
 				t.Log("public restart elapsed:", time.Since(restartStarted), "result:", err)
+				// Under live timings the emulated chunk is ready at once, so a real
+				// restart also needs the longest supported wait for it.
+				if wait := (vmmaintenance.MaxRestartPITRSpanMinutes + 1) * time.Minute; liveEmulationLatencyNanos.Load() > 0 && err == nil &&
+					time.Since(restartStarted)+wait > vmmaintenance.MaxRestartDuration {
+					t.Fatal("restart at live timings leaves no room for the first new PITR chunk", time.Since(restartStarted))
+				}
 				if (!fullRestart || corruptRecovery || failedCredential) && (err == nil || len(result) != 0) {
 					t.Fatal("failed restart claimed success")
 				}

@@ -20,6 +20,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 func TestPublicOriginalRestartCompletesThroughSDK(t *testing.T) {
@@ -127,7 +128,11 @@ func (p *maintenanceSDKRestartPeer) respond(t *testing.T, f maintenanceSessionFi
 		return p.resumed, nil
 	case "resume-recovered-health":
 		p.probes++
-		if p.probes == 1 {
+		if p.probes > vmmaintenance.MaxRecoveryProbes {
+			return nil, errors.New("recovered-health probe past the host's maximum")
+		}
+		// PBM closes the first chunk one full span after PITR resumes.
+		if p.probes == 1 || now.Before(p.resumed.Storage.ObservedAt.Add(time.Duration(livePITRSpanNanos.Load()))) {
 			return hostoperation.MaintenanceResumeHealthProbe{Pending: true}, nil
 		}
 		end := hostmongo.Timestamp{Seconds: uint32(now.Unix())}

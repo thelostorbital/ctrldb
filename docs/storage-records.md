@@ -1194,7 +1194,8 @@ The ordered commands are `resume-begin`, `resume-engine`, `resume-services`,
 `resume-health`, `resume-pitr`, `resume-recovered-health`,
 `resume-completion-health`, `resume-complete-boot`, `resume-complete`, and
 `finish`. A pending recovered-health receipt stays at that stage, with at most
-64 probes. Refreshes remain bound to the same live acquisition and are refused
+64 probes sent 20 seconds apart, which outlasts the longest supported PITR span
+of 20 minutes. Refreshes remain bound to the same live acquisition and are refused
 after completion health. The terminal `finish` acknowledges the preceding
 completion result without repeating the seal write; disconnect still cancels
 the active step before closing retained custody. Admission alone creates no

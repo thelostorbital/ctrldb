@@ -210,6 +210,17 @@ func (s *maintenanceResumeSession) checkLocal(ctx context.Context) error {
 	return nil
 }
 
+// revalidateLocal is revalidate without the live owner read. Steps bracketed
+// by full revalidations use it (checkResumedServices).
+func (s *maintenanceResumeSession) revalidateLocal(ctx context.Context) error {
+	if s == nil {
+		return ErrMaintenanceRequest
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkLocal(ctx)
+}
+
 func (s *maintenanceResumeSession) revalidate(ctx context.Context) error {
 	if s == nil {
 		return ErrMaintenanceRequest

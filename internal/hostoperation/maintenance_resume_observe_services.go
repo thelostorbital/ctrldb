@@ -20,7 +20,7 @@ func (a *maintenanceResumedObservationAuthority) RevalidateResumedObservation(ct
 		return ErrMaintenanceRequest
 	}
 	s := a.session
-	if s.revalidate(ctx) != nil || !s.servicesAttempted || s.engineRunning == nil ||
+	if s.revalidateLocal(ctx) != nil || !s.servicesAttempted || s.engineRunning == nil ||
 		s.engineRunning.Revalidate(ctx) != nil || s.serviceClients[a.index] == nil ||
 		receipt != s.serviceReceipts[a.index] || receipt.Schema != "HostServiceResumedV1" ||
 		receipt.Start.Intent.DaemonPID != s.serviceClients[a.index].PeerPID() ||
@@ -38,8 +38,12 @@ func (a *maintenanceResumedObservationAuthority) RevalidateResumedObservation(ct
 	return nil
 }
 
+// Its only caller, checkResumedServices, reads the live owner before and after.
+// Reading it again around each of the two observations made one check cost
+// eight owner reads, and completing the restart repeats the check about ten
+// times inside a 30-second health reading.
 func (s *maintenanceResumeSession) reobserveServices(ctx context.Context) error {
-	if s == nil || s.revalidate(ctx) != nil {
+	if s == nil || s.revalidateLocal(ctx) != nil {
 		return ErrMaintenanceRequest
 	}
 	until := s.request.request.ValidUntil.Truncate(time.Second)
@@ -49,7 +53,7 @@ func (s *maintenanceResumeSession) reobserveServices(ctx context.Context) error 
 			return ErrMaintenanceRequest
 		}
 	}
-	return s.revalidate(ctx)
+	return s.revalidateLocal(ctx)
 }
 
 var _ hostdocker.ServiceResumeObservationAuthority = (*maintenanceResumedObservationAuthority)(nil)

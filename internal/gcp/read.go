@@ -145,11 +145,15 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 	if options.GoogleCredentialsFile != "" {
 		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
 	}
+	// Proofs read here are sent to the host as JSON and compared with ==
+	// against its reply (validMaintenanceCompletionHealth). Drop Go's monotonic
+	// reading, which JSON does not carry (see internal/walltime).
+	clock := func() time.Time { return options.Clock().Round(0) }
 	return &ReadClient{
 		googleIdentity: identity,
 		boundary:       boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
-		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
+		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, commandTimeout: options.CommandTimeout, clock: clock,
 	}, nil
 }
 

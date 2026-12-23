@@ -28,7 +28,11 @@ func TestBootstrapHostKeyRequiresOneCanonicalScopedAnnouncement(t *testing.T) {
 	if err != nil || !bytes.Equal(key.Marshal(), host.Marshal()) {
 		t.Fatal("valid public host key refused", err)
 	}
-	for _, mode := range []string{"foreign instance", "foreign nonce", "schema", "comment", "options", "second key", "certificate", "duplicate", "unknown", "case", "prefixed", "twice", "truncated", "extra newline", "oversized"} {
+	// Each boot repeats the same line.
+	if key, err := ParseBootstrapHostKey(bytes.Repeat(raw, 3), wire.InstanceID, nonce); err != nil || !bytes.Equal(key.Marshal(), host.Marshal()) {
+		t.Fatal("repeated announcement refused", err)
+	}
+	for _, mode := range []string{"foreign instance", "foreign nonce", "schema", "comment", "options", "second key", "certificate", "duplicate", "unknown", "case", "prefixed", "two keys", "partial repeat", "truncated", "extra newline", "oversized"} {
 		t.Run(mode, func(t *testing.T) {
 			w := wire
 			switch mode {
@@ -57,14 +61,18 @@ func TestBootstrapHostKeyRequiresOneCanonicalScopedAnnouncement(t *testing.T) {
 				b = []byte(strings.Replace(string(b), `"schema":`, `"Schema":`, 1))
 			case "prefixed":
 				b = append([]byte("untrusted boot log\n"), b...)
-			case "twice":
-				b = append(b, b...)
+			case "two keys":
+				other := wire
+				other.PublicKey = string(ssh.MarshalAuthorizedKey(signer(t).PublicKey()))
+				b = append(b, encode(other)...)
+			case "partial repeat":
+				b = append(b, b[:len(b)/2]...)
 			case "truncated":
 				b = b[:len(b)-1]
 			case "extra newline":
 				b = append(b, '\n')
 			case "oversized":
-				b = bytes.Repeat([]byte(" "), 1025)
+				b = bytes.Repeat(b, MaxBootAnnouncementBytes/len(b)+1)
 			}
 			if k, e := ParseBootstrapHostKey(b, wire.InstanceID, nonce); e == nil || k != nil {
 				t.Fatal("ambiguous key admitted")

@@ -62,7 +62,10 @@ the fixed first-boot startup script. That script fetches the reviewed
 `bootstrap/<sha256>` with the VM's own access token (retrying until the host
 read grant exists), checks its SHA-256 against the plan, and runs
 `ctrldb-bootstrap announce`, which writes the SSH host key record to the serial
-console `/dev/ttyS3`. Data-volume preparation and filesystem growth run as
+console `/dev/ttyS3`. Compute Engine clears that console when the VM is stopped
+and started, so each later boot writes the first boot's recorded line again, and
+only if the VM, plan and host key are unchanged; the controller accepts repeats
+of one identical line. Data-volume preparation and filesystem growth run as
 `ctrldb-agent volume` and `ctrldb-agent volume-growth` from the installed
 release, through `sudo`; they call `mkfs.xfs`, `wipefs`, `udevadm`, `mount` and
 `systemctl` with fixed arguments and use XFS kernel calls to grow the

@@ -49,7 +49,7 @@ func parseBootstrapSerial(raw []byte) ([]byte, error) {
 		return nil, errInvalidJSON
 	}
 	var w bootstrapSerialWire
-	if decodeVersionJSON(raw, &w) != nil || w.Start != "0" || len(w.Contents) == 0 || len(w.Contents) > 1024 || w.Next != strconv.Itoa(len(w.Contents)) {
+	if decodeVersionJSON(raw, &w) != nil || w.Start != "0" || len(w.Contents) == 0 || len(w.Contents) > hosttransport.MaxBootAnnouncementBytes || w.Next != strconv.Itoa(len(w.Contents)) {
 		return nil, errInvalidJSON
 	}
 	return []byte(w.Contents), nil

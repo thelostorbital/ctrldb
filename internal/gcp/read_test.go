@@ -282,6 +282,25 @@ func TestStrictJSONRejectsTopLevelAndNestedAmbiguity(t *testing.T) {
 	}
 }
 
+// A proof sent to the host as JSON must equal its reply under ==; Go's
+// monotonic reading would make them differ (internal/walltime).
+func TestReadClientClockEqualsItsSavedCopy(t *testing.T) {
+	client, err := NewReadClient(ReadClientOptions{
+		GoogleCredentialsFile: filepath.Join(t.TempDir(), "application_default_credentials.json"),
+		GcloudPath:            readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(),
+		Locale: "C.UTF-8", CommandTimeout: time.Second, EvidenceTTL: time.Minute, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := client.clock().UTC()
+	raw, err := json.Marshal(now)
+	var saved time.Time
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved != now {
+		t.Fatal("client time differs from its saved copy", now, saved, err)
+	}
+}
+
 func testReadClient(t *testing.T, scenario string, timeout time.Duration) (*ReadClient, string) {
 	t.Helper()
 	executable := readHelperExecutable(t)

@@ -1,12 +1,15 @@
 // Copyright 2026 CtrlBoard.dev
 // SPDX-License-Identifier: Apache-2.0
 
-// Package hostannounce is the first-boot host-key producer. On a fresh trusted
-// image, before any untrusted workload, it checks the VM scope from instance
-// metadata, reads the root-owned SSH Ed25519 host public key, durably records a
-// create-only marker, and writes one BootstrapHostKeyV1 line to serial port 4
-// (/dev/ttyS3). The controller reads that line from the serial console output.
-// An ambiguous write is never retried; a missing record must be investigated.
+// Package hostannounce is the host-key producer. On the first boot of a fresh
+// trusted image, before any untrusted workload, it checks the VM scope from
+// instance metadata, reads the root-owned SSH Ed25519 host public key, durably
+// records a create-only marker, and writes one BootstrapHostKeyV1 line to
+// serial port 4 (/dev/ttyS3). The controller reads that line from the serial
+// console output. Compute Engine clears that output when a VM is stopped and
+// started (measured 23 Dec 2026), so every later boot writes the first boot's
+// recorded line again, and only if the scope and host key are still the same.
+// A write is never retried within one boot.
 package hostannounce
 
 import (
@@ -108,11 +111,11 @@ func announce(h host, s Scope) error {
 	if _, err := strconv.ParseUint(id, 10, 64); err != nil {
 		return errAnnouncement
 	}
-	// Only valid before admitting any untrusted guest workload; the trusted
-	// image and root-owned SSH directory remain creation prerequisites.
+	// A first announcement is only valid before admitting any untrusted guest
+	// workload; the trusted image and root-owned SSH directory remain creation
+	// prerequisites.
 	for _, parent := range []string{"/etc", "/etc/ssh", "/var", "/var/lib"} {
-		info, err := h.lstat(parent)
-		if err != nil || !info.Directory || info.UID != 0 || info.Perm&0o022 != 0 {
+		if !protectedDirectory(h, parent) {
 			return errAnnouncement
 		}
 	}
@@ -125,12 +128,42 @@ func announce(h host, s Scope) error {
 		return errAnnouncement
 	}
 	encoded = append(encoded, '\n')
-	// A durable create-only marker precedes dispatch; an ambiguous write must
-	// not be repeated after reboot.
+	if _, err := h.lstat(markerFile); err == nil {
+		// A later boot repeats exactly what the first boot recorded.
+		if !recordedAnnouncement(h, encoded) {
+			return errAnnouncement
+		}
+		return writeSerial(h, encoded)
+	}
+	// A durable create-only marker precedes the first announcement.
 	if err := durableMarker(h, encoded); err != nil {
 		return err
 	}
 	return writeSerial(h, encoded)
+}
+
+func protectedDirectory(h host, path string) bool {
+	info, err := h.lstat(path)
+	return err == nil && info.Directory && info.UID == 0 && info.Perm&0o022 == 0
+}
+
+// recordedAnnouncement reports whether the first boot's private marker holds
+// exactly this record: the same VM, review nonce and host key.
+func recordedAnnouncement(h host, encoded []byte) bool {
+	if !protectedDirectory(h, markerDirectory) {
+		return false
+	}
+	fd, err := h.open(markerFile, ReadOnly)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = h.close(fd) }()
+	info, err := h.fstat(fd)
+	if err != nil || !info.Regular || info.UID != 0 || info.Perm != 0o600 || info.Size != int64(len(encoded)) {
+		return false
+	}
+	data, err := h.read(fd, len(encoded)+1)
+	return err == nil && bytes.Equal(data, encoded)
 }
 
 func readHostKey(h host) (string, error) {

@@ -25,6 +25,7 @@ type fakeHost struct {
 	fds    map[int]string
 	next   int
 	key    string
+	marker []byte
 }
 
 func newFakeHost(mode string) *fakeHost {
@@ -58,8 +59,17 @@ func (f *fakeHost) metadata(path string) (string, error) {
 	return values[path], nil
 }
 
-func (f *fakeHost) lstat(string) (FileInfo, error) {
+func (f *fakeHost) lstat(path string) (FileInfo, error) {
+	if path == markerFile {
+		if f.marker == nil {
+			return FileInfo{}, errors.New("no marker")
+		}
+		return FileInfo{Regular: true, Perm: 0o600, Size: int64(len(f.marker))}, nil
+	}
 	perm := uint32(0o755)
+	if path == markerDirectory && f.mode == "writable-marker-directory" {
+		perm = 0o777
+	}
 	if f.mode == "writable-parent" {
 		perm = 0o777
 	}
@@ -85,6 +95,16 @@ func (f *fakeHost) fstat(fd int) (FileInfo, error) {
 		}
 		return FileInfo{CharDevice: true, Perm: 0o620, Major: 4, Minor: minor}, nil
 	}
+	if path == markerFile {
+		i := FileInfo{Regular: true, Perm: 0o600, Size: int64(len(f.marker))}
+		switch f.mode {
+		case "readable-marker":
+			i.Perm = 0o644
+		case "unowned-marker":
+			i.UID = 1000
+		}
+		return i, nil
+	}
 	i := FileInfo{Regular: true, Perm: 0o644, Size: int64(len(f.key))}
 	if f.mode == "unowned-key" {
 		i.UID = 1000
@@ -95,7 +115,10 @@ func (f *fakeHost) fstat(fd int) (FileInfo, error) {
 	return i, nil
 }
 
-func (f *fakeHost) read(int, int) ([]byte, error) {
+func (f *fakeHost) read(fd int, _ int) ([]byte, error) {
+	if f.fds[fd] == markerFile {
+		return bytes.Clone(f.marker), nil
+	}
 	if f.mode == "rsa-key" {
 		return []byte("ssh-rsa AAAAB3NzaC1yc2E root@example\n"), nil
 	}
@@ -170,6 +193,47 @@ func TestOneCanonicalAnnouncementAfterDurableIntent(t *testing.T) {
 	canonical, _ := json.Marshal(value)
 	if !bytes.Equal(append(canonical, '\n'), writes[1].data) || !strings.HasPrefix(value.PublicKey, "ssh-ed25519 ") || !strings.HasSuffix(value.PublicKey, "\n") {
 		t.Fatal("record is not canonical", string(writes[1].data))
+	}
+}
+
+// Compute Engine clears the serial output when a VM is stopped and started, so
+// each later boot repeats the first boot's record and nothing else.
+func TestLaterBootRepeatsOnlyTheRecordedAnnouncement(t *testing.T) {
+	first := newFakeHost("valid")
+	if err := announce(first, validScope); err != nil {
+		t.Fatal(err)
+	}
+	recorded := first.events[first.index("write", markerFile)].data
+	for _, mode := range []string{"valid", "changed-key", "changed-marker", "other-nonce", "readable-marker", "unowned-marker", "writable-marker-directory", "wrong-instance"} {
+		t.Run(mode, func(t *testing.T) {
+			h, scope := newFakeHost(mode), validScope
+			h.marker = bytes.Clone(recorded)
+			switch mode {
+			case "changed-key":
+				wire := append(bytes.Clone(keyPrefix), bytes.Repeat([]byte{7}, 32)...)
+				h.key = "ssh-ed25519 " + base64.StdEncoding.EncodeToString(wire) + " root@example\n"
+			case "changed-marker":
+				h.marker[len(h.marker)/2] ^= 1
+			case "other-nonce":
+				scope.Nonce = strings.Repeat("b", 64)
+			}
+			err := announce(h, scope)
+			serial := 0
+			for _, e := range h.events {
+				switch {
+				case e.kind == "mkdir" || e.kind == "write" && e.path != serialDevice:
+					t.Fatal("later boot changed the first boot's record")
+				case e.kind == "write":
+					serial++
+					if !bytes.Equal(e.data, recorded) {
+						t.Fatal("later boot announced something else")
+					}
+				}
+			}
+			if (err == nil) != (mode == "valid") || (serial == 1) != (mode == "valid") {
+				t.Fatal("wrong later announcement decision", err, serial)
+			}
+		})
 	}
 }
 

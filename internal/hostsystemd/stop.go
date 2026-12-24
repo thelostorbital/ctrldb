@@ -189,7 +189,7 @@ func (e *ObservedEngine) checkStopState(ctx context.Context, completed []StopRec
 	}
 	for i, original := range e.invocations {
 		if slices.Contains(order[:len(completed)], original.unit) {
-			if checkInactiveDefinition(ctx, e.namespace.client, e.files, original.unit, e.directory) != nil {
+			if checkInactiveDefinition(ctx, e.namespace.client, e.files, original.unit, e.directory, original.pid) != nil {
 				return errManager
 			}
 			continue
@@ -205,7 +205,13 @@ func (e *ObservedEngine) checkStopState(ctx context.Context, completed []StopRec
 	return nil
 }
 
-func checkInactiveDefinition(ctx context.Context, c *Client, files host.EngineFiles, name, directory string) error {
+// checkInactiveDefinition verifies a unit this session stopped; stopped is its
+// original main process. systemd forgets that process only when it unloads the
+// unit, and it keeps an inactive unit loaded while another loaded unit refers
+// to it: the automation services are ordered after the engine, so on a real
+// deployment the engine keeps its last ExecMainPID until the next boot (live
+// attempts 180 and 181). MainPID, checked below, must still be zero.
+func checkInactiveDefinition(ctx context.Context, c *Client, files host.EngineFiles, name, directory string, stopped uint32) error {
 	obj := c.state.conn.Object(c.state.owner.Load().(string), unitPath(name))
 	for _, property := range definitionProperties(files, name, directory) {
 		var value dbus.Variant
@@ -223,6 +229,9 @@ func checkInactiveDefinition(ctx context.Context, c *Client, files host.EngineFi
 			if value.Store(&commands) != nil || len(commands) != 1 || len(want) != 1 || commands[0].Path != want[0].Path || !slices.Equal(commands[0].Args, want[0].Args) || !slices.Equal(commands[0].Flags, want[0].Flags) {
 				return errManager
 			}
+			continue
+		}
+		if property.Name == "ExecMainPID" && stopped > 1 && matchesProperty(value, stopped) {
 			continue
 		}
 		if !matchesProperty(value, property.Value) {

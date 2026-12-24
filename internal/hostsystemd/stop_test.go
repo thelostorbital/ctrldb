@@ -129,8 +129,35 @@ func TestObservedEngineStopsExactServicesOnceInReverseOrder(t *testing.T) {
 	}
 }
 
+// A manager reload (package updates run one) clears the per-command status of
+// a running unit but not its main process.
+func TestObservedEngineSurvivesManagerReload(t *testing.T) {
+	for fault, want := range map[string]bool{"manager reloaded": true, "partial status": false} {
+		observed, bus, journal := observedStopFixture(t)
+		bus.mu.Lock()
+		bus.startup.fault = fault
+		bus.mu.Unlock()
+		receipts, err := observed.StopUnits(context.Background(), journal)
+		if (err == nil) != want || want && len(receipts) != 2 {
+			t.Fatal("wrong decision after a manager reload", fault, err)
+		}
+	}
+}
+
+// systemd reports the last main process of a stopped unit while another loaded
+// unit refers to it, and zero once the unit is unloaded. Both are clean stops.
+func TestObservedEngineStopAcceptsUnloadedUnits(t *testing.T) {
+	observed, bus, journal := observedStopFixture(t)
+	bus.mu.Lock()
+	bus.startup.fault = "unloaded after stop"
+	bus.mu.Unlock()
+	if receipts, err := observed.StopUnits(context.Background(), journal); err != nil || len(receipts) != 2 {
+		t.Fatal("clean stop refused", err)
+	}
+}
+
 func TestObservedEngineStopFailuresPreservePartialOutcomes(t *testing.T) {
-	for _, fault := range []string{"refused", "lost reply", "bad path", "queue record lost", "failed job", "forged signal", "missing signal", "still active", "wrong stopped command", "revoked after first", "canceled after queued", "invocation drift"} {
+	for _, fault := range []string{"refused", "lost reply", "bad path", "queue record lost", "failed job", "forged signal", "missing signal", "still active", "wrong stopped command", "foreign last process", "main process after stop", "revoked after first", "canceled after queued", "invocation drift"} {
 		t.Run(fault, func(t *testing.T) {
 			observed, bus, journal := observedStopFixture(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -153,8 +180,8 @@ func TestObservedEngineStopFailuresPreservePartialOutcomes(t *testing.T) {
 				bus.startup.fault = "missing stop signal"
 			case "still active":
 				bus.startup.fault = "active after stop"
-			case "wrong stopped command":
-				bus.startup.fault = "wrong stopped command"
+			case "wrong stopped command", "foreign last process", "main process after stop":
+				bus.startup.fault = fault
 			case "revoked after first":
 				journal.revokeAfterOne = true
 			case "canceled after queued":
@@ -183,7 +210,7 @@ func TestObservedEngineStopFailuresPreservePartialOutcomes(t *testing.T) {
 			if fault == "failed job" && (len(journal.completed) != 1 || journal.completed[0].Result != "failed" || journal.completed[0].StoppedVerified) {
 				t.Fatal("failed job outcome erased")
 			}
-			if (fault == "still active" || fault == "wrong stopped command") && (len(journal.completed) != 1 || journal.completed[0].Result != "done" || journal.completed[0].StoppedVerified) {
+			if slices.Contains([]string{"still active", "wrong stopped command", "foreign last process", "main process after stop"}, fault) && (len(journal.completed) != 1 || journal.completed[0].Result != "done" || journal.completed[0].StoppedVerified) {
 				t.Fatal("unverified done outcome adopted")
 			}
 			if fault == "lost reply" && (len(journal.queued) != 0 || len(journal.completed) != 0 || len(journal.units) != 1) {

@@ -25,6 +25,9 @@ type startBus struct {
 	permittedStop string
 	fault         string
 	afterDispatch func()
+	// stopped keeps each stopped unit's last main process, as systemd does
+	// while another loaded unit refers to it.
+	stopped map[string]uint32
 }
 
 func (s *startBus) reply(t *testing.T, b *fakeBus, r, m *dbus.Message, method string) *dbus.Message {
@@ -112,6 +115,10 @@ func (s *startBus) reply(t *testing.T, b *fakeBus, r, m *dbus.Message, method st
 			result = "failed"
 		}
 		if result == "done" && s.fault != "active after stop" {
+			if s.stopped == nil {
+				s.stopped = map[string]uint32{}
+			}
+			s.stopped[unit] = s.running[unit]
 			delete(s.running, unit)
 		}
 		sender := b.owner
@@ -175,12 +182,33 @@ func (s *startBus) property(r *dbus.Message, d *definitionBus) (dbus.Variant, bo
 					command.PID = pid
 					command.StartRealtime = 1
 					command.StartMonotonic = 1
+					if s.fault == "manager reloaded" || s.fault == "partial status" {
+						command.PID, command.StartRealtime = 0, 0
+						if s.fault == "manager reloaded" {
+							command.StartMonotonic = 0
+						}
+					}
 					if s.fault == "wrong command" {
 						command.Args = []string{"/foreign"}
 					}
 					return dbus.MakeVariant([]execCommand{command}), true
 				}
 			}
+		}
+	}
+	for unit, pid := range s.stopped {
+		if r.Headers[dbus.FieldPath].Value() != unitPath(unit) {
+			continue
+		}
+		switch {
+		case r.Body[1] == "ExecMainPID" && s.fault == "unloaded after stop":
+			return dbus.MakeVariant(uint32(0)), true
+		case r.Body[1] == "ExecMainPID" && s.fault == "foreign last process":
+			return dbus.MakeVariant(pid + 1), true
+		case r.Body[1] == "ExecMainPID":
+			return dbus.MakeVariant(pid), true
+		case r.Body[1] == "MainPID" && s.fault == "main process after stop":
+			return dbus.MakeVariant(pid), true
 		}
 	}
 	if s.fault == "wrong stopped command" && len(s.stops) > 0 && r.Headers[dbus.FieldPath].Value() == unitPath(s.stops[0]) && r.Body[1] == "ExecStartEx" {

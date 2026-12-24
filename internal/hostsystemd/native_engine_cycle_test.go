@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,6 +79,20 @@ func TestNativeEngineStopAndStartCycle(t *testing.T) {
 			files.StackDirectory() + "/engine/containerd.toml":  files.ContainerdTOML(),
 		} {
 			if err := os.WriteFile(path, data, 0400); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return
+	}
+	if phase == "automation" {
+		// The product's own boot, health, backup and grace units: they are
+		// ordered after the engine, which keeps its stopped unit loaded.
+		units, err := RenderAutomation(files.StackDirectory(), os.Getenv("CTRLDB_NATIVE_MOUNT"), strings.Repeat("a", 64), strings.Repeat("b", 64), BackupSchedule{Time: "04:00"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range units.files {
+			if err := os.WriteFile("/etc/systemd/system/"+f.name, f.data, 0400); err != nil {
 				t.Fatal(err)
 			}
 		}

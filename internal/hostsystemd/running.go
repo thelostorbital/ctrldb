@@ -13,6 +13,15 @@ import (
 
 // Verify the unchanged parsed definition plus a live notify-service invocation.
 // PID and InvocationID are reread to reject a restart during the observation.
+// startStatusMatches accepts the command status of the running process, or no
+// status at all: a manager reload, as package updates run, keeps MainPID and
+// ExecMainPID (checked by the caller) but clears this per-command copy. A
+// partial status is refused.
+func startStatusMatches(cmd execCommand, pid uint32) bool {
+	return cmd.PID == pid && cmd.StartRealtime != 0 && cmd.StartMonotonic != 0 ||
+		cmd.PID == 0 && cmd.StartRealtime == 0 && cmd.StartMonotonic == 0
+}
+
 func checkRunningDefinition(ctx context.Context, c *Client, files host.EngineFiles, name, directory string) (uint32, string, error) {
 	return checkRunningBootDefinition(ctx, c, files, name, directory, false)
 }
@@ -85,7 +94,7 @@ func checkRunningBootDefinition(ctx context.Context, c *Client, files host.Engin
 		}
 	}
 	cmd := commands[0]
-	if cmd.Path != expected.Path || !slices.Equal(cmd.Args, expected.Args) || !slices.Equal(cmd.Flags, expected.Flags) || cmd.PID != pid || cmd.StartRealtime == 0 || cmd.StartMonotonic == 0 || cmd.ExitRealtime != 0 || cmd.ExitMonotonic != 0 || cmd.Code != 0 || cmd.Status != 0 {
+	if cmd.Path != expected.Path || !slices.Equal(cmd.Args, expected.Args) || !slices.Equal(cmd.Flags, expected.Flags) || !startStatusMatches(cmd, pid) || cmd.ExitRealtime != 0 || cmd.ExitMonotonic != 0 || cmd.Code != 0 || cmd.Status != 0 {
 		return fail()
 	}
 	again, err := get(svc, "MainPID")

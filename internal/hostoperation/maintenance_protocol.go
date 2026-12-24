@@ -127,7 +127,7 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 	pending := false
 	if p.resumeMode && command.Kind == "resume-recovered-health" {
 		probe, ok := receipt.(maintenanceResumeHealthProbe)
-		if !ok || probe.Pending != (probe.Health == nil) || p.resumeProbes >= 64 {
+		if !ok || probe.Pending != (probe.Health == nil) || p.resumeProbes >= vmmaintenance.MaxRecoveryProbes {
 			return fail()
 		}
 		p.resumeProbes++
@@ -156,7 +156,7 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 func (p *maintenanceProtocol) accepts(kind string) bool {
 	if p.resumeMode {
 		return MaintenanceResumeCommandAllowed(p.stage, kind) &&
-			(kind != "resume-recovered-health" || p.resumeProbes < 64)
+			(kind != "resume-recovered-health" || p.resumeProbes < vmmaintenance.MaxRecoveryProbes)
 	}
 	return MaintenanceCommandAllowed(p.stage, kind)
 }

@@ -83,7 +83,7 @@ func verifyContainerRecipeState(data, body []byte, expectedName, entrypoint stri
 		if _, exited := observed.Exit(); (!exited && !maintained) || finish.IsZero() || finish.Before(start) || finish.After(time.Now()) {
 			return errEngine
 		}
-	} else if !finish.IsZero() && !(maintained && finish.Before(start)) {
+	} else if !finish.IsZero() && (!maintained || !finish.Before(start)) {
 		// Docker keeps the previous run's finish time when a container starts
 		// again; only a service under maintenance may have run before.
 		return errEngine

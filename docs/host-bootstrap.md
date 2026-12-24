@@ -77,7 +77,8 @@ and an attempt that has sent less than 10 MiB after 20 seconds is abandoned:
 some connections from a workstation to Cloud Storage send at only about
 130 KB/s while a new connection sends at full speed. An abandoned attempt is
 sent again on a new connection, at most ten attempts in all, within the
-stage's own deadline. Resending cannot store a second or different object: the name is
+stage's own deadline. Resending cannot store a second or different object: the
+name is
 the executable's SHA-256, every upload requires that no object exists, and an
 object that an earlier stalled attempt stored is adopted only when its size,
 CRC32C and MD5 equal the reviewed executable's. Any other upload failure stops
@@ -100,7 +101,8 @@ the apply.
   agent's SHA-256 and installation readback checks it. `verify-enrollment`
   only reads, over its own freshly signed read-only OS Login certificate (the
   enrollment certificate, at most five minutes long, can expire during
-  dispatch at live latency, as in live attempt 146); when its first run fails, the controller reconnects once over a
+  dispatch at live latency, as in live attempt 146); when its first run fails,
+  the controller reconnects once over a
   new tunnel and records each failed attempt (connection, or verification with
   how the tunnel ended) in the enrollment readback record. Only a complete,
   exactly matching verification is accepted. Live attempt 145 lost a restore
@@ -347,7 +349,8 @@ completion, cleanup safety or restoration proof. No live dispatch is claimed.
 `InitializedHost.DispatchBackup` now supplies the concrete host authority for
 that adapter. A distinct, canonical Ed25519-signed backup permit expires within
 two minutes of its custody observation (the controller issues it within 20
-seconds and dispatches it within 30 seconds of that observation) and binds the original claim/container/manifest, exact storage
+seconds and dispatches it within 30 seconds of that observation) and binds the
+original claim/container/manifest, exact storage
 configuration ID/content/epoch, and controller protection and budget evidence.
 The host checks its independently pinned controller key, original running PBM
 process, claim, protected inputs and storage readback at each mutation gate.
@@ -449,7 +452,8 @@ PITR observer every five seconds for up to the manifest's `oplogSpanMin` plus
 five minutes, capped by the original ownership deadline. PBM 2.15 starts its
 slicer timer when the backup completes and uploads the first chunk one full span
 later, so a fixed 15-minute wait could never see the first chunk of a 15-minute
-span; live attempt 131 failed that way. Pending and covering-chunk reports share the ordered backup
+span; live attempt 131 failed that way. Pending and covering-chunk reports share
+the ordered backup
 journal and are persisted before transmission and acceptance. Both controller
 layers require the same completed backup, configured replica, exact sequence,
 and fresh timestamps. A missing chunk never becomes success when the wait ends.
@@ -498,7 +502,8 @@ mismatch, an invalid s2 stream, a decoded length mismatch, request failure,
 cancellation or changed metadata returns no verification evidence. The receipt
 records both the stored size and the decoded size. VM maintenance matches the
 listed chunk to the receipt's stored size and checks PITR coverage by chunk
-timestamps; it never compares summed stored sizes with PBM's decoded totals. The byte cap does not estimate transfer charges. This
+timestamps; it never compares summed stored sizes with PBM's decoded totals. The
+byte cap does not estimate transfer charges. This
 verifies one object's stored bytes; full backup/DR coverage and isolated restore
 acceptance remain required.
 
@@ -519,7 +524,8 @@ seconds old at the later of the two reports. During deployment the bridge is a
 separate, earlier frame; the host's interval between the two reports plus
 controller delivery delay can exceed 30 seconds (live attempt 142: 32 seconds).
 Maintenance and resume read the window first, so there the bridge is the later
-report. That exact report binding remains fixed during the bounded read; provider metadata and
+report. That exact report binding remains fixed during the bounded read;
+provider metadata and
 account checks use the current time before and afterward. A slower read cannot
 extend its original deadline, and stale input, clock regression, changed metadata
 or an exhausted budget still returns no receipt. Ownership refreshes remain a

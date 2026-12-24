@@ -22,10 +22,32 @@ func signedLogin(t *testing.T, key *LoginKey, modify func(*ssh.Certificate), now
 	if modify != nil {
 		modify(cert)
 	}
-	if err := cert.SignCert(rand.Reader, signer(t)); err != nil {
+	ca := signer(t)
+	if len(cert.ValidPrincipals) == 0 {
+		signWithoutPrincipals(t, cert, ca)
+	} else if err := cert.SignCert(rand.Reader, ca); err != nil {
 		t.Fatal(err)
 	}
 	return ssh.MarshalAuthorizedKey(cert)
+}
+
+// signWithoutPrincipals signs a certificate valid for every user, which
+// SignCert refuses to create since golang.org/x/crypto 0.60. Another issuer
+// still could, so the login must refuse a correctly signed one.
+func signWithoutPrincipals(t *testing.T, cert *ssh.Certificate, ca ssh.Signer) {
+	t.Helper()
+	cert.Nonce = make([]byte, 32)
+	if _, err := rand.Read(cert.Nonce); err != nil {
+		t.Fatal(err)
+	}
+	cert.SignatureKey, cert.Signature = ca.PublicKey(), nil
+	unsigned := cert.Marshal()
+	// The signed bytes end before the empty signature's length field.
+	signature, err := ca.Sign(rand.Reader, unsigned[:len(unsigned)-4])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert.Signature = signature
 }
 func TestEphemeralLoginKeyAcceptsBoundShortLivedCertificate(t *testing.T) {
 	key, err := NewLoginKey()

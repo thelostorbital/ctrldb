@@ -5,6 +5,7 @@ package gcp
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -14,7 +15,10 @@ import (
 // writes records to the same journal. A check that ran during a write must
 // neither refuse the journal nor read the record map unlocked.
 func TestMaintenanceJournalStaysValidWhileRecordsAreWritten(t *testing.T) {
-	path := t.TempDir()
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(path, 0700); err != nil {
 		t.Fatal(err)
 	}

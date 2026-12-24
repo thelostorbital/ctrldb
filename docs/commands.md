@@ -753,7 +753,8 @@ takes the environment lock as a new operation, then:
     and the wait ends 20 seconds before it so the restore can still be
     dispatched under it; the point-in-time permit stays at 30 seconds. Live
     attempt 147 stopped here when the window was read once, 15 seconds after
-    the resync, under a 30-second permit. If PBM marks the restore failed, the receipt keeps
+    the resync, under a 30-second permit. If PBM marks the restore failed, the
+    receipt keeps
     PBM's error reduced to plain words (anything with digits, dots, slashes,
     quotes or "@" is dropped); live attempt 148's base restore failed five
     seconds after it started and the receipt could not say why. Live
@@ -798,7 +799,8 @@ Each creation is recorded before its single dispatch and is never retried.
 Each created resource must then be observed twice under its recorded numeric
 or unique ID. If a later step fails, the target is still deleted from the
 records. The lock is released only when no dispatch was ambiguous and every
-created resource is verified absent (the copy bucket: verified empty and kept). Otherwise it stays held with every
+created resource is verified absent (the copy bucket: verified empty and kept).
+Otherwise it stays held with every
 record for the incident procedure.
 
 A verified rehearsal is the recovery evidence that VM maintenance and data-disk

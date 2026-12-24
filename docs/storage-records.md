@@ -1303,8 +1303,10 @@ Release requires a private completion capability constructed by the running
 coordinator. It rechecks both controller journals and the original history before
 and after observing ownership. A saved completion or terminal-intent file cannot
 reconstruct that authority. The storage release gate checks it again around
-fresh provider reads and bounds the write by both the recovery-proof deadline
-and the final health observation's 30-second freshness limit.
+fresh provider reads. The verified record must be written inside the one-minute
+recovery proof; the completion record and the release must then finish within
+three minutes of the host's final health observation, the session limit and the
+approval. The host protocol keeps its own 30-second freshness rule.
 
 The lifecycle writes
 `deployment-operation-<operation>.deployment-terminal-intent.json` before

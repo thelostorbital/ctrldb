@@ -164,8 +164,14 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 	if err != nil && parent.refusalName() == "" && errors.As(err, &named) {
 		return nil, named
 	}
+	// The verified record above was written inside the one-minute provider and
+	// recovery evidence (finalUntil). Closing the owned stage then re-reads the
+	// lock owner, about 30 s at live provider speed, so what follows is bounded
+	// by the final health window, the session and the approval (owner decision
+	// 2026-12-05), not by that evidence again: the live-timings run 80003060
+	// refused here a second after it lapsed, with the restart verified.
 	if err != nil || parent == nil || len(verified) == 0 || len(session) == 0 || ctx.Err() != nil ||
-		!now.Before(finalUntil) || now.Before(finalHealthAt) || now.Sub(finalHealthAt) > maintenanceFinalHealthWindow ||
+		now.Before(finalHealthAt) || now.Sub(finalHealthAt) > maintenanceFinalHealthWindow ||
 		!maintenanceJournalUnchanged(parent.journal) {
 		return fail()
 	}
@@ -178,7 +184,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 		return fail()
 	}
 	finished := c.clock().UTC()
-	if ctx.Err() != nil || finished.Before(now) || !finished.Before(finalUntil) || finished.Sub(finalHealthAt) > maintenanceFinalHealthWindow {
+	if ctx.Err() != nil || finished.Before(now) || finished.Sub(finalHealthAt) > maintenanceFinalHealthWindow {
 		return fail()
 	}
 	parent.mu.Lock()

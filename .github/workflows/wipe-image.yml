@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILDER_IMAGE: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+  BUILDER_IMAGE: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
   RUNTIME_IMAGE: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
   LOCAL_IMAGE: ctrldb-wipe:verification
   # Grype from its official release archive, checked against the release's
@@ -50,7 +50,7 @@ jobs:
           # The builder fails only on critical findings that have a fix (owner,
           # 3 Dec 2026); the runtime base and the built image stay strict.
           - name: go-builder
-            image: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+            image: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
             fixed-only: true
           - name: static-runtime
             image: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

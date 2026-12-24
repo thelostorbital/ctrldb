@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -212,9 +213,11 @@ func TestResourceUsageParsesMeminfoAndStatfs(t *testing.T) {
 			t.Fatal("malformed meminfo accepted", name)
 		}
 	}
+	// Both mounts are read in turn, so other writes to the disk may move the
+	// second reading slightly.
 	dir := t.TempDir()
 	usage, err := observeResourceUsage(dir, dir, func() ([]byte, error) { return meminfo, nil })
-	if err != nil || usage.RootPercent < 0 || usage.RootPercent > 100 || usage.DataPercent != usage.RootPercent || usage.MemoryPercent != 75 {
+	if err != nil || usage.RootPercent < 0 || usage.RootPercent > 100 || math.Abs(usage.DataPercent-usage.RootPercent) > 1 || usage.MemoryPercent != 75 {
 		t.Fatal("usage", usage, err)
 	}
 	if _, err := observeResourceUsage(dir+"/missing", dir, func() ([]byte, error) { return meminfo, nil }); err == nil {

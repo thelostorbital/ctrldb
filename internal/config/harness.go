@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// TestRouterName is a protocol-owned permanent singleton, like the schema's
-	// fixed test VPC and NAT names. It is not a location or capacity default.
+	// TestRouterName is the original namespace router name. Session-scoped
+	// names are derived from the explicit manifest namePrefix.
 	TestRouterName = "ctrldb-test-router"
 	microsPerUSD   = int64(1_000_000)
 )
@@ -26,6 +26,9 @@ const (
 var (
 	ErrInvalidHarnessConfiguration   = errors.New("invalid test harness configuration")
 	harnessServiceAccountPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)
+	harnessImageRegistryPattern      = regexp.MustCompile(`^[a-z0-9-]+-docker\.pkg\.dev$`)
+	harnessImageComponentPattern     = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$`)
+	harnessImageNamePattern          = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?$`)
 	workloadIdentityPrincipalPattern = regexp.MustCompile(
 		`^(?:principal://iam\.googleapis\.com/projects/[1-9][0-9]*/locations/global/workloadIdentityPools/[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?/subject/[A-Za-z0-9][A-Za-z0-9._:@/-]*|principalSet://iam\.googleapis\.com/projects/[1-9][0-9]*/locations/global/workloadIdentityPools/[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?/attribute\.repository/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$`,
 	)
@@ -56,6 +59,7 @@ type HarnessConfiguration struct {
 	wipeSchedulerJob   string
 	wipeRunJob         string
 	wipeServiceAccount string
+	imageRepository    string
 	imageDigest        string
 	reconcilerEnabled  bool
 	planValidity       time.Duration
@@ -97,11 +101,12 @@ type harnessManifestWire struct {
 			AuditBucket string `json:"auditBucket"`
 		} `json:"control"`
 		Reconciler struct {
-			Enabled        bool   `json:"enabled"`
-			SchedulerJob   string `json:"schedulerJob"`
-			RunJob         string `json:"runJob"`
-			ServiceAccount string `json:"serviceAccount"`
-			ImageDigest    string `json:"imageDigest"`
+			Enabled         bool   `json:"enabled"`
+			SchedulerJob    string `json:"schedulerJob"`
+			RunJob          string `json:"runJob"`
+			ServiceAccount  string `json:"serviceAccount"`
+			ImageRepository string `json:"imageRepository"`
+			ImageDigest     string `json:"imageDigest"`
 		} `json:"reconciler"`
 		Policy struct {
 			PlanValidity string `json:"planValidity"`
@@ -181,7 +186,7 @@ func HarnessConfigurationFromManifest(document ManifestDocument) (HarnessConfigu
 		wire.Spec.TestIsolation.Network.VPC, wire.Spec.TestIsolation.Network.Subnet,
 		wire.Spec.TestIsolation.Network.CIDR, wire.Spec.TestIsolation.Network.NAT,
 		wire.Spec.Reconciler.SchedulerJob, wire.Spec.Reconciler.RunJob,
-		wire.Spec.Reconciler.ServiceAccount, wire.Spec.Reconciler.ImageDigest,
+		wire.Spec.Reconciler.ServiceAccount, wire.Spec.Reconciler.ImageRepository, wire.Spec.Reconciler.ImageDigest,
 		wire.Spec.TestIsolation.Caps.MaxMachineType,
 	}
 	for _, value := range values {
@@ -211,7 +216,15 @@ func HarnessConfigurationFromManifest(document ManifestDocument) (HarnessConfigu
 	if !wire.Spec.Reconciler.Enabled {
 		return HarnessConfiguration{}, fmt.Errorf("%w: disposable harness requires the wipe reconciler", ErrInvalidHarnessConfiguration)
 	}
+	if !validHarnessImageRepository(wire.Spec.Reconciler.ImageRepository, wire.Spec.GCP.Project) {
+		return HarnessConfiguration{}, fmt.Errorf("%w: reconciler image repository must be an Artifact Registry image in the configured project", ErrInvalidHarnessConfiguration)
+	}
 
+	names, err := NamesForHarnessPrefix(wire.Spec.TestIsolation.NamePrefix)
+	if err != nil || wire.Spec.TestIsolation.Network.VPC != names.VPC || wire.Spec.TestIsolation.Network.NAT != names.NAT ||
+		!strings.HasPrefix(wire.Spec.TestIsolation.Network.Subnet, wire.Spec.TestIsolation.NamePrefix) {
+		return HarnessConfiguration{}, fmt.Errorf("%w: test network names must share the explicit namespace", ErrInvalidHarnessConfiguration)
+	}
 	hash := sha256.Sum256(document.JSON())
 	return HarnessConfiguration{
 		identity:     ManifestIdentity{APIVersion: wire.APIVersion, Kind: wire.Kind, Metadata: wire.Metadata},
@@ -223,9 +236,10 @@ func HarnessConfigurationFromManifest(document ManifestDocument) (HarnessConfigu
 		destructive:       wire.Spec.TestIsolation.DestructiveServiceAccount,
 		vmPrincipal:       wire.Spec.Host.ServiceAccount, ciPrincipal: wire.Spec.TestIsolation.CIPrincipal,
 		vpc: wire.Spec.TestIsolation.Network.VPC, subnet: wire.Spec.TestIsolation.Network.Subnet,
-		cidr: wire.Spec.TestIsolation.Network.CIDR, router: TestRouterName, nat: wire.Spec.TestIsolation.Network.NAT,
+		cidr: wire.Spec.TestIsolation.Network.CIDR, router: names.Router, nat: wire.Spec.TestIsolation.Network.NAT,
 		wipeSchedulerJob: wire.Spec.Reconciler.SchedulerJob, wipeRunJob: wire.Spec.Reconciler.RunJob,
-		wipeServiceAccount: wire.Spec.Reconciler.ServiceAccount, imageDigest: wire.Spec.Reconciler.ImageDigest,
+		wipeServiceAccount: wire.Spec.Reconciler.ServiceAccount, imageRepository: wire.Spec.Reconciler.ImageRepository,
+		imageDigest:       wire.Spec.Reconciler.ImageDigest,
 		reconcilerEnabled: wire.Spec.Reconciler.Enabled, planValidity: planValidity,
 		caps: HarnessCaps{
 			maxMachineType: wire.Spec.TestIsolation.Caps.MaxMachineType,
@@ -317,6 +331,9 @@ func (configuration HarnessConfiguration) WipeRunJob() string { return configura
 func (configuration HarnessConfiguration) WipeServiceAccount() string {
 	return configuration.wipeServiceAccount
 }
+func (configuration HarnessConfiguration) ImageRepository() string {
+	return configuration.imageRepository
+}
 func (configuration HarnessConfiguration) ImageDigest() string { return configuration.imageDigest }
 func (configuration HarnessConfiguration) ReconcilerEnabled() bool {
 	return configuration.reconcilerEnabled
@@ -331,3 +348,11 @@ func (caps HarnessCaps) MaxDiskGiB() int64             { return caps.maxDiskGiB 
 func (caps HarnessCaps) MaxInstances() int             { return caps.maxInstances }
 func (caps HarnessCaps) MaxLifetime() time.Duration    { return caps.maxLifetime }
 func (caps HarnessCaps) MaxEstimatedCostMicros() int64 { return caps.maxEstimatedCostMicros }
+
+func validHarnessImageRepository(value, project string) bool {
+	parts := strings.Split(value, "/")
+	if len(parts) != 4 || parts[1] != project || strings.ContainsAny(value, "@:") {
+		return false
+	}
+	return harnessImageRegistryPattern.MatchString(parts[0]) && harnessImageComponentPattern.MatchString(parts[2]) && harnessImageNamePattern.MatchString(parts[3])
+}

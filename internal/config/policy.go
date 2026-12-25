@@ -78,6 +78,14 @@ func validateManifestPolicy(document ManifestDocument) error {
 	validateResidencyPolicy(manifest, &violations)
 	validateVerificationNetworkPolicy(manifest, &violations)
 	validateProtectionIdentityPolicy(manifest, &violations)
+	validateHarnessNamespacePolicy(manifest, &violations)
+	var provisioning provisioningManifestWire
+	if err := json.Unmarshal(document.JSON(), &provisioning); err != nil {
+		return ErrManifestPolicyUnavailable
+	}
+	if err := validateProvisioningNetwork(provisioning); err != nil {
+		return err
+	}
 	if len(violations) == 0 {
 		return nil
 	}
@@ -152,8 +160,12 @@ type manifestPolicyWire struct {
 			Residency []string `json:"residency"`
 		} `json:"policy"`
 		TestIsolation *struct {
-			Network struct {
-				CIDR string `json:"cidr"`
+			NamePrefix string `json:"namePrefix"`
+			Network    struct {
+				VPC    string `json:"vpc"`
+				Subnet string `json:"subnet"`
+				NAT    string `json:"nat"`
+				CIDR   string `json:"cidr"`
 			} `json:"network"`
 		} `json:"testIsolation"`
 	} `json:"spec"`
@@ -378,4 +390,16 @@ func compactPolicyViolations(values []ManifestPolicyViolation) []ManifestPolicyV
 		}
 	}
 	return result
+}
+
+func validateHarnessNamespacePolicy(manifest manifestPolicyWire, violations *[]ManifestPolicyViolation) {
+	isolation := manifest.Spec.TestIsolation
+	if isolation == nil {
+		return
+	}
+	names, err := NamesForHarnessPrefix(isolation.NamePrefix)
+	if err != nil || isolation.Network.VPC != names.VPC || isolation.Network.NAT != names.NAT ||
+		!strings.HasPrefix(isolation.Network.Subnet, isolation.NamePrefix) {
+		*violations = append(*violations, ManifestPolicyViolation{Rule: "CFG-HARNESS-NAMESPACE", Path: "/spec/testIsolation/network"})
+	}
 }

@@ -35,20 +35,34 @@ func validCompileRequest(t *testing.T) CompileRequest {
 		LocalPolicyHash:    repeatedHex("a"),
 		ApprovedPolicyHash: repeatedHex("a"),
 		Pricing: PricingEvidence{
-			MachineType:        "e2-medium",
-			Region:             testRegion,
-			Zone:               testZone,
-			GuestCPUs:          2,
-			MemoryMiB:          4096,
-			DiskGiB:            100,
-			Instances:          3,
-			LifetimeSeconds:    int64((8 * time.Hour) / time.Second),
+			MachineType:     "e2-medium",
+			Region:          testRegion,
+			Zone:            testZone,
+			GuestCPUs:       2,
+			MemoryMiB:       4096,
+			DiskGiB:         100,
+			Instances:       3,
+			LifetimeSeconds: int64((8 * time.Hour) / time.Second),
+			Components: PricingComponents{
+				Compute:               componentEstimate(1_000_000, "maximum compute"),
+				Disks:                 componentEstimate(1_000_000, "maximum disks"),
+				CloudNAT:              componentEstimate(500_000, "bounded NAT"),
+				Scheduler:             componentEstimate(500_000, "bounded scheduler"),
+				Run:                   componentEstimate(500_000, "bounded Run control plane"),
+				Storage:               componentEstimate(500_000, "bounded storage"),
+				Logging:               componentEstimate(500_000, "bounded logging"),
+				TransientVerification: componentEstimate(500_000, "bounded transient verification"),
+			},
 			EstimatedRunMicros: 5_000_000,
 			Currency:           "USD",
 			PriceTableDate:     "2026-09-07",
-			Schema:             PricingSchemaV1,
-			ObservedAt:         testNow.Add(-time.Minute),
-			ValidUntil:         testNow.Add(4 * time.Minute),
+			PriceTableRevision: repeatedHex("b"),
+			PriceTableRegions:  []string{testRegion},
+			Sources: []PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing",
+				RetrievedAt: "2026-09-07", Selection: "fictional test pricing"}},
+			Schema:     PricingSchemaV3,
+			ObservedAt: testNow.Add(-time.Minute),
+			ValidUntil: testNow.Add(4 * time.Minute),
 		},
 	}
 	refreshPricingRevision(t, &request.Pricing)
@@ -56,13 +70,21 @@ func validCompileRequest(t *testing.T) CompileRequest {
 	if err != nil {
 		t.Fatalf("buildDesiredResources() unexpected error: %v", err)
 	}
+	definitions, err := bindStepPermissionMatrices(stepRegistry(resources), resources, testAccount)
+	if err != nil {
+		t.Fatalf("bindStepPermissionMatrices() unexpected error: %v", err)
+	}
 	request.Permissions = PermissionEvidence{
-		Account: testAccount, Project: testProject, Schema: PermissionEvidenceSchemaV1,
+		Account: testAccount, Project: testProject, Schema: PermissionEvidenceSchemaV2,
 		ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(4 * time.Minute),
-		Grants: expectedPermissionGrants(stepRegistry(resources)),
+		Grants: expectedPermissionGrants(definitions),
 	}
 	refreshPermissionRevision(t, &request.Permissions)
 	return request
+}
+
+func componentEstimate(amount int64, basis string) PricingComponentEstimate {
+	return PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
 }
 
 func refreshPricingRevision(t *testing.T, evidence *PricingEvidence) {
@@ -87,7 +109,7 @@ func refreshPermissionRevision(t *testing.T, evidence *PermissionEvidence) {
 	evidence.Revision = revision
 }
 
-func validHarnessConfiguration(t *testing.T) config.HarnessConfiguration {
+func validHarnessConfiguration(t *testing.T, prefixes ...string) config.HarnessConfiguration {
 	t.Helper()
 
 	manifest := fixtureManifest(t)
@@ -115,6 +137,15 @@ func validHarnessConfiguration(t *testing.T) config.HarnessConfiguration {
 	reconciler["runJob"] = "ctrldb-test-wipe"
 	reconciler["serviceAccount"] = "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"
 
+	if len(prefixes) > 1 {
+		t.Fatal("at most one namespace")
+	}
+	if len(prefixes) == 1 {
+		isolation := nestedObject(t, manifest, "spec", "testIsolation")
+		isolation["namePrefix"] = prefixes[0]
+		network := nestedObject(t, isolation, "network")
+		network["vpc"], network["subnet"], network["nat"] = prefixes[0]+"vpc", prefixes[0]+"subnet", prefixes[0]+"nat"
+	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatalf("json.Marshal(manifest) unexpected error: %v", err)
@@ -188,7 +219,6 @@ func validPreflightSeed(
 	}
 	return observation.Seed{
 		Account: testAccount, Project: project, Region: region, Zone: zone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(4 * time.Minute),
 		Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: region, Availability: observation.AvailabilityUp, ProviderID: provider(project, "regions", region)}},

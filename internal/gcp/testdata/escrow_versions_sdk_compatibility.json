@@ -1,0 +1,284 @@
+[
+  {
+    "name": "enabled",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "disabled",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "DISABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": false,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": false,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"DISABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "destroyed",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "DESTROYED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        },
+        "destroyTime": "2026-01-02T00:00:00Z"
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"destroyTime\": \"2026-01-02T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"DESTROYED\"\n  }\n]\n"
+  },
+  {
+    "name": "scheduled",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "DISABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        },
+        "scheduledDestroyTime": "2027-01-01T00:00:00Z"
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"scheduledDestroyTime\": \"2027-01-01T00:00:00Z\",\n    \"state\": \"DISABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "null checksum",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": null,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "empty replicas",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": []
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {}\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "automatic",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "automatic": {}
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"automatic\": {}\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "null timestamp",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        },
+        "destroyTime": null
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "fractional time",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00.123456789Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00.123456789Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "numeric state",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": 1,
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "CMEK",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"fictional\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1",
+                "customerManagedEncryption": {
+                  "kmsKeyVersionName": "projects/example-project/locations/us-central1/keyRings/example/cryptoKeys/example/cryptoKeyVersions/1"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"fictional\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"customerManagedEncryption\": {\n              \"kmsKeyVersionName\": \"projects/example-project/locations/us-central1/keyRings/example/cryptoKeys/example/cryptoKeyVersions/1\"\n            },\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "unicode",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\"\u00e9tag\u2028\u2029<&>\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\"\u00e9tag\u2028\u2029<&>\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  },
+  {
+    "name": "literal escape",
+    "input": [
+      {
+        "name": "projects/123456789/secrets/ctrldb-example/versions/1",
+        "createTime": "2026-01-01T00:00:00Z",
+        "state": "ENABLED",
+        "etag": "\\\"literal\\u2028\\\"",
+        "clientSpecifiedPayloadChecksum": true,
+        "replicationStatus": {
+          "userManaged": {
+            "replicas": [
+              {
+                "location": "us-central1"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "output": "[\n  {\n    \"clientSpecifiedPayloadChecksum\": true,\n    \"createTime\": \"2026-01-01T00:00:00Z\",\n    \"etag\": \"\\\\\\\"literal\\\\u2028\\\\\\\"\",\n    \"name\": \"projects/123456789/secrets/ctrldb-example/versions/1\",\n    \"replicationStatus\": {\n      \"userManaged\": {\n        \"replicas\": [\n          {\n            \"location\": \"us-central1\"\n          }\n        ]\n      }\n    },\n    \"state\": \"ENABLED\"\n  }\n]\n"
+  }
+]

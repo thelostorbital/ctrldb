@@ -1,0 +1,42 @@
+{
+  "create": {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/regions/us-central1/addresses/ctrldb-example-address",
+        "service": "compute",
+        "type": "compute.addresses"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+        "permission": "compute.addresses.createInternal"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  "parent": {
+    "conditionContext": {
+      "resource": {
+        "name": "projects/example-project/regions/us-central1/subnetworks/3001",
+        "service": "compute",
+        "type": "compute.subnetworks"
+      }
+    },
+    "decision": {
+      "accessTuple": {
+        "principal": "operator@example.invalid",
+        "fullResourceName": "//compute.googleapis.com/projects/example-project/regions/us-central1/subnetworks/3001",
+        "permission": "compute.subnetworks.use"
+      },
+      "overall": "CAN_ACCESS",
+      "allow": "ALLOW_ACCESS_STATE_GRANTED",
+      "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+      "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  }
+}

@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+// The supported releases admit only the Google Cloud CLI that runs the IAP
+// tunnel; preflight evidence carries no CLI version.
+func TestGcloudCompatibilityRequiresAnExplicitVerifiedRelease(t *testing.T) {
+	for _, version := range []string{"560.0.0", "565.0.0", "586.0.0"} {
+		if !IsSupportedGcloudVersion(version) {
+			t.Fatalf("verified SDK %s rejected", version)
+		}
+	}
+	for _, version := range []string{"", "565.0.1", "585.0.0", "586.0.1", "587.0.0"} {
+		if IsSupportedGcloudVersion(version) {
+			t.Fatalf("unverified SDK %s accepted", version)
+		}
+	}
+}
+
 func TestHarnessPreflightCanonicalizesAndDetachesValues(t *testing.T) {
 	seed := validSeed()
 	seed.Regions = append(seed.Regions, Region{Name: "test-region2", Availability: AvailabilityDown, ProviderID: provider("regions/test-region2")})
@@ -41,9 +56,6 @@ func TestHarnessPreflightCanonicalizesAndDetachesValues(t *testing.T) {
 	third := mustPreflight(t, rediscovered)
 	if first.Revision() != third.Revision() {
 		t.Fatal("content revision changed only because the observation window advanced")
-	}
-	if first.CompletenessPolicy() != GcloudCompletenessPolicy {
-		t.Fatalf("CompletenessPolicy() = %q", first.CompletenessPolicy())
 	}
 
 	resources := first.Resources()
@@ -179,8 +191,6 @@ func TestHarnessPreflightRejectsIncompleteAmbiguousAndCrossProjectEvidence(t *te
 		{name: "not exhaustive", mutate: func(seed *Seed) { seed.Exhaustive = false }},
 		{name: "missing schema", mutate: func(seed *Seed) { seed.Schemas = seed.Schemas[1:] }},
 		{name: "duplicate schema", mutate: func(seed *Seed) { seed.Schemas[0] = seed.Schemas[1] }},
-		{name: "unsupported version", mutate: func(seed *Seed) { seed.GcloudVersion = "561.0.0" }},
-		{name: "missing completeness policy", mutate: func(seed *Seed) { seed.CompletenessPolicy = "" }},
 		{name: "cross project region", mutate: func(seed *Seed) {
 			seed.Regions[0].ProviderID = "https://compute.googleapis.com/compute/v1/projects/other-proj1/regions/" + testRegion
 		}},
@@ -218,8 +228,8 @@ func TestHarnessPreflightRejectsIncompleteAmbiguousAndCrossProjectEvidence(t *te
 		{name: "invalid firewall port", mutate: func(seed *Seed) { seed.Firewalls[0].Allowed[0].Ports = []string{"27017x"} }},
 		{name: "noncanonical firewall port", mutate: func(seed *Seed) { seed.Firewalls[0].Allowed[0].Ports = []string{"027017"} }},
 		{name: "noncanonical firewall source", mutate: func(seed *Seed) { seed.Firewalls[0].SourceRanges = []string{"0.0.0.1/0"} }},
-		{name: "duplicate firewall protocol", mutate: func(seed *Seed) {
-			seed.Firewalls[0].Allowed = append(seed.Firewalls[0].Allowed, Protocol{Name: "tcp", Ports: []string{"22"}})
+		{name: "invalid repeated firewall protocol ports", mutate: func(seed *Seed) {
+			seed.Firewalls[0].Allowed = []Protocol{{Name: "tcp"}, {Name: "tcp", Ports: []string{"not-a-port"}}}
 		}},
 		{name: "out of range numeric firewall protocol", mutate: func(seed *Seed) { seed.Firewalls[0].Allowed[0].Name = "256" }},
 		{name: "long evidence", mutate: func(seed *Seed) { seed.ValidUntil = seed.ObservedAt.Add(MaxEvidenceLifetime + time.Second) }},
@@ -246,7 +256,6 @@ func validSeed() Seed {
 	observedAt := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	return Seed{
 		Account: "operator@example.invalid", Project: testProject, Region: testRegion, Zone: testZone,
-		GcloudVersion: SupportedGcloudVersion, CompletenessPolicy: GcloudCompletenessPolicy,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(time.Minute),
 		Schemas: RequiredSchemas(), Exhaustive: true,
 		Regions:      []Region{{Name: testRegion, Availability: AvailabilityUp, ProviderID: provider("regions/" + testRegion)}},
@@ -271,4 +280,50 @@ func mustPreflight(t *testing.T, seed Seed) HarnessPreflight {
 		t.Fatalf("NewHarnessPreflight() error = %v", err)
 	}
 	return value
+}
+
+func TestBucketImmutableIdentityChangesRevision(t *testing.T) {
+	seed := validSeed()
+	seed.Resources = []Resource{{Kind: ResourceBucket, Name: "example-test-bucket", Project: testProject, Location: testRegion, ProviderID: provider("global/" + string(ResourceBucket) + "/example-test-bucket"), ImmutableID: "1700000000000000001"}}
+	first := mustPreflight(t, seed)
+	seed.Resources[0].ImmutableID = "1700000000000000002"
+	second := mustPreflight(t, seed)
+	if first.Revision() == second.Revision() {
+		t.Fatal("same-name replacement kept old observation revision")
+	}
+	for _, id := range []string{"", "0", "-1", "01", "1e3", "9223372036854775808"} {
+		seed.Resources[0].ImmutableID = id
+		if _, err := NewHarnessPreflight(seed); err == nil {
+			t.Fatalf("invalid bucket generation admitted: %q", id)
+		}
+	}
+}
+
+func TestRepeatedFirewallProtocolsPreserveExposureAndCanonicalRevision(t *testing.T) {
+	for _, ports := range [][]string{{"27017"}, {"27000-28000"}, nil, {"443"}} {
+		seed := validSeed()
+		seed.Firewalls = []FirewallRule{firewall("repeated", "INGRESS", false, []string{"0.0.0.0/0"}, []Protocol{{Name: "tcp", Ports: []string{"22", "80"}}, {Name: "tcp", Ports: ports}})}
+		first := mustPreflight(t, seed)
+		if len(first.Firewalls()[0].Allowed) != 2 {
+			t.Fatal("provider entries collapsed")
+		}
+		got, err := first.PublicMongoDBIngressAt(first.ObservedAt())
+		want := len(ports) == 0 || ports[0] != "443"
+		if err != nil || (len(got) == 1) != want {
+			t.Fatalf("exposure for %v = %v, %v", ports, got, err)
+		}
+		slices.Reverse(seed.Firewalls[0].Allowed)
+		for i := range seed.Firewalls[0].Allowed {
+			slices.Reverse(seed.Firewalls[0].Allowed[i].Ports)
+		}
+		second := mustPreflight(t, seed)
+		if first.Revision() != second.Revision() {
+			t.Fatal("reordered repeated protocols changed revision")
+		}
+		seed.Firewalls[0].Allowed[0].Ports = []string{"8080"}
+		third := mustPreflight(t, seed)
+		if first.Revision() == third.Revision() {
+			t.Fatal("changed protocol ports retained revision")
+		}
+	}
 }

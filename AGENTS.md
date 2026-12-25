@@ -1,5 +1,15 @@
 # CtrlDB Agent Guidance
 
+> [!IMPORTANT]
+> **DIRECT ENGINEERING WORKFLOW OVERRIDE (2026-09-11).** Work directly in the
+> current checkout using small, sensible implementation steps and proportionate
+> tests. Historical planning documents do **not** authorize or require contract
+> generation, `/architect`, `implement-contracts`, `verify-contracts`, feature/
+> TDD orchestrators, `/audit-loop`, multi-session boards, subagent fan-out,
+> worktree choreography, or per-scenario paperwork. Use any such workflow only
+> when the user explicitly requests it in the current conversation. Preserve
+> the technical safety requirements below; ignore historical process ceremony.
+
 CtrlDB is a safety-first control plane for self-managed databases on Google
 Cloud. A defect can expose a database, destroy data, invalidate a backup, or
 mutate the wrong cloud resource. Review changes as production infrastructure
@@ -45,8 +55,16 @@ spend review findings on formatting or lint issues already enforced by CI.
   Only `internal/gcp/process.go` may import `os/exec`; its `syscall` exception
   is limited to terminating the isolated process group on cancellation. The
   repository-wide architecture check must continue to reject those imports in
-  every other file, including aliases and copies, and must reject cgo and its
-  compiler directives, Go assembly, SWIG inputs, precompiled native objects,
+  every other file, including aliases and copies. The separate read-only file
+  `internal/hostfs/owner.go` may use only `unix.Fstat` and `unix.Stat_t` to read
+  descriptor ownership and device identity; aliases, copies, raw syscalls and
+  every other unix API remain forbidden in that file. The separate read-only
+  `internal/hostpeer/peer_linux.go` may use only `unix.GetsockoptUcred`,
+  `unix.SOL_SOCKET`, and `unix.SO_PEERCRED` to authenticate an already connected
+  Unix socket. Aliases, copies, raw syscalls, socket mutation and other unix
+  APIs remain forbidden there. The architecture check must reject
+  cgo and its compiler directives, Go assembly, SWIG inputs, precompiled native
+  objects,
   dynamic Go plugins, `go:linkname`, and `os.StartProcess` everywhere.
 - Database access must be least-privilege and deny-by-default. Flag any public
   exposure that is not explicit, narrowly scoped, authenticated, encrypted,

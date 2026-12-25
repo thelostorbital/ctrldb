@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,9 @@ func TestParseCompiledPlanRejectsMalformedOrNoncanonicalDocuments(t *testing.T) 
 		{name: "noncanonical whitespace", encoded: append([]byte("\n"), valid...)},
 		{name: "duplicate top level", encoded: []byte(`{"schemaVersion":"a","schemaVersion":"b","payload":{},"documentSha256":"` + repeatedHex("a") + `"}`)},
 		{name: "unknown top level", encoded: addTopLevelField(t, valid, "unknown", true)},
-		{name: "wrong schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "wf-test-plan/v2" })},
+		{name: "wrong schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "wf-test-plan/v3" })},
+		{name: "superseded v4 schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "ctrldb.ctrlboard.dev/wf-test-plan/v4" })},
+		{name: "superseded v5 schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "ctrldb.ctrlboard.dev/wf-test-plan/v5" })},
 		{name: "outer hash mismatch", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.DocumentSHA256 = repeatedHex("f") })},
 	}
 	for _, test := range tests {
@@ -71,17 +74,49 @@ func TestParseCompiledPlanRejectsRehashedSemanticTampering(t *testing.T) {
 		}},
 		{name: "duplicate step ID", mutate: func(value *compiledPayloadV1) { value.Intents[1].StepID = value.Intents[0].StepID }},
 		{name: "wrong identity", mutate: func(value *compiledPayloadV1) { value.Intents[0].ExecutingIdentity = domain.IdentityOperator }},
+		{name: "missing forward permission tuple", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].ForwardPermissions = value.Intents[0].ForwardPermissions[1:]
+		}},
+		{name: "reordered forward permission tuples", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].ForwardPermissions[0], value.Intents[0].ForwardPermissions[1] =
+				value.Intents[0].ForwardPermissions[1], value.Intents[0].ForwardPermissions[0]
+		}},
+		{name: "parent scope substituted for child", mutate: func(value *compiledPayloadV1) {
+			permission := &value.Intents[0].ForwardPermissions[1]
+			permission.ResourceID = projectPermissionResourceID
+			permission.ResourceName = "projects/" + testProject
+			permission.FullResourceName = "//cloudresourcemanager.googleapis.com/projects/" + testProject
+			permission.ResourceType = "cloudresourcemanager.googleapis.com/Project"
+			permission.ResourceService = "cloudresourcemanager.googleapis.com"
+		}},
+		{name: "missing compensation permission tuple", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].CompensationPermissions = value.Intents[0].CompensationPermissions[1:]
+		}},
+		{name: "reordered compensation permission tuples", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].CompensationPermissions[0], value.Intents[0].CompensationPermissions[1] =
+				value.Intents[0].CompensationPermissions[1], value.Intents[0].CompensationPermissions[0]
+		}},
+		{name: "compensation added to non-compensating intent", mutate: func(value *compiledPayloadV1) {
+			value.Intents[1].CompensationPermissions = append(
+				value.Intents[1].CompensationPermissions, value.Intents[0].CompensationPermissions[0],
+			)
+		}},
 		{name: "missing permission", mutate: func(value *compiledPayloadV1) { value.Plan.Permissions = value.Plan.Permissions[1:] }},
 		{name: "missing verification", mutate: func(value *compiledPayloadV1) { value.Intents[0].Verification = []string{} }},
 		{name: "missing compensation", mutate: func(value *compiledPayloadV1) { value.Intents[0].Compensation = "" }},
 		{name: "missing dependency", mutate: func(value *compiledPayloadV1) { value.Intents[1].Dependencies = []string{} }},
 		{name: "zero timeout", mutate: func(value *compiledPayloadV1) { value.Intents[0].TimeoutSeconds = 0 }},
 		{name: "forged open transition", mutate: func(value *compiledPayloadV1) {
-			value.Intents[len(value.Intents)-1].Transition.FromBootstrapPhase = "open"
+			value.Intents[len(value.Intents)-2].Transition.FromBootstrapPhase = "open"
 		}},
 		{name: "cost cap bypass", mutate: func(value *compiledPayloadV1) { value.Limits.MaximumCostMicros++ }},
 		{name: "estimated cost mismatch", mutate: func(value *compiledPayloadV1) { value.Limits.EstimatedCostMicros++ }},
 		{name: "pricing cost driver", mutate: func(value *compiledPayloadV1) { value.Pricing.DiskGiB-- }},
+		{name: "pricing table revision", mutate: func(value *compiledPayloadV1) { value.Pricing.PriceTableRevision = repeatedHex("c") }},
+		{name: "pricing region coverage", mutate: func(value *compiledPayloadV1) { value.Pricing.PriceTableRegions[0] = "europe-west1" }},
+		{name: "pricing source", mutate: func(value *compiledPayloadV1) { value.Pricing.Sources[0].Selection = "different table rows" }},
+		{name: "pricing component", mutate: func(value *compiledPayloadV1) { value.Pricing.Components.CloudNAT.AmountMicros++ }},
+		{name: "pricing component source", mutate: func(value *compiledPayloadV1) { value.Pricing.Components.Run.SourceIDs[0] = "missing" }},
 		{name: "permission proof", mutate: func(value *compiledPayloadV1) { value.Permissions.Grants[0].Granted = false }},
 		{name: "machine shape bypass", mutate: func(value *compiledPayloadV1) { value.Limits.MaximumGuestCPUs++ }},
 		{name: "resource fingerprint", mutate: func(value *compiledPayloadV1) { value.DesiredResources[0].DesiredStateFingerprint = repeatedHex("c") }},
@@ -151,18 +186,97 @@ func TestCompiledPlanHashBindsManifestObservationAndEnvelope(t *testing.T) {
 	}
 }
 
-func TestCompiledPlanContainsNoCommandOrSecretBearingFields(t *testing.T) {
+func TestCompiledPlanContainsOnlyTheSealedWipeCommandAndNoSecretBearingFields(t *testing.T) {
 	t.Parallel()
 
 	encoded := mustCanonical(t, mustCompile(t, validCompileRequest(t)))
-	for _, forbidden := range []string{`"argv"`, `"command"`, `"token"`, `"credential"`, `"mongoUri"`, `"password"`} {
+	for _, forbidden := range []string{`"argv"`, `"token"`, `"credential"`, `"mongoUri"`, `"password"`} {
 		if bytes.Contains(bytes.ToLower(encoded), bytes.ToLower([]byte(forbidden))) {
 			t.Fatalf("canonical plan contains forbidden provider or secret-bearing field %q", forbidden)
 		}
 	}
+	if !bytes.Contains(encoded, []byte(`"command":"/ctrldb-wipe"`)) ||
+		!bytes.Contains(encoded, []byte(`"args":["--mode=test-wipe"`)) {
+		t.Fatal("canonical plan omitted the sealed T7 command or fixed argument vector")
+	}
 	if !bytes.Contains(encoded, []byte(`"executingIdentity":"human"`)) ||
 		!bytes.Contains(encoded, []byte(`"boundary":"audit-retention-lock"`)) {
 		t.Fatal("canonical plan omitted required identity or irreversible-boundary metadata")
+	}
+}
+
+func TestCompiledPlanRejectsRehashedT7ContractTampering(t *testing.T) {
+	t.Parallel()
+
+	compiled := mustCompile(t, validCompileRequest(t))
+	tests := map[string]func(*NightlyWipeDesiredState){
+		"command":            func(value *NightlyWipeDesiredState) { value.RunJob.Command = "/bin/sh" },
+		"args":               func(value *NightlyWipeDesiredState) { value.RunJob.Args[0] = "--mode=other" },
+		"task count":         func(value *NightlyWipeDesiredState) { value.RunJob.TaskCount = 2 },
+		"parallelism":        func(value *NightlyWipeDesiredState) { value.RunJob.Parallelism = 2 },
+		"run retries":        func(value *NightlyWipeDesiredState) { value.RunJob.MaxRetries = 1 },
+		"task timeout":       func(value *NightlyWipeDesiredState) { value.RunJob.TaskTimeoutSeconds++ },
+		"cpu":                func(value *NightlyWipeDesiredState) { value.RunJob.CPU = "2" },
+		"memory":             func(value *NightlyWipeDesiredState) { value.RunJob.Memory = "1Gi" },
+		"scheduler URI":      func(value *NightlyWipeDesiredState) { value.Scheduler.URI += "/foreign" },
+		"scheduler OAuth":    func(value *NightlyWipeDesiredState) { value.Scheduler.OAuthScope = "openid" },
+		"scheduler deadline": func(value *NightlyWipeDesiredState) { value.Scheduler.AttemptDeadlineSeconds++ },
+		"scheduler retries":  func(value *NightlyWipeDesiredState) { value.Scheduler.RetryCount = 1 },
+		"first-run deletion": func(value *NightlyWipeDesiredState) { value.FirstRun.ExpectedDeletionCount = 1 },
+		"first-run result":   func(value *NightlyWipeDesiredState) { value.FirstRun.RequireCreateOnlyResult = false },
+		"automatic rollback": func(value *NightlyWipeDesiredState) { value.Compensation.AutomaticDeleteEnabled = true },
+		"rollback adoption":  func(value *NightlyWipeDesiredState) { value.Compensation.AdoptionPolicy = "allowed" },
+		"rollback order":     func(value *NightlyWipeDesiredState) { slices.Reverse(value.Compensation.DeleteOrder) },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			encoded := rehashedMutation(t, compiled, func(payload *compiledPayloadV1) { mutate(&payload.Desired.NightlyWipe) })
+			if _, err := ParseCompiledPlan(encoded); !errors.Is(err, ErrInvalidCompiledPlan) {
+				t.Fatalf("ParseCompiledPlan(tampered T7) error = %v; want ErrInvalidCompiledPlan", err)
+			}
+		})
+	}
+}
+
+func TestDesiredStateReturnsDetachedT7Slices(t *testing.T) {
+	t.Parallel()
+
+	compiled := mustCompile(t, validCompileRequest(t))
+	desired := compiled.DesiredState()
+	desired.NightlyWipe.RunJob.Args[0] = "tampered"
+	desired.NightlyWipe.Compensation.DeleteOrder[0] = "tampered"
+	desired.IAMIdentities.Roles[0].Permissions[0] = "tampered"
+	desired.IAMIdentities.ProjectBindings[0].Condition.Expression = "tampered"
+	fresh := compiled.DesiredState()
+	if fresh.NightlyWipe.RunJob.Args[0] == "tampered" || fresh.NightlyWipe.Compensation.DeleteOrder[0] == "tampered" {
+		t.Fatal("DesiredState() aliases canonical T7 slices")
+	}
+	if fresh.IAMIdentities.Roles[0].Permissions[0] == "tampered" || fresh.IAMIdentities.ProjectBindings[0].Condition.Expression == "tampered" {
+		t.Fatal("DesiredState() aliases canonical T5 IAM slices or conditions")
+	}
+}
+
+func TestParseCompiledPlanRejectsRehashedIAMDesiredStateTampering(t *testing.T) {
+	t.Parallel()
+	compiled := mustCompile(t, validCompileRequest(t))
+	for name, mutate := range map[string]func(*IAMIdentitiesDesiredState){
+		"catalog":    func(value *IAMIdentitiesDesiredState) { value.CatalogVersion += "-other" },
+		"principal":  func(value *IAMIdentitiesDesiredState) { value.Principals.Human.Member = "user:other@example.invalid" },
+		"permission": func(value *IAMIdentitiesDesiredState) { value.Roles[0].Permissions[0] = "compute.addresses.create" },
+		"condition":  func(value *IAMIdentitiesDesiredState) { value.ProjectBindings[0].Condition.Expression += " || true" },
+		"missing binding": func(value *IAMIdentitiesDesiredState) {
+			value.ServiceAccountBindings = value.ServiceAccountBindings[1:]
+		},
+		"reordered roles": func(value *IAMIdentitiesDesiredState) {
+			value.Roles[0], value.Roles[1] = value.Roles[1], value.Roles[0]
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded := rehashedMutation(t, compiled, func(payload *compiledPayloadV1) { mutate(&payload.Desired.IAMIdentities) })
+			if _, err := ParseCompiledPlan(encoded); !errors.Is(err, ErrInvalidCompiledPlan) {
+				t.Fatalf("ParseCompiledPlan(tampered IAM) error = %v; want ErrInvalidCompiledPlan", err)
+			}
+		})
 	}
 }
 
@@ -175,7 +289,7 @@ func rehashedMutation(t *testing.T, compiled CompiledPlan, mutate func(*compiled
 	if err != nil {
 		t.Fatalf("hashJSON(payload) unexpected error: %v", err)
 	}
-	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV1, Payload: payload, DocumentSHA256: hash})
+	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV6, Payload: payload, DocumentSHA256: hash})
 	if err != nil {
 		t.Fatalf("json.Marshal(wire) unexpected error: %v", err)
 	}

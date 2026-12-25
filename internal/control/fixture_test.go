@@ -29,29 +29,11 @@ const (
 
 var fixtureNow = time.Date(2026, 9, 9, 12, 1, 0, 0, time.UTC)
 
-// fixturePermissions mirrors the M1-04 step registry exactly; a provider
-// permission prover would emit this list.
-var fixturePermissions = []struct {
-	step        string
-	permissions []string
-}{
-	{"k1-audit-bootstrap", []string{"storage.buckets.create", "storage.buckets.get", "storage.objects.create", "storage.objects.get"}},
-	{"k1-retention-lock", []string{"storage.buckets.get", "storage.buckets.update"}},
-	{"k2-control-bucket", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update"}},
-	{"k3-bucket-iam", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
-	{"k4-seed-control", []string{"storage.objects.create", "storage.objects.get"}},
-	{"k5-lock-round-trip", []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"}},
-	{"t1-network", []string{"compute.networks.create", "compute.networks.get"}},
-	{"t2-subnet", []string{"compute.subnetworks.create", "compute.subnetworks.get"}},
-	{"t3-nat", []string{"compute.routers.create", "compute.routers.get", "compute.routers.update"}},
-	{"t4-firewall", []string{"compute.firewalls.create", "compute.firewalls.get"}},
-	{"t5-identities", []string{"iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}},
-	{"t6-control-prefix", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
-	{"t7-nightly-wipe", []string{"cloudscheduler.jobs.create", "cloudscheduler.jobs.get", "iam.serviceAccounts.actAs", "run.jobs.create", "run.jobs.get", "run.jobs.run"}},
-	{"t8-isolation-gate", []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}},
+func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
+	return fixturePermissionPlan(t, false)
 }
 
-func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
+func fixturePermissionPlan(t *testing.T, staged bool) bootstrap.CompiledPlan {
 	t.Helper()
 	request := bootstrap.CompileRequest{
 		Configuration: fixtureConfiguration(t), Preflight: fixturePreflight(t), PlanID: fixturePlanID,
@@ -60,20 +42,28 @@ func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		Pricing: bootstrap.PricingEvidence{
 			MachineType: "e2-medium", Region: fixtureRegion, Zone: fixtureZone, GuestCPUs: 2, MemoryMiB: 4096,
 			DiskGiB: 100, Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000,
-			Currency: "USD", PriceTableDate: "2026-09-09", Schema: bootstrap.PricingSchemaV1,
+			Components: fixturePricingComponents(),
+			Currency:   "USD", PriceTableDate: "2026-09-09", PriceTableRevision: repeatHex("b"),
+			PriceTableRegions: []string{fixtureRegion}, Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-09", Selection: "fictional test pricing"}},
+			Schema:     bootstrap.PricingSchemaV3,
 			ObservedAt: fixtureNow.Add(-time.Minute), ValidUntil: fixtureNow.Add(4 * time.Minute),
 		},
 	}
 	request.Pricing.Revision = fixtureRevision(t, request.Pricing)
-	grants := make([]bootstrap.PermissionGrant, 0)
-	for _, step := range fixturePermissions {
-		for _, permission := range step.permissions {
-			grants = append(grants, bootstrap.PermissionGrant{StepID: step.step, Identity: domain.IdentityHuman, Permission: permission, Granted: true})
-		}
+	grants, err := bootstrap.ExpectedPermissionGrants(request.Configuration, fixtureAccount)
+	if err != nil {
+		t.Fatalf("ExpectedPermissionGrants() unexpected error: %v", err)
 	}
 	request.Permissions = bootstrap.PermissionEvidence{
-		Account: fixtureAccount, Project: fixtureProject, Schema: bootstrap.PermissionEvidenceSchemaV1,
+		Account: fixtureAccount, Project: fixtureProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: fixtureNow.Add(-time.Minute), ValidUntil: fixtureNow.Add(4 * time.Minute), Grants: grants,
+	}
+	if staged {
+		request.Permissions.Schema = bootstrap.PermissionEvidenceSchemaV3
+		request.Permissions.Grants, request.Permissions.Deferred, err = bootstrap.InitialPermissionCatalogue(request.Configuration, fixtureAccount)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	request.Permissions.Revision = fixtureRevision(t, request.Permissions)
 	plan, err := bootstrap.Compile(request)
@@ -81,6 +71,18 @@ func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		t.Fatalf("bootstrap.Compile() unexpected error: %v", err)
 	}
 	return plan
+}
+
+func fixturePricingComponents() bootstrap.PricingComponents {
+	estimate := func(amount int64, basis string) bootstrap.PricingComponentEstimate {
+		return bootstrap.PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
+	}
+	return bootstrap.PricingComponents{
+		Compute: estimate(1_000_000, "maximum compute"), Disks: estimate(1_000_000, "maximum disks"),
+		CloudNAT: estimate(500_000, "bounded NAT"), Scheduler: estimate(500_000, "bounded scheduler"),
+		Run: estimate(500_000, "bounded Run"), Storage: estimate(500_000, "bounded storage"),
+		Logging: estimate(500_000, "bounded logging"), TransientVerification: estimate(500_000, "bounded transient verification"),
+	}
 }
 
 func fixtureRevision(t *testing.T, value any) string {
@@ -149,7 +151,6 @@ func fixturePreflight(t *testing.T) observation.HarnessPreflight {
 	}
 	seed := observation.Seed{
 		Account: fixtureAccount, Project: fixtureProject, Region: fixtureRegion, Zone: fixtureZone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: fixtureNow.Add(-time.Minute), ValidUntil: fixtureNow.Add(4 * time.Minute),
 		Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: fixtureRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/" + fixtureProject + "/regions/" + fixtureRegion}},
@@ -168,10 +169,12 @@ func fixturePreflight(t *testing.T) observation.HarnessPreflight {
 }
 
 func fixtureJournalEntry(plan bootstrap.CompiledPlan, recordedAt time.Time) domain.JournalEntry {
+	lifecycle := domain.BootstrapLifecycleLocalSealed
 	return domain.JournalEntry{
 		Schema: domain.JournalSchemaV1, OperationID: fixtureOperationID, PlanID: plan.Plan().PlanID,
 		ContractHash: plan.ExecutionContract().Digest(), Sequence: 1, Kind: domain.JournalEntryTransition,
 		RecordedAt: recordedAt, OperationState: domain.OperationDiscover,
+		BootstrapLifecycle: &lifecycle,
 	}
 }
 

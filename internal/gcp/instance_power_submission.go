@@ -35,7 +35,7 @@ func parseInstancePowerSubmission(raw []byte, target sdkInstancePowerIDTarget, d
 	zone := "projects/" + target.Project + "/zones/" + target.Zone
 	if op.Kind != "compute#operation" || !validNetworkID(op.ID) || !networkNamePattern.MatchString(op.Name) ||
 		!computeSelfLinkMatches(op.SelfLink, zone+"/operations/"+op.Name) ||
-		op.TargetID != target.InstanceID || !computeSelfLinkMatches(op.TargetLink, zone+"/instances/"+target.InstanceID) ||
+		op.TargetID != target.InstanceID || !computeInstanceTargetLinkMatches(op.TargetLink, zone, target.InstanceID) ||
 		!computeSelfLinkMatches(op.Zone, zone) || op.ClientOperationID != target.RequestID || op.User != target.Account ||
 		op.OperationType != target.Action || len(op.Error) != 0 || op.HTTPErrorStatusCode != 0 || op.HTTPErrorMessage != "" ||
 		op.Progress < 0 || op.Progress > 100 || op.InsertTime.IsZero() ||

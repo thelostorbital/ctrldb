@@ -578,6 +578,17 @@ func parseFirewallObservation(expected expectedNetworkResource, data []byte) (ne
 
 // computeSelfLinkMatches accepts only the documented Compute v1 self-link
 // bases and requires the remainder to equal the desired provider identity.
+// computeInstanceTargetLinkMatches accepts both forms Compute Engine uses for
+// the target of an operation requested by numeric ID: recorded replies name the
+// instance for stop and delete and repeat the numeric ID for start (live
+// attempt 182 and the 25 Dec 2026 probe). The link only has to lie in the
+// approved zone; the caller binds the instance through targetId, which is
+// always numeric.
+func computeInstanceTargetLinkMatches(link, zone, id string) bool {
+	last := link[strings.LastIndex(link, "/")+1:]
+	return (last == id || networkNamePattern.MatchString(last)) && computeSelfLinkMatches(link, zone+"/instances/"+last)
+}
+
 func computeSelfLinkMatches(selfLink, providerID string) bool {
 	for _, base := range []string{"https://www.googleapis.com/compute/v1/", "https://compute.googleapis.com/compute/v1/"} {
 		if strings.HasPrefix(selfLink, base) {

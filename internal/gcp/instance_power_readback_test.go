@@ -21,7 +21,7 @@ func powerReadbackFixture(t *testing.T, action string) (*ReadClient, string, ins
 	if json.Unmarshal(raw, &op) != nil {
 		t.Fatal("operation fixture")
 	}
-	op["targetId"], op["targetLink"] = host.Instance.ID, "https://www.googleapis.com/compute/v1/projects/"+host.Project+"/zones/"+host.Zone+"/instances/"+host.Instance.ID
+	op["targetId"], op["targetLink"] = host.Instance.ID, "https://www.googleapis.com/compute/v1/projects/"+host.Project+"/zones/"+host.Zone+"/instances/"+recordedPowerTarget(action, host.Instance.ID, host.Instance.Name)
 	op["insertTime"], op["startTime"], op["endTime"] = dispatched.Add(time.Second), dispatched.Add(2*time.Second), dispatched.Add(4*time.Second)
 	raw, err := json.Marshal(op)
 	if err != nil {

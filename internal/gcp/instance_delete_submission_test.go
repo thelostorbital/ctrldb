@@ -17,7 +17,8 @@ func instanceDeletionFixture(t *testing.T) (sdkInstanceDeleteIDTarget, []byte, t
 	op := map[string]any{
 		"id": "3001", "name": "operation-example", "kind": "compute#operation",
 		"selfLink": zone + "/operations/operation-example", "zone": zone,
-		"targetId": target.InstanceID, "targetLink": zone + "/instances/" + target.InstanceID,
+		// Deleting by numeric ID answers with the name (probe of 25 Dec 2026).
+		"targetId": target.InstanceID, "targetLink": zone + "/instances/ctrldb-example-vm",
 		"clientOperationId": target.RequestID, "user": target.Account,
 		"operationType": "delete", "status": "DONE", "progress": 100,
 		"insertTime": dispatched.Add(time.Second).Format(time.RFC3339Nano),
@@ -54,8 +55,11 @@ func TestInstanceDeletionSubmissionRejectsReplacementAndAmbiguity(t *testing.T) 
 	target, good, dispatched, received := instanceDeletionFixture(t)
 	for name, mutate := range map[string]func(map[string]any){
 		"replacement": func(v map[string]any) { v["targetId"] = "4002" },
-		"named path": func(v map[string]any) {
-			v["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/instances/ctrldb-example-vm"
+		"other numeric link": func(v map[string]any) {
+			v["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/instances/4002"
+		},
+		"other collection": func(v map[string]any) {
+			v["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/disks/ctrldb-example-vm"
 		},
 		"foreign actor":   func(v map[string]any) { v["user"] = "foreign@example.invalid" },
 		"other request":   func(v map[string]any) { v["clientOperationId"] = "aaaaaaaa-2222-4333-8444-555555555555" },

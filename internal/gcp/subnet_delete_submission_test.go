@@ -50,6 +50,20 @@ func TestSubnetDeletionSubmissionBindsOriginalNumericTarget(t *testing.T) {
 	}
 }
 
+// Compute Engine may answer a request by numeric ID with the subnet's name.
+func TestSubnetDeletionSubmissionAcceptsItsOwnName(t *testing.T) {
+	target, raw, dispatched, received := subnetDeletionFixture(t)
+	var op map[string]any
+	if json.Unmarshal(raw, &op) != nil {
+		t.Fatal("fixture")
+	}
+	op["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/" + target.SubnetName
+	body, _ := json.Marshal(op)
+	if _, err := parseSubnetDeletionSubmission(body, target, dispatched, received); err != nil {
+		t.Fatal("subnet named in its own deletion refused", err)
+	}
+}
+
 func TestSubnetDeletionSubmissionRejectsReplacementAndAmbiguity(t *testing.T) {
 	target, good, dispatched, received := subnetDeletionFixture(t)
 	for name, mutate := range map[string]func(map[string]any){
@@ -57,8 +71,8 @@ func TestSubnetDeletionSubmissionRejectsReplacementAndAmbiguity(t *testing.T) {
 		"other name": func(v map[string]any) {
 			v["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/ctrldb-other-subnet"
 		},
-		"named path": func(v map[string]any) {
-			v["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/ctrldb-example-subnet"
+		"other numeric link": func(v map[string]any) {
+			v["targetLink"] = "https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/4002"
 		},
 		"foreign actor":   func(v map[string]any) { v["user"] = "foreign@example.invalid" },
 		"other request":   func(v map[string]any) { v["clientOperationId"] = "aaaaaaaa-2222-4333-8444-555555555555" },

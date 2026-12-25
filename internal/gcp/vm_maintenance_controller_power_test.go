@@ -204,7 +204,7 @@ func TestMaintenancePowerDispatchIsOwnedJournaledAndSingleUse(t *testing.T) {
 					}
 					raw, err := json.Marshal(map[string]any{
 						"id": "3001", "name": "operation-example", "kind": "compute#operation",
-						"selfLink": base + "/operations/operation-example", "targetId": id, "targetLink": base + "/instances/" + target.InstanceID,
+						"selfLink": base + "/operations/operation-example", "targetId": id, "targetLink": base + "/instances/" + recordedPowerTarget(target.Action, target.InstanceID, "ctrldb-example-vm"),
 						"zone": base, "clientOperationId": target.RequestID, "user": target.Account,
 						"operationType": target.Action, "status": "DONE", "progress": 100,
 						"insertTime": now, "startTime": now, "endTime": now,

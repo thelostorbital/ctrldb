@@ -35,7 +35,7 @@ func parseSubnetDeletionSubmission(raw []byte, target sdkSubnetDeleteIDTarget, d
 	scope := "projects/" + target.Project + "/regions/" + target.Region
 	if op.Kind != "compute#operation" || !validNetworkID(op.ID) || !networkNamePattern.MatchString(op.Name) ||
 		!computeSelfLinkMatches(op.SelfLink, scope+"/operations/"+op.Name) ||
-		op.TargetID != target.SubnetID || !computeSelfLinkMatches(op.TargetLink, scope+"/subnetworks/"+target.SubnetID) ||
+		op.TargetID != target.SubnetID || (!computeSelfLinkMatches(op.TargetLink, scope+"/subnetworks/"+target.SubnetID) && !computeSelfLinkMatches(op.TargetLink, scope+"/subnetworks/"+target.SubnetName)) ||
 		!computeSelfLinkMatches(op.Region, scope) || op.ClientOperationID != target.RequestID || op.User != target.Account ||
 		op.OperationType != "delete" || len(op.Error) != 0 || op.HTTPErrorStatusCode != 0 || op.HTTPErrorMessage != "" ||
 		op.Progress < 0 || op.Progress > 100 || op.InsertTime.IsZero() ||

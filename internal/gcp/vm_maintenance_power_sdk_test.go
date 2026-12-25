@@ -59,7 +59,7 @@ func maintenancePowerSDKReply(t *testing.T, s *storageFactorySDKState, raw []byt
 	}
 	stamp := s.now().Format(time.RFC3339Nano)
 	op := map[string]any{"id": id, "name": name, "kind": "compute#operation", "selfLink": zone + "/operations/" + name,
-		"zone": zone, "targetId": target.InstanceID, "targetLink": zone + "/instances/" + target.InstanceID,
+		"zone": zone, "targetId": target.InstanceID, "targetLink": zone + "/instances/" + recordedPowerTarget(target.Action, target.InstanceID, vm["name"].(string)),
 		"clientOperationId": target.RequestID, "user": target.Account, "operationType": target.Action,
 		"status": "DONE", "progress": 100, "insertTime": stamp, "startTime": stamp, "endTime": stamp}
 	scriptResponse(t, s.SDK, "compute_operations_describe_"+name, string(growthSourceJSON(t, op)), 0)

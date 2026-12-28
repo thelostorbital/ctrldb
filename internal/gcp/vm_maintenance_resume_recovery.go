@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -91,11 +92,7 @@ func (s *maintenanceResumeController) verifyRecovery(c *ReadClient, owner *contr
 		return fail()
 	}
 	s.mu.Unlock()
-	var evidence maintenanceResumeEvidence
-	err := whileRenewingRequest(func() error { return s.refreshRestartIfNeeded(owner) }, func() (err error) {
-		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes, nil)
-		return err
-	})
+	evidence, err := s.renewedRecoveryEvidence(c, owner, input, running, retained, maxBytes, nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil || s.recovery != nil || s.pitr != nil {
@@ -118,14 +115,44 @@ type maintenanceResumeEvidence struct {
 	boundary vmmaintenance.ProviderBoundary
 }
 
+// renewedRecoveryEvidence keeps the signed host request renewed while the
+// recovery evidence is read. The provider check lasts one minute from its VM
+// read, and the host commands that use it must finish inside that minute, so
+// the request is renewed just before the VM read and not again until the read
+// ends: a request lasts about 110 s, longer than the check. Live attempt 183
+// (28 Dec 2026) renewed during the VM read; that took 26 s of the minute, and
+// the check expired in resume-complete-boot.
+func (s *maintenanceResumeController) renewedRecoveryEvidence(c *ReadClient, owner *control.DeploymentOwnership,
+	input hostoperation.PITRVerificationInput, running, retained []byte, maxBytes int64, beforeRoute func() error) (maintenanceResumeEvidence, error) {
+	var evidence maintenanceResumeEvidence
+	var renewed atomic.Bool
+	err := whileRenewingRequest(func() error {
+		if renewed.Load() {
+			return nil
+		}
+		return s.refreshRestartIfNeeded(owner)
+	}, func() (err error) {
+		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes, beforeRoute, func() error {
+			if err := s.refreshRestartWithin(owner, restartBeforeVMReadAllowance); err != nil {
+				return err
+			}
+			renewed.Store(true)
+			return nil
+		})
+		return err
+	})
+	return evidence, err
+}
+
 // The caller must not hold the mutex: the signed host request is renewed by
 // host exchanges while these provider reads run (they take minutes at provider
 // speed), so the reads are bounded by the session limit, not by one request.
 // The caller consumes the session on error. Both recovery stages use the same
 // concrete SDK reads, each with its own authenticated input. beforeRoute, when
-// set, runs once the PITR bytes are verified and before the route is read.
+// set, runs once the PITR bytes are verified and before the route is read;
+// beforeVMRead runs just before the provider check's VM read.
 func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input hostoperation.PITRVerificationInput,
-	running, retained []byte, maxBytes int64, beforeRoute func() error) (maintenanceResumeEvidence, error) {
+	running, retained []byte, maxBytes int64, beforeRoute, beforeVMRead func() error) (maintenanceResumeEvidence, error) {
 	fail := func() (maintenanceResumeEvidence, error) { return maintenanceResumeEvidence{}, errVMMaintenanceSession }
 	current := func() bool {
 		s.mu.Lock()
@@ -159,7 +186,7 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 	if err != nil || !current() {
 		return fail()
 	}
-	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, p.approval, running, retained, false)
+	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundaryBefore(ctx, h, p.approval, running, retained, false, beforeVMRead)
 	if err != nil || !current() {
 		return fail()
 	}

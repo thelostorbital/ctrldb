@@ -81,11 +81,7 @@ func (s *maintenanceResumeController) verifyCompletionRecovery(c *ReadClient, ow
 	recovered := s.recovered
 	s.mu.Unlock()
 	// The signed host request is renewed while the provider reads run.
-	var evidence maintenanceResumeEvidence
-	err := whileRenewingRequest(func() error { return s.refreshRestartIfNeeded(owner) }, func() (err error) {
-		evidence, err = s.readRecoveryEvidence(c, input, running, retained, maxBytes, func() error { return s.catchUpDRCopy(c) })
-		return err
-	})
+	evidence, err := s.renewedRecoveryEvidence(c, owner, input, running, retained, maxBytes, func() error { return s.catchUpDRCopy(c) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil || s.recovered != recovered || s.completionRecovery != nil {

@@ -495,9 +495,17 @@ func (s *maintenanceResumeController) restartDeadline() time.Time {
 }
 
 func (s *maintenanceResumeController) refreshRestartIfNeeded(owner *control.DeploymentOwnership) error {
+	return s.refreshRestartWithin(owner, restartRequestRenewalMargin)
+}
+
+// refreshRestartWithin renews the signed host request when less than margin
+// of it remains, one renewal at a time (see the preparation session's).
+func (s *maintenanceResumeController) refreshRestartWithin(owner *control.DeploymentOwnership, margin time.Duration) error {
 	if s == nil {
 		return errVMMaintenanceSession
 	}
+	s.renewal.Lock()
+	defer s.renewal.Unlock()
 	s.mu.Lock()
 	if owner == nil || !s.current() {
 		s.mu.Unlock()
@@ -505,7 +513,7 @@ func (s *maintenanceResumeController) refreshRestartIfNeeded(owner *control.Depl
 	}
 	// Refresh cannot extend the approval. A capped live request remains usable
 	// until its existing deadline, which current and every exchange enforce.
-	needed := s.requestUntil.Sub(s.last) < restartRequestRenewalMargin && s.requestUntil.Before(s.parent.approval.ValidUntil())
+	needed := s.requestUntil.Sub(s.last) < margin && s.requestUntil.Before(s.parent.approval.ValidUntil())
 	until := maintenanceEarliestDeadline(s.last, s.until, s.requestUntil)
 	s.mu.Unlock()
 	if !needed {

@@ -209,6 +209,66 @@ func TestRestartStopRenewsOnlyWhenRequestCannotCoverStopChain(t *testing.T) {
 	}
 }
 
+// Live attempt 183: a renewal during the last provider check's VM read spent
+// the check. The resumed session renews just before that read once the request
+// is inside the wider allowance, which the general margin leaves alone.
+func TestRestartRecoveryRenewsEarlierBeforeVMRead(t *testing.T) {
+	f := newMaintenanceSessionFixture(t, "restart")
+	_ = f.manager.Stop(context.Background())
+	review := f.h.review
+	review.OperationID = "op-0000000000001830"
+	h, err := readOriginalVMMaintenanceHistory(f.h.basis.source.directory, growthSourceJSON(t, review), f.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h = h
+	f.approval, f.manager, f.owner = maintenanceSessionOwner(t, h, f.clock)
+	var received atomic.Int32
+	var failure string
+	var kept, renewed bool
+	_, err = duringStoppedPowerFixture(t, context.Background(), f, true, func(parent *maintenanceControllerSession) error {
+		power := maintenanceResumePowerIO(f)
+		for index, action := range []string{"stop", "start"} {
+			id := []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}[index]
+			if err := parent.changePower(action, id, parent.providerBoundary.ValidUntil, power); err != nil {
+				return err
+			}
+		}
+		respond := maintenanceRecoveryReceiptPeer(f, parent, "none")
+		return parent.duringRecovery(f.owner, f.access, func(ctx context.Context, public ed25519.PublicKey, signed []byte,
+			work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+			return duringOriginalVMMaintenanceResumeSession(ctx, f.h, f.access, public, signed, f.clock,
+				f.reads(func(context.Context) (net.Conn, error) {
+					return maintenanceRecoveryBeginSSH(t, f, "none", &received, respond), nil
+				}), work)
+		}, func(child *maintenanceResumeController) error {
+			if err := child.begin(child.restartDeadline()); err != nil {
+				return err
+			}
+			held := child.request.SHA256()
+			between := child.last.Add((restartRequestRenewalMargin + restartBeforeVMReadAllowance) / 2)
+			if between.After(child.requestUntil) {
+				failure = "fixture request is too short"
+				return errVMMaintenanceSession
+			}
+			child.requestUntil = between
+			if err := child.refreshRestartIfNeeded(f.owner); err != nil {
+				failure = "request outside the general margin was refused"
+				return err
+			}
+			kept = child.request.SHA256() == held && child.requestUntil.Equal(between)
+			// The fixture's lock may not have been renewed since the held
+			// request was signed; its refusal then still shows the renewal ran.
+			err := child.refreshRestartWithin(f.owner, restartBeforeVMReadAllowance)
+			renewed = err != nil || child.request.SHA256() != held
+			return errors.New("checkpoint before provider reads")
+		})
+	})
+	if err == nil || failure != "" || !kept || !renewed {
+		t.Fatal("renewal before the VM read", err, failure, kept, renewed)
+	}
+}
+
 // A request signed soon after another ends with it: the owner's latest lock
 // renewal bounds both. The held request is then kept, not refused.
 func TestMaintenanceRequestRenewalKeepsAnEquallyLongRequest(t *testing.T) {

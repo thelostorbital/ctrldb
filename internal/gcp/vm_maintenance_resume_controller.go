@@ -24,6 +24,7 @@ import (
 // verified provider stop/start. Files can attest history but cannot recreate it.
 type maintenanceResumeController struct {
 	mu                                  sync.Mutex
+	renewal                             sync.Mutex // one request renewal at a time
 	parent                              *maintenanceControllerSession
 	ctx                                 context.Context
 	wire                                *hosttransport.MaintenanceSession

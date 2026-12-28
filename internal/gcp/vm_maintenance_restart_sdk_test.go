@@ -175,6 +175,9 @@ func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, 
 		}
 		t.Log("public restart host command:", command.Kind, time.Now().UTC().Format("15:04:05"))
 		if command.Kind == "finish" {
+			if resume {
+				liveHostCommandDelay("resume-finish")
+			}
 			_, err := ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
 			return err
 		}
@@ -257,6 +260,7 @@ func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, 
 					PreviousGeneration: request.LockGeneration, LockGeneration: next.LockGeneration, RecordedAt: at}
 				receipt, _ = json.Marshal(record)
 				if resume {
+					peer.renewedAt = at
 					hash := backupHash(command.Payload)
 					peer.refreshes = append(peer.refreshes, hash)
 					receipt = struct {

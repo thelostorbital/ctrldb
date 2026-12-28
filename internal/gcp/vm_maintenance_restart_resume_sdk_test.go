@@ -48,6 +48,7 @@ type maintenanceSDKRestartPeer struct {
 	completion    hostoperation.MaintenanceResumeCompletionHealth
 	boot          hostoperation.BootStartResult
 	refreshes     []string
+	renewedAt     time.Time
 	probes        int
 }
 
@@ -156,8 +157,14 @@ func (p *maintenanceSDKRestartPeer) respond(t *testing.T, f maintenanceSessionFi
 			proof.RequestSHA256 != command.RequestSHA256 {
 			return nil, errors.New("completion missing computed recovery proof")
 		}
+		// The provider check lasts one minute from its VM read. A renewal after
+		// that read spends the minute (live attempt 183).
+		if vmRead := proof.Boundary.ValidUntil.Add(-time.Minute); p.renewedAt.After(vmRead) {
+			return nil, fmt.Errorf("request renewed %s after the provider check's VM read", p.renewedAt.Sub(vmRead))
+		}
 		fresh := p.recovered
-		p.refreshHealth(&fresh, command.RequestSHA256, now)
+		p.refreshHealth(&fresh, command.RequestSHA256, now.Add(-liveCompletionHealthAge()))
+		fresh.RecordedAt = now
 		p.completion = hostoperation.MaintenanceResumeCompletionHealth{Schema: "HostMaintenanceResumeCompletionHealthV1",
 			Recovery: proof, Health: fresh, RecordedAt: now}
 		return p.completion, nil

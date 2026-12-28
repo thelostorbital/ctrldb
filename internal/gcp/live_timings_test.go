@@ -146,9 +146,22 @@ func liveTimingsDelay(ctx context.Context, d time.Duration) bool {
 var liveHostCommandSeconds = map[string]float64{
 	"begin": 10, "refresh": 9, "pause-pitr": 47, "drain-pitr": 12, "bridge-pitr": 12, "pitr-bytes": 6,
 	"route-bytes": 18, "provider-boundary": 2, "stop-services": 60, "stop-engine": 25,
-	// Not yet measured live: allowances from the steps each command makes.
-	"resume-begin": 5, "resume-engine": 5, "resume-services": 15, "resume-health": 10, "resume-pitr": 12,
-	"resume-recovered-health": 6, "resume-completion-health": 8, "resume-complete-boot": 3, "resume-complete": 3,
+	// Measured in live attempt 183 (28 Dec 2026).
+	"resume-begin": 7, "resume-engine": 9, "resume-services": 17, "resume-health": 12, "resume-pitr": 13,
+	"resume-recovered-health": 15, "resume-completion-health": 16,
+	// Not yet measured to completion: allowances from the checks each makes
+	// (attempt 183 spent 5 s in resume-complete-boot before it was refused).
+	"resume-complete-boot": 8, "resume-complete": 4, "resume-finish": 4,
+}
+
+// liveCompletionHealthAge is how old the database reading in the final health
+// already is when the host answers (live attempt 183). The reading lasts 30 s
+// and must cover the boot, completion and finish commands that follow.
+func liveCompletionHealthAge() time.Duration {
+	if liveEmulationLatencyNanos.Load() <= 0 {
+		return 0
+	}
+	return 8500 * time.Millisecond
 }
 
 // livePITRSpanNanos is how long the emulated PBM takes to close the first

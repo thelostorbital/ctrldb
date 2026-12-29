@@ -188,8 +188,10 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fail := func(stage string) (deploymentControlAccess, []byte, time.Time, error) {
-		s.failed = true
-		s.refusal = stage
+		if !abandonedCustodyRefresh(ctx) {
+			s.failed = true
+			s.refusal = stage
+		}
 		return deploymentControlAccess{}, nil, time.Time{}, errReleasedDeploymentStorage
 	}
 	if s.failed || ctx == nil || ctx.Err() != nil || !bytes.Equal(a.JSON(), s.approval.JSON()) {
@@ -305,6 +307,10 @@ func acquireReleasedDeploymentOwnership(ctx context.Context, s *releasedDeployme
 	if err != nil {
 		return nil, err
 	}
+	// Renewals continue while the full gate renews custody. Without this the
+	// gate ran inside a renewal: in live attempt 184 (29 Dec 2026) it waited 45 s
+	// for the shared Troubleshooter quota and the host request lapsed.
+	store.refreshes = true
 	manager, err := control.AcquireApprovedDeploymentOwnership(control.DeploymentAcquisitionOptions{
 		Context: ctx, Approval: s.approval, Holder: holder, Directory: s.journal.directory,
 		Store: store, Revalidator: s, CLIVersion: version, Clock: s.read.clock,

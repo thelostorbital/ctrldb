@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -205,6 +206,66 @@ func TestCustodyRefreshReasonsMatchDiagnosticAllowlist(t *testing.T) {
 	for _, reason := range custodyRefreshReasons {
 		if !control.CustodyRefreshDiagnosticReasons[reason] {
 			t.Fatal("reason missing from diagnostics allowlist:", reason)
+		}
+	}
+}
+
+// A release runs its own full gate and the gate serves one call at a time, so
+// it ends a running background refresh instead of waiting for it (up to a
+// minute behind the Troubleshooter quota), and still releases.
+func TestDeploymentLockReleaseAbandonsCustodyRefresh(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	f.store.refreshes = true
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal("acquire", err)
+	}
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+	entered := make(chan struct{})
+	abandoned := make(chan bool, 1)
+	var calls atomic.Int32
+	f.gate.during = func(ctx context.Context) {
+		if calls.Add(1) != 1 {
+			return
+		}
+		close(entered)
+		select {
+		case <-ctx.Done():
+			abandoned <- abandonedCustodyRefresh(ctx)
+		case <-time.After(20 * time.Second):
+			abandoned <- false
+		}
+	}
+	if _, err := f.store.ReadExact(context.Background()); err != nil {
+		t.Fatal("observation inside the margin", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("background refresh did not start")
+	}
+	f.gate.allowRelease = true
+	released, err := control.ReleasedLockRecordV2(f.store.owned.Record, f.store.owned.Record.CLIVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CompareAndSwap(context.Background(), f.store.owned.Descriptor.Generation, released); err != nil {
+		t.Fatal("release refused while a refresh was running:", err)
+	}
+	if !<-abandoned || !f.store.released || f.store.failed || f.store.refreshing {
+		t.Fatal("release did not end the running refresh cleanly", f.store.released, f.store.failed, f.store.refreshing)
+	}
+}
+
+// Only the store's own abandonment leaves the gate usable; any other ended
+// call still refuses every later one.
+func TestReleasedStorageGateSurvivesOnlyAbandonedRefresh(t *testing.T) {
+	c, a, _, _ := currentDeploymentLockFixture(t, "absent")
+	for cause, failed := range map[error]bool{errCustodyRefreshAbandoned: false, errors.New("other"): true} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(cause)
+		s := &releasedDeploymentStorage{read: c, approval: a}
+		if _, _, _, err := s.RevalidateLockStore(ctx, a, nil, nil); err == nil || s.failed != failed || (s.refusal != "") != failed {
+			t.Fatal("wrong gate state after an ended call", cause, err, s.failed, s.refusal)
 		}
 	}
 }

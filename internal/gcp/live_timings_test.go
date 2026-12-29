@@ -133,19 +133,15 @@ func liveTimingsDelay(ctx context.Context, d time.Duration) bool {
 // minutes of real time, so it runs only when selected alone (a cloud plan
 // whose testRegex names exactly this test).
 // liveHostCommandSeconds is how long a real host takes to answer each restart
-// preparation command. Measured from the host receipts of live attempt 176
-// (22 Dec 2026), where one owner read on the host took about 9 s. The stops
-// are modelled from the full host inspections they make at 3 s each (live
-// attempts 176 to 179): stop-services inspects the engine (2 s), then makes two
-// inspections and the paused-PITR reads before each signal (7 s each) and one
-// at the end, with up to 5 s for PBM and 30 s for MongoDB to exit, and an
-// allowance for a slow host; stop-engine makes three inspections and stops two
-// units. The emulated host acknowledges at the end of this
-// time. Fake hosts otherwise answer at once, which hid live attempts 171 and
-// 176 (the host ran out of the one-minute provider check before signalling).
+// preparation command: the slowest of live attempts 182 to 184 (25 to 29 Dec
+// 2026). stop-services took 26 s there with idle services; its entry adds the
+// clean exit it may wait for (5 s for PBM, 30 s for MongoDB). The emulated host
+// acknowledges at the end of this time. Fake hosts otherwise answer at once,
+// which hid live attempts 171 and 176 (the host ran out of the one-minute
+// provider check before signalling).
 var liveHostCommandSeconds = map[string]float64{
-	"begin": 10, "refresh": 9, "pause-pitr": 47, "drain-pitr": 12, "bridge-pitr": 12, "pitr-bytes": 6,
-	"route-bytes": 18, "provider-boundary": 2, "stop-services": 60, "stop-engine": 25,
+	"begin": 12, "refresh": 8, "pause-pitr": 28, "drain-pitr": 8, "bridge-pitr": 7, "pitr-bytes": 4,
+	"route-bytes": 11, "provider-boundary": 1, "stop-services": 60, "stop-engine": 18,
 	// Measured in live attempt 183 (28 Dec 2026).
 	"resume-begin": 7, "resume-engine": 9, "resume-services": 17, "resume-health": 12, "resume-pitr": 13,
 	"resume-recovered-health": 15, "resume-completion-health": 16,

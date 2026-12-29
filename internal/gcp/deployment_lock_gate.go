@@ -58,7 +58,7 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 	base.mu.Lock()
 	defer base.mu.Unlock()
 	fail := func() (deploymentControlAccess, []byte, time.Time, error) {
-		base.failed = true
+		base.failed = base.failed || !abandonedCustodyRefresh(ctx)
 		return deploymentControlAccess{}, nil, time.Time{}, errDeploymentLockInsert
 	}
 	if base.failed || ctx == nil || ctx.Err() != nil || !bytes.Equal(a.JSON(), base.approval.JSON()) {

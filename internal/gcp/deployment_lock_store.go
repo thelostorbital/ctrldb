@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -88,6 +89,20 @@ type deploymentLockStore struct {
 	// so no provider call outlives the store's ownership.
 	life context.Context
 	halt context.CancelFunc
+	// abandonRefresh ends only the running background custody refresh; nil
+	// while none runs.
+	abandonRefresh context.CancelCauseFunc
+}
+
+// errCustodyRefreshAbandoned ends a background custody refresh that a release
+// no longer needs: a release runs its own full gate.
+var errCustodyRefreshAbandoned = errors.New("custody refresh abandoned by release")
+
+// abandonedCustodyRefresh reports whether the lock store itself ended this
+// read-only gate call. It says nothing about the lock or access to it, so the
+// gate returns an error without refusing later calls.
+func abandonedCustodyRefresh(ctx context.Context) bool {
+	return ctx != nil && errors.Is(context.Cause(ctx), errCustodyRefreshAbandoned)
 }
 
 func newDeploymentLockStore(c *ReadClient, a control.DeploymentApproval, directory control.StateDirectory, gate deploymentLockStoreGate) (*deploymentLockStore, error) {
@@ -249,6 +264,7 @@ func (s *deploymentLockStore) refreshCustody() {
 	defer func() {
 		s.mu.Lock()
 		s.refreshing = false
+		s.abandonRefresh = nil
 		s.refreshFailure = reason
 		if s.refreshDone != nil {
 			close(s.refreshDone)
@@ -264,6 +280,9 @@ func (s *deploymentLockStore) refreshCustody() {
 	}
 	owned := cloneDeploymentLockHandle(*s.owned)
 	original, guard := s.original, s.guardSHA256
+	running, abandon := context.WithCancelCause(s.life)
+	defer abandon(nil)
+	s.abandonRefresh = abandon
 	s.mu.Unlock()
 	start := s.read.clock().UTC()
 	// A refresh is a complete fresh proof: the full gate re-proves credentials,
@@ -286,10 +305,14 @@ func (s *deploymentLockStore) refreshCustody() {
 		reason = "approval or lease expired"
 		return
 	}
-	ctx, cancel := context.WithTimeout(withFreshReads(s.life), deadline.Sub(start))
+	ctx, cancel := context.WithTimeout(withFreshReads(running), deadline.Sub(start))
 	defer cancel()
 	access, receipt, accessUntil, err := s.gate.RevalidateLockStore(ctx, s.approval, &owned, nil)
 	now := s.read.clock().UTC()
+	if abandonedCustodyRefresh(ctx) {
+		reason = "abandoned by release"
+		return
+	}
 	if err != nil || ctx.Err() != nil {
 		reason = "full gate"
 		if ctx.Err() != nil {
@@ -410,7 +433,7 @@ func (e custodyRefreshError) Unwrap() error { return errDeploymentLockInsert }
 func (e custodyRefreshError) DiagnosticReason() string { return e.reason }
 
 // custodyRefreshReasons lists every reason custodyRefreshError may carry.
-var custodyRefreshReasons = []string{"caller canceled", "refreshed custody not reusable", "not started", "lock not owned", "lock not held", "approval or lease expired", "full gate", "full gate deadline", "full gate evidence", "ownership changed", "lock read", "lock replaced", "evidence expired before install"}
+var custodyRefreshReasons = []string{"caller canceled", "refreshed custody not reusable", "not started", "lock not owned", "lock not held", "approval or lease expired", "full gate", "full gate deadline", "full gate evidence", "ownership changed", "lock read", "lock replaced", "evidence expired before install", "abandoned by release"}
 
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {
 	if s == nil {
@@ -536,6 +559,10 @@ func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64
 	next, err = control.ParseLockRecordV2(raw)
 	if err != nil || !deploymentLockMatchesApproval(next, s.approval, s.read.clock().UTC()) {
 		return fail("record approval")
+	}
+	if next.State == control.LockStateReleased && s.abandonRefresh != nil {
+		// The gate serves one call at a time; do not wait for a refresh.
+		s.abandonRefresh(errCustodyRefreshAbandoned)
 	}
 	observation, access, admission, until, err := s.observeWrite(ctx, generation, next)
 	if err != nil {

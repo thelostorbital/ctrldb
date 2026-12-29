@@ -403,6 +403,9 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 				if err != nil {
 					t.Fatal("original maintenance ownership", err)
 				}
+				if !owner.store.refreshes {
+					t.Fatal("later operations must renew custody in the background")
+				}
 				defer func() { _ = owner.manager.Stop(context.Background()) }()
 				if _, err := owner.binding.Observe(context.Background()); err != nil {
 					t.Fatal("maintenance owner observation", err)
@@ -427,6 +430,14 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 				}
 				preparation <- maintenanceSessionFixture{history, approval, binding, manager, controllerKey, host, sessionAccess,
 					func() time.Time { return c.clock().UTC() }}
+				if liveEmulationLatencyNanos.Load() > 0 && owner == nil {
+					// At live speed the restart also shares the project's real
+					// Troubleshooter quota; the composite fake lifts it (live
+					// attempt 184). No worker reads the pacer yet.
+					unpaced := sharedTroubleshooterPacer
+					sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
+					defer func() { sharedTroubleshooterPacer = unpaced }()
+				}
 				restartStarted := time.Now()
 				var result []byte
 				if lifecycle {

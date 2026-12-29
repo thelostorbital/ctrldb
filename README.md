@@ -18,22 +18,25 @@ production databases. Last updated 29 December 2026.
 | Verify a deployment | Yes |
 | Scheduled backups with point-in-time recovery | Yes |
 | Restore a backup into an isolated environment | Yes |
-| Restart the database VM | Partly. The database restarted and returned healthy, but CtrlDB stopped before its final checks completed. |
+| Restart the database VM | Partly. See below. |
 | Grow the data disk | Not yet. Automated tests only. |
 | Tear down an environment | Not yet completed by CtrlDB's own command. |
 | Rotate application credentials | Not yet. Automated tests only. |
+
+In the restart test, the database restarted and returned healthy, but CtrlDB
+stopped before its own final checks completed.
 
 ## How it works
 
 A change goes through the same steps each time:
 
 1. **Review.** CtrlDB reads the current state from Google Cloud and writes a
-   plan with its cost and effects.
+    plan with its cost and effects.
 2. **Approve.** You approve that exact plan by its digest. An approval expires.
 3. **Apply.** CtrlDB takes a lock on the environment, checks again before each
-   change, and records what it did.
+    change, and records what it did.
 4. **Verify.** It reads the result back from Google Cloud before it reports
-   success.
+    success.
 
 If a check fails or a result is uncertain, CtrlDB stops and keeps its records
 for investigation. It does not guess or repeat the change.
@@ -51,7 +54,7 @@ CLI is still required for the secure tunnel to the database host.
 
 ## Documentation
 
-- [Development quick start](docs/quick-start.md): the full workflow and its limits
+- [Development quick start](docs/quick-start.md): the workflow and its limits
 - [Command reference](docs/commands.md)
 - [Building and installing](docs/distribution.md), including
   [Google Cloud access](docs/distribution.md#google-cloud-access)

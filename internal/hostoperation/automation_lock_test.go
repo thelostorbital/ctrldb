@@ -63,7 +63,13 @@ func automationLockContentForTargetFixture(t *testing.T, fault string, cancel co
 		bucketPath := "/storage/v1/b/" + target.Bucket
 		var value map[string]any
 		var data []byte
-		switch calls {
+		step := calls
+		if fault == "generation changes" {
+			// Every snapshot ends at its second metadata read; a maintenance
+			// observation may then read again.
+			step = (calls-1)%4 + 1
+		}
+		switch step {
 		case 1, 5:
 			if r.URL.Path != bucketPath || r.URL.Query().Get("fields") != automationBucketFields || len(r.URL.Query()) != 1 {
 				t.Fatal("unbound bucket lookup")
@@ -88,7 +94,7 @@ func automationLockContentForTargetFixture(t *testing.T, fault string, cancel co
 			value = map[string]any{"bucket": target.Bucket, "name": target.ObjectName(), "generation": "999", "metageneration": "1", "size": strconv.Itoa(len(raw)), "crc32c": base64.StdEncoding.EncodeToString(checksum), "timeCreated": created}
 			switch fault {
 			case "generation changes":
-				if calls == 4 {
+				if step == 4 {
 					value["generation"] = "1000"
 				}
 			case "metadata changes":

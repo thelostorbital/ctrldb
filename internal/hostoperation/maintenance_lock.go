@@ -4,6 +4,7 @@ package hostoperation
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -30,6 +31,10 @@ func (o maintenanceLockObservation) fresh(target hostlock.Target, now time.Time)
 	return o.target == target && target.Valid() && o.review.Project == target.Project && o.review.Environment == target.Environment && validBootNumber(o.generation) && o.held.MatchesReview(o.review, now) && !now.Before(o.observedAt) && now.Before(o.validUntil)
 }
 
+// maintenanceLockReads bounds how often one observation reads the lock when a
+// renewal replaces it during the read. Renewals are at least 30 s apart.
+const maintenanceLockReads = 3
+
 func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resources BootResourceIdentity, review hostlock.ReviewBinding, previous hostlock.Held, previousGeneration string, metadata, api *http.Client) (maintenanceLockObservation, error) {
 	fail := func() (maintenanceLockObservation, error) {
 		return maintenanceLockObservation{}, hostlock.ErrHeldUnavailable
@@ -37,7 +42,15 @@ func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resourc
 	if ctx == nil || ctx.Err() != nil || review.Project != target.Project || review.Environment != target.Environment || !previous.MatchesReview(review, walltime.Now()) || !validBootNumber(previousGeneration) {
 		return fail()
 	}
+	// The controller renews the lock about every 35 s, also while this read
+	// runs. Only a snapshot no renewal interrupted is judged, always against
+	// the same prior record: a new holder, a released lock or a gap in the
+	// acquisition is refused below as before (live attempt 185, 29 Dec 2026: a
+	// renewal 0.15 s earlier ended resume-services).
 	snapshot, err := readHostLockSnapshot(ctx, target, resources, metadata, api)
+	for reads := 1; errors.Is(err, errHostLockReplaced) && reads < maintenanceLockReads && ctx.Err() == nil; reads++ {
+		snapshot, err = readHostLockSnapshot(ctx, target, resources, metadata, api)
+	}
 	if err != nil {
 		return fail()
 	}

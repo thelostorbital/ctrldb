@@ -223,7 +223,6 @@ func TestDeploymentLockReleaseAbandonsCustodyRefresh(t *testing.T) {
 	if _, err := f.store.CompareAndSwap(context.Background(), 125, f.records[1]); err != nil {
 		t.Fatal("renew", err)
 	}
-	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
 	entered := make(chan struct{})
 	abandoned := make(chan bool, 1)
 	var calls atomic.Int32
@@ -239,8 +238,14 @@ func TestDeploymentLockReleaseAbandonsCustodyRefresh(t *testing.T) {
 			abandoned <- false
 		}
 	}
-	if _, err := f.store.ReadExact(context.Background()); err != nil {
-		t.Fatal("observation inside the margin", err)
+	// Put custody inside the margin instead of moving the clock: the fake
+	// provider stamps its records with fixed times near the fixture's now.
+	f.store.mu.Lock()
+	f.store.custodyUntil = f.now.Add((f.store.custodyMargin() + f.store.custodyFloor()) / 2)
+	reused := f.store.reusesCustody(context.Background(), *f.now)
+	f.store.mu.Unlock()
+	if !reused {
+		t.Fatal("custody inside the margin was not reusable")
 	}
 	select {
 	case <-entered:
@@ -248,6 +253,7 @@ func TestDeploymentLockReleaseAbandonsCustodyRefresh(t *testing.T) {
 		t.Fatal("background refresh did not start")
 	}
 	f.gate.allowRelease = true
+	*f.now = f.now.Add(time.Second)
 	if _, err := f.store.CompareAndSwap(context.Background(), 126, f.records[2]); err != nil {
 		t.Fatal("release refused while a refresh was running:", err)
 	}

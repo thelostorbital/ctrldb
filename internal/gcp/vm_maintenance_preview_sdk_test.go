@@ -433,7 +433,10 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 				if liveEmulationLatencyNanos.Load() > 0 && owner == nil {
 					// At live speed the restart also shares the project's real
 					// Troubleshooter quota; the composite fake lifts it (live
-					// attempt 184). No worker reads the pacer yet.
+					// attempt 184). No worker reads the pacer yet. A lookup
+					// may wait a minute for it, so the client needs the
+					// production call timeout, not the fixture's 30 s.
+					c.commandTimeout = defaultSDKCallTimeout
 					unpaced := sharedTroubleshooterPacer
 					sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
 					defer func() { sharedTroubleshooterPacer = unpaced }()

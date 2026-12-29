@@ -262,6 +262,15 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 		}
 	})
 	workload := growthSourceJSON(t, growthWorkloadInput{"DiskGrowthWorkloadInputV1", s.inputs.Account, s.inputs.Project, s.approval.Scope().OperationID, f.month, workloadUsage})
+	if liveEmulationLatencyNanos.Load() > 0 {
+		// At live speed growth also shares the project's real Troubleshooter
+		// quota, which the composite fake lifts (live attempt 184), and needs
+		// the production call timeout to wait for it.
+		c.commandTimeout = defaultSDKCallTimeout
+		unpaced := sharedTroubleshooterPacer
+		sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
+		t.Cleanup(func() { sharedTroubleshooterPacer = unpaced })
+	}
 	reviewStarted := time.Now()
 	proposal, err := c.ReviewDiskGrowth(context.Background(), DiskGrowthPreviewOptions{Directory: s.directory, Account: s.inputs.Account, Project: s.inputs.Project, ApplyOperationID: s.approval.Scope().OperationID, RecoveryOperationID: f.basis.recovery.review.OperationID, OperationID: f.operation, NewSizeGiB: f.next, WorkloadJSON: workload})
 	if err != nil {

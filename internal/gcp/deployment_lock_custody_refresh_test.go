@@ -219,6 +219,10 @@ func TestDeploymentLockReleaseAbandonsCustodyRefresh(t *testing.T) {
 	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
 		t.Fatal("acquire", err)
 	}
+	*f.now = f.now.Add(time.Second)
+	if _, err := f.store.CompareAndSwap(context.Background(), 125, f.records[1]); err != nil {
+		t.Fatal("renew", err)
+	}
 	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
 	entered := make(chan struct{})
 	abandoned := make(chan bool, 1)
@@ -244,11 +248,7 @@ func TestDeploymentLockReleaseAbandonsCustodyRefresh(t *testing.T) {
 		t.Fatal("background refresh did not start")
 	}
 	f.gate.allowRelease = true
-	released, err := control.ReleasedLockRecordV2(f.store.owned.Record, f.store.owned.Record.CLIVersion)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.CompareAndSwap(context.Background(), f.store.owned.Descriptor.Generation, released); err != nil {
+	if _, err := f.store.CompareAndSwap(context.Background(), 126, f.records[2]); err != nil {
 		t.Fatal("release refused while a refresh was running:", err)
 	}
 	if !<-abandoned || !f.store.released || f.store.failed || f.store.refreshing {

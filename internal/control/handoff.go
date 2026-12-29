@@ -103,8 +103,10 @@ type BucketState struct {
 	LifecycleArchiveAfterDay int64
 	LifecycleDeleteRule      bool
 	SoftDeleteSeconds        int64
-	Metageneration           int64
-	TimeCreated              time.Time
+	// Generation identifies the bucket incarnation; it is not a delete precondition.
+	Generation     int64
+	Metageneration int64
+	TimeCreated    time.Time
 }
 
 // AuditBucketPort is the narrow provider surface the handoff needs. It has no

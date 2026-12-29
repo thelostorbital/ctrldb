@@ -10,6 +10,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
 )
@@ -209,6 +210,7 @@ func TestObjectDescriptorNeverMatchesWithoutGeneration(t *testing.T) {
 		t.Fatal("descriptor without a generation matched")
 	}
 	descriptor.Generation = 7
+	descriptor.TimeCreated = time.Date(2026, 9, 10, 0, 0, 0, 0, time.UTC)
 	if !descriptor.MatchesContent(content) || descriptor.MatchesContent([]byte("content!")) {
 		t.Fatal("descriptor matching is not exact")
 	}

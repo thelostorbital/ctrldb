@@ -21,6 +21,53 @@ var (
 	ErrInvalidStepOutcome = errors.New("invalid step outcome")
 )
 
+type BootstrapLifecycleState string
+
+const (
+	BootstrapLifecycleLocalSealed        BootstrapLifecycleState = "S0 LOCAL_SEALED"
+	BootstrapLifecycleAuditDurable       BootstrapLifecycleState = "S1 AUDIT_HANDOFF_DURABLE"
+	BootstrapLifecyclePrelockOwner       BootstrapLifecycleState = "S2 PRELOCK_OWNER"
+	BootstrapLifecycleControlVerified    BootstrapLifecycleState = "S3 CONTROL_VERIFIED"
+	BootstrapLifecycleNormalLockAdopted  BootstrapLifecycleState = "S4 NORMAL_LOCK_ADOPTED"
+	BootstrapLifecycleRetentionLocked    BootstrapLifecycleState = "S5 RETENTION_LOCKED_PONR"
+	BootstrapLifecycleFoundationLocked   BootstrapLifecycleState = "S6 FOUNDATION_LOCKED"
+	BootstrapLifecycleExecuting          BootstrapLifecycleState = "S7 EXECUTING"
+	BootstrapLifecycleDrainingOrTerminal BootstrapLifecycleState = "S8 DRAINING_OR_TERMINAL"
+)
+
+func (state BootstrapLifecycleState) Valid() bool {
+	return state.order() >= 0
+}
+
+func (state BootstrapLifecycleState) order() int {
+	switch state {
+	case BootstrapLifecycleLocalSealed:
+		return 0
+	case BootstrapLifecycleAuditDurable:
+		return 1
+	case BootstrapLifecyclePrelockOwner:
+		return 2
+	case BootstrapLifecycleControlVerified:
+		return 3
+	case BootstrapLifecycleNormalLockAdopted:
+		return 4
+	case BootstrapLifecycleRetentionLocked:
+		return 5
+	case BootstrapLifecycleFoundationLocked:
+		return 6
+	case BootstrapLifecycleExecuting:
+		return 7
+	case BootstrapLifecycleDrainingOrTerminal:
+		return 8
+	default:
+		return -1
+	}
+}
+
+func (state BootstrapLifecycleState) Next(next BootstrapLifecycleState) bool {
+	return state.order() >= 0 && next.order() == state.order()+1
+}
+
 // JournalEntryKind distinguishes lifecycle transitions from step outcomes.
 type JournalEntryKind string
 
@@ -28,11 +75,13 @@ const (
 	JournalEntryTransition          JournalEntryKind = "transition"
 	JournalEntryStep                JournalEntryKind = "step"
 	JournalEntryCancellationRequest JournalEntryKind = "cancellation-request"
+	JournalEntryBootstrapLifecycle  JournalEntryKind = "bootstrap-lifecycle"
 )
 
 // Valid reports whether kind is part of the closed journal schema.
 func (kind JournalEntryKind) Valid() bool {
-	return kind == JournalEntryTransition || kind == JournalEntryStep || kind == JournalEntryCancellationRequest
+	return kind == JournalEntryTransition || kind == JournalEntryStep ||
+		kind == JournalEntryCancellationRequest || kind == JournalEntryBootstrapLifecycle
 }
 
 // MarshalText implements encoding.TextMarshaler.
@@ -99,17 +148,18 @@ func (outcome *StepOutcome) UnmarshalText(text []byte) error {
 
 // JournalEntry is one immutable boundary record in an operation stream.
 type JournalEntry struct {
-	Schema         string                      `json:"schema"`
-	OperationID    string                      `json:"operationId"`
-	PlanID         string                      `json:"planId"`
-	ContractHash   string                      `json:"contractHash"`
-	Sequence       uint64                      `json:"sequence"`
-	Kind           JournalEntryKind            `json:"kind"`
-	RecordedAt     time.Time                   `json:"recordedAt"`
-	OperationState OperationState              `json:"operationState"`
-	Step           *JournalStep                `json:"step,omitempty"`
-	Pause          *JournalPause               `json:"pause,omitempty"`
-	Cancellation   *JournalCancellationRequest `json:"cancellation,omitempty"`
+	Schema             string                      `json:"schema"`
+	OperationID        string                      `json:"operationId"`
+	PlanID             string                      `json:"planId"`
+	ContractHash       string                      `json:"contractHash"`
+	Sequence           uint64                      `json:"sequence"`
+	Kind               JournalEntryKind            `json:"kind"`
+	RecordedAt         time.Time                   `json:"recordedAt"`
+	OperationState     OperationState              `json:"operationState"`
+	BootstrapLifecycle *BootstrapLifecycleState    `json:"bootstrapLifecycle,omitempty"`
+	Step               *JournalStep                `json:"step,omitempty"`
+	Pause              *JournalPause               `json:"pause,omitempty"`
+	Cancellation       *JournalCancellationRequest `json:"cancellation,omitempty"`
 }
 
 // JournalCancellationRequest is the durable proof that an unsafe-boundary

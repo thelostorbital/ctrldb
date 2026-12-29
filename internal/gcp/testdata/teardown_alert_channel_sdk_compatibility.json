@@ -1,0 +1,6470 @@
+[
+  {
+    "path": [],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": null
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 2
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 3
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 99
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 2147483648
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "fixture"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "FUTURE"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "3"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "003"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 3.0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": 3.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": []
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": [
+        "fixture"
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {}
+    },
+    "output": {
+      "creationRecord": {},
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": [
+        {}
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "caf\u00e9/\u96ea/\ud83d\ude00"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "<>&"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "creationRecord"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": "\u0000\u0007\u000b\u001f\u007f"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": null
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": false
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": true
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 2
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 3
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": -1
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 99
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 2147483648
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 9007199254740993
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": ""
+    },
+    "output": {
+      "description": "",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "fixture"
+    },
+    "output": {
+      "description": "fixture",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "FUTURE"
+    },
+    "output": {
+      "description": "FUTURE",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "3"
+    },
+    "output": {
+      "description": "3",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "003"
+    },
+    "output": {
+      "description": "003",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 3.0
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": 3.5
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": []
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": [
+        null
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": [
+        "fixture"
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": {}
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": [
+        {}
+      ]
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "caf\u00e9/\u96ea/\ud83d\ude00"
+    },
+    "output": {
+      "description": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "<>&"
+    },
+    "output": {
+      "description": "<>&",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "description"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "description": "\u0000\u0007\u000b\u001f\u007f"
+    },
+    "output": {
+      "description": "\u0000\u0007\u000b\u001f\u007f",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": null,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": false,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": true,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 0,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 1,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 2,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 3,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": -1,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 99,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 2147483648,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 9007199254740993,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "fixture",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "fixture",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "FUTURE",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "FUTURE",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "3",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "3",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "003",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "003",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 3.0,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": 3.5,
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": [],
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": [
+        null
+      ],
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": [
+        "fixture"
+      ],
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": {},
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": [
+        {}
+      ],
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "<>&",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "<>&",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "displayName"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "\u0000\u0007\u000b\u001f\u007f",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "\u0000\u0007\u000b\u001f\u007f",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": null,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": true,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": true,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 0,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 1,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 2,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 3,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": -1,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 99,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 2147483648,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 9007199254740993,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "fixture",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "FUTURE",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "3",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "003",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 3.0,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": 3.5,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": [],
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": [
+        null
+      ],
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": [
+        "fixture"
+      ],
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": {},
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": [
+        {}
+      ],
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "<>&",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "enabled"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": "\u0000\u0007\u000b\u001f\u007f",
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": null
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 2
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 3
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 99
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 2147483648
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "fixture"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "FUTURE"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "3"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "003"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 3.0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": 3.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": []
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": [
+        "fixture"
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {}
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {},
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": [
+        {}
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "caf\u00e9/\u96ea/\ud83d\ude00"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "<>&"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": "\u0000\u0007\u000b\u001f\u007f"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": null
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 2
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 3
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 99
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 2147483648
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "fixture"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "FUTURE"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "3"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "003"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 3.0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": 3.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": []
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": [
+        "fixture"
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": {}
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "mutationRecords": [
+        {}
+      ],
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": [
+        {}
+      ]
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "mutationRecords": [
+        {}
+      ],
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "caf\u00e9/\u96ea/\ud83d\ude00"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "<>&"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": "\u0000\u0007\u000b\u001f\u007f"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": [
+        {},
+        {}
+      ]
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "mutationRecords": [
+        {},
+        {}
+      ],
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": [
+        {},
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "mutationRecords"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": {
+        "name": "fixture"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "mutationRecords": [
+        {
+          "name": "fixture"
+        }
+      ],
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": null,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": false,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": true,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 0,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 1,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 2,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 3,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": -1,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 99,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 2147483648,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 9007199254740993,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "fixture",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "fixture",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "FUTURE",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "FUTURE",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "3",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "3",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "003",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "003",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 3.0,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": 3.5,
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": [],
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": [
+        null
+      ],
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": [
+        "fixture"
+      ],
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": {},
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": [
+        {}
+      ],
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "<>&",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "<>&",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "name"
+    ],
+    "input": {
+      "name": "\u0000\u0007\u000b\u001f\u007f",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "\u0000\u0007\u000b\u001f\u007f",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": null,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": false,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": true,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 0,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 1,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 2,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 3,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": -1,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 99,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 2147483648,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 9007199254740993,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "fixture",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "fixture",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "FUTURE",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "FUTURE",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "3",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "3",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "003",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "003",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 3.0,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": 3.5,
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": [],
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": [
+        null
+      ],
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": [
+        "fixture"
+      ],
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": {},
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": [
+        {}
+      ],
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "caf\u00e9/\u96ea/\ud83d\ude00",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "<>&",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "<>&",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "type"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "\u0000\u0007\u000b\u001f\u007f",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "\u0000\u0007\u000b\u001f\u007f",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": null
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": false
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": true
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 2
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 3
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": -1
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 99
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 2147483648
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 9007199254740993
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": ""
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "fixture"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "FUTURE"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "3"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "003"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 3.0
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": 3.5
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": []
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": [
+        null
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": [
+        "fixture"
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {}
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {},
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": [
+        {}
+      ]
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "caf\u00e9/\u96ea/\ud83d\ude00"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "<>&"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": "\u0000\u0007\u000b\u001f\u007f"
+    },
+    "rejected": "AttributeError"
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": null
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": null
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": false
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": true
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "UNVERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 0
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 1
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "UNVERIFIED"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 2
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 3
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": 3
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": -1
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": -1
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 99
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": 99
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 2147483648
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": 2147483648
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 9007199254740993
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": 9007199254740993
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": ""
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "fixture"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "fixture"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "FUTURE"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "FUTURE"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "3"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "3"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "003"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "003"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 3.0
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": 3.0
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": 3.5
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": 3.5
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": []
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": []
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": [
+        null
+      ]
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": [
+        null
+      ]
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": [
+        "fixture"
+      ]
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": [
+        "fixture"
+      ]
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": {}
+    },
+    "rejected": "InvalidDataError"
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": [
+        {}
+      ]
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": [
+        {}
+      ]
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "caf\u00e9/\u96ea/\ud83d\ude00"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "caf\u00e9/\u96ea/\ud83d\ude00"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "<>&"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "<>&"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "\u0000\u0007\u000b\u001f\u007f"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "\u0000\u0007\u000b\u001f\u007f"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFICATION_STATUS_UNSPECIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFICATION_STATUS_UNSPECIFIED"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "UNVERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "UNVERIFIED"
+    }
+  },
+  {
+    "path": [
+      "verificationStatus"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED"
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": null
+      }
+    },
+    "output": {
+      "creationRecord": {},
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": false
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": true
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 2
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 3
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": -1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 99
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 2147483648
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 9007199254740993
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": ""
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": ""
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "fixture"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "fixture"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "FUTURE"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "FUTURE"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "3"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "3"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "003"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "003"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 3.0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": 3.5
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": []
+      }
+    },
+    "output": {
+      "creationRecord": {},
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": [
+          null
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": [
+          "fixture"
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": {}
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": [
+          {}
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "caf\u00e9/\u96ea/\ud83d\ude00"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "caf\u00e9/\u96ea/\ud83d\ude00"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "<>&"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "<>&"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutateTime"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutateTime": "\u0000\u0007\u000b\u001f\u007f"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutateTime": "\u0000\u0007\u000b\u001f\u007f"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": null
+      }
+    },
+    "output": {
+      "creationRecord": {},
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": false
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": true
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 2
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 3
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": -1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 99
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 2147483648
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 9007199254740993
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": ""
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": ""
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "fixture"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "fixture"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "FUTURE"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "FUTURE"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "3"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "3"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "003"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "003"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 3.0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": 3.5
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": []
+      }
+    },
+    "output": {
+      "creationRecord": {},
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": [
+          null
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": [
+          "fixture"
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": {}
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": [
+          {}
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "caf\u00e9/\u96ea/\ud83d\ude00"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "caf\u00e9/\u96ea/\ud83d\ude00"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "<>&"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "<>&"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "creationRecord",
+      "mutatedBy"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "creationRecord": {
+        "mutatedBy": "\u0000\u0007\u000b\u001f\u007f"
+      }
+    },
+    "output": {
+      "creationRecord": {
+        "mutatedBy": "\u0000\u0007\u000b\u001f\u007f"
+      },
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": null
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": null
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": false
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": true
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 2
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 3
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": -1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 99
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 2147483648
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 9007199254740993
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": ""
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": ""
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "fixture"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "fixture"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "FUTURE"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "FUTURE"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "3"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "3"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "003"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "003"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 3.0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": 3.5
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": []
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": [
+          null
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": [
+          "fixture"
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": {}
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": [
+          {}
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "caf\u00e9/\u96ea/\ud83d\ude00"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "caf\u00e9/\u96ea/\ud83d\ude00"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "<>&"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "<>&"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "fixture": "\u0000\u0007\u000b\u001f\u007f"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "fixture": "\u0000\u0007\u000b\u001f\u007f"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {}
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {},
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "labels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "labels": {
+        "first": "a",
+        "second": "b"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "first": "a",
+        "second": "b"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": null
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": null
+      },
+      "verificationStatus": "VERIFIED"
+    },
+    "strictReject": true
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": false
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": true
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 2
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 3
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": -1
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 99
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 2147483648
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 9007199254740993
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": ""
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": ""
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "fixture"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "fixture"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "FUTURE"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "FUTURE"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "3"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "3"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "003"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "003"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 3.0
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": 3.5
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": []
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": [
+          null
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": [
+          "fixture"
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": {}
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": [
+          {}
+        ]
+      }
+    },
+    "rejected": "ValidationError"
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "caf\u00e9/\u96ea/\ud83d\ude00"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "caf\u00e9/\u96ea/\ud83d\ude00"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "<>&"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "<>&"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "fixture": "\u0000\u0007\u000b\u001f\u007f"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "fixture": "\u0000\u0007\u000b\u001f\u007f"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {}
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {},
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [
+      "userLabels"
+    ],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "userLabels": {
+        "first": "a",
+        "second": "b"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "userLabels": {
+        "first": "a",
+        "second": "b"
+      },
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "future": {
+        "integer": 9007199254740993
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "future": {
+        "integer": 9007199254740993
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  },
+  {
+    "path": [],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "UNVERIFIED",
+      "labels": {
+        "email_address": "recipient@example.com"
+      }
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "labels": {
+        "email_address": "recipient@example.com"
+      },
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "UNVERIFIED"
+    }
+  },
+  {
+    "path": [],
+    "input": {
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "verificationStatus": "VERIFIED",
+      "mutationRecords": [
+        {
+          "mutateTime": "2026-10-07T01:00:00Z",
+          "mutatedBy": "operator@example.com"
+        }
+      ]
+    },
+    "output": {
+      "displayName": "Fictional channel",
+      "enabled": false,
+      "mutationRecords": [
+        {
+          "mutateTime": "2026-10-07T01:00:00Z",
+          "mutatedBy": "operator@example.com"
+        }
+      ],
+      "name": "projects/example-project/notificationChannels/12345",
+      "type": "email",
+      "verificationStatus": "VERIFIED"
+    }
+  }
+]

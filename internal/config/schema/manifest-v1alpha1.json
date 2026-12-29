@@ -111,8 +111,19 @@
         "zone": { "$ref": "#/$defs/zone" },
         "network": { "$ref": "#/$defs/gcpName" },
         "subnet": { "$ref": "#/$defs/gcpName" },
+        "networkProvisioning": { "$ref": "#/$defs/networkProvisioning" },
         "identity": { "$ref": "#/$defs/gcpIdentity" },
         "sharedVpc": { "$ref": "#/$defs/sharedVpc" }
+      }
+    },
+    "networkProvisioning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cidr", "router", "nat"],
+      "properties": {
+        "cidr": { "$ref": "#/$defs/cidr" },
+        "router": { "$ref": "#/$defs/gcpName" },
+        "nat": { "$ref": "#/$defs/gcpName" }
       }
     },
     "gcpIdentity": {
@@ -240,6 +251,20 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "secretPrefix": { "$ref": "#/$defs/nonEmptyString" },
+        "trustedProjectReaders": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "member"],
+            "properties": {
+              "role": { "enum": ["roles/owner", "roles/secretmanager.secretAccessor"] },
+              "member": { "type": "string", "minLength": 1, "maxLength": 270 }
+            }
+          }
+        },
         "replicationRegions": {
           "type": "array",
           "minItems": 1,
@@ -900,7 +925,14 @@
         "criticalOverride": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,62}$" }
+          "items": {
+            "type": "string",
+            "enum": [
+              "vm_heartbeat", "cpu_pressure", "memory_pressure", "filesystem_full", "mongodb_primary",
+              "pbm_agent", "pitr_stopped", "backup_stale", "pitr_lag", "backup_failed", "backup_missed",
+              "health_probe_failed", "tls_expiring_60", "tls_expiring_30", "tls_expiring_14"
+            ]
+          }
         }
       }
     },
@@ -1145,12 +1177,16 @@
     "reconciler": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "schedulerJob", "runJob", "serviceAccount", "imageDigest"],
+      "required": ["enabled", "schedulerJob", "runJob", "serviceAccount", "imageRepository", "imageDigest"],
       "properties": {
         "enabled": { "type": "boolean" },
         "schedulerJob": { "$ref": "#/$defs/gcpName" },
         "runJob": { "$ref": "#/$defs/gcpName" },
         "serviceAccount": { "$ref": "#/$defs/serviceAccount" },
+        "imageRepository": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+-docker\\.pkg\\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?$"
+        },
         "imageDigest": { "$ref": "#/$defs/digest" }
       }
     },
@@ -1162,7 +1198,7 @@
         "network", "ciPrincipal", "caps", "monitoringTests"
       ],
       "properties": {
-        "namePrefix": { "const": "ctrldb-test-" },
+        "namePrefix": { "type": "string", "pattern": "^ctrldb-test-(?:[0-9a-f]{8,16}-)?$" },
         "labels": {
           "type": "object",
           "additionalProperties": false,
@@ -1180,10 +1216,10 @@
           "additionalProperties": false,
           "required": ["vpc", "subnet", "cidr", "nat"],
           "properties": {
-            "vpc": { "const": "ctrldb-test-vpc" },
+            "vpc": { "type": "string", "pattern": "^ctrldb-test-(?:[0-9a-f]{8,16}-)?vpc$" },
             "subnet": { "type": "string", "pattern": "^ctrldb-test-[a-z0-9-]+$" },
             "cidr": { "$ref": "#/$defs/cidr" },
-            "nat": { "const": "ctrldb-test-nat" }
+            "nat": { "type": "string", "pattern": "^ctrldb-test-(?:[0-9a-f]{8,16}-)?nat$" }
           }
         },
         "ciPrincipal": { "$ref": "#/$defs/nonEmptyString" },

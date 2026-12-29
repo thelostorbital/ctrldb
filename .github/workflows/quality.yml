@@ -21,7 +21,7 @@ jobs:
   quality:
     name: Test and analyze
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Check out repository
@@ -35,6 +35,21 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Set up Node for host-script tests
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Test fixed host scripts
+        run: node --test tests/hostcatalog/*.test.mjs
+
+      - name: Test release source-archive boundary
+        run: python3 -B scripts/package_release_test.py
+
+      - name: Test release signing assembly
+        run: python3 -B scripts/finalize_release_test.py
 
       - name: Install Qlty
         uses: qltysh/qlty-action/install@08a0a862c159eae9b9003081da6663d96efef637 # v2.3.0
@@ -54,10 +69,8 @@ jobs:
       - name: Enforce type-aware architecture boundaries
         run: go run ./internal/archcheck
 
-      - name: Run tests
-        run: |
-          go test ./...
-          go test -race ./...
+      - name: Enforce dependency exclusions
+        run: bash scripts/check-go-dependencies.sh
 
       - name: Run quality and security checks
         run: qlty check --all --no-fix --level=low --fail-level=low
@@ -81,3 +94,184 @@ jobs:
         env:
           QLTY_UPSTREAM: origin/${{ github.base_ref }}
         run: qlty smells --upstream "$QLTY_UPSTREAM" --no-snippets
+
+  # internal/gcp exceeds one runner's time budget in a single package run, so
+  # tests and race tests run in shards that mirror cloud-test/plans. The
+  # non-gcp shards take every other package from `go list`, so none is missed.
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcp-a, packages: gcp, run: '^TestA'}
+          - {name: gcp-b, packages: gcp, run: '^TestB'}
+          - {name: gcp-cf, packages: gcp, run: '^Test[C-F]'}
+          - {name: gcp-g, packages: gcp, run: '^TestG'}
+          - {name: gcp-hn, packages: gcp, run: '^Test[H-N]'}
+          - {name: gcp-o, packages: gcp, run: '^TestO'}
+          - {name: gcp-pz, packages: gcp, run: '^Test[P-Z]'}
+          - {name: non-gcp, packages: non-gcp, run: ''}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run test shard
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          SHARD_RUN: ${{ matrix.run }}
+        run: bash scripts/ci-test-shard.sh -timeout=100m
+
+  race:
+    name: Race tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcp-a1, packages: gcp, run: '^TestApprovedStorageFactory'}
+          - {name: gcp-a2, packages: gcp, run: '^TestApplyApprovedDeployment(ProtectionDisconnect|Completes)ThroughSDK$'}
+          - {name: gcp-a3, packages: gcp, run: '^TestApprovedHost'}
+          - {name: gcp-a4, packages: gcp, run: '^TestApplyApprovedDeployment(ActivatedMonitoringRefusal|EscrowDisconnect|EscrowReadbackRefusal|HostDisconnect|InitializedDisconnect)ThroughSDK$'}
+          - {name: gcp-a5, packages: gcp, run: '^(TestActiveBackupDeny|TestAddressInsertRej|TestAddressPermissio|TestAddressReadbackR|TestAddressSubmissio|TestAlertPoliciesChe|TestApplicationFirew|TestApplicationHisto|TestApplicationRotat|TestApplicationSecre|TestApplyIdentitiesC|TestApplyIdentitiesD|TestApplyIdentitiesF|TestApplyIdentitiesR|TestApplyIdentitiesS|TestApplyIdentitiesU|TestApprovedBackupSt|TestApprovedEscrowUn|TestApprovedInstance|TestApprovedPolicySe|TestApprovedPricingC|TestApprovedStorageG|TestAuditBucketInser|TestAuditBucketProvi|TestAuditBucketReadb|TestAuditBucketSubmi|TestAuditCreationCus|TestAuditCreationPre|TestAuditCustodyHist|TestAuditOwnerAccess|TestAuditOwnerProvid|TestAuditRetentionRe)'}
+          - {name: gcp-b, packages: gcp, run: '^TestB'}
+          - {name: gcp-c, packages: gcp, run: '^TestC'}
+          - {name: gcp-d1, packages: gcp, run: '^TestDi'}
+          - {name: gcp-d2, packages: gcp, run: '^TestD[^i]'}
+          - {name: gcp-ef, packages: gcp, run: '^Test[E-F]'}
+          - {name: gcp-g, packages: gcp, run: '^TestG'}
+          - {name: gcp-hn, packages: gcp, run: '^Test[H-N]'}
+          - {name: gcp-o1, packages: gcp, run: '^TestOriginal(A|VMM)'}
+          - {name: gcp-o2, packages: gcp, run: '^TestO([^r]|riginal([^AV]|V[^M]|VM[^M]))'}
+          - {name: gcp-pz, packages: gcp, run: '^Test[P-Z]'}
+          - {name: non-gcp-1, packages: non-gcp-1, run: ''}
+          - {name: non-gcp-2, packages: non-gcp-2, run: ''}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run race shard
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          SHARD_RUN: ${{ matrix.run }}
+        run: bash scripts/ci-test-shard.sh -race -p=1 -parallel=8 -timeout=170m
+
+  macos:
+    # The CLI ships for darwin/amd64 and darwin/arm64; Linux-only VM packages
+    # build their non-Linux stubs here. The same shards as the Linux tests:
+    # one unsharded run exceeded the job limit without reporting which
+    # internal/gcp test was still running (87c1d22, 4 Dec 2026). A shard's
+    # go test timeout fires inside its job limit and prints every goroutine.
+    name: macOS tests (${{ matrix.name }})
+    runs-on: macos-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # Free-plan macOS concurrency is small; jobs beyond it waited for a
+      # runner and were cancelled without starting (db96320, 4 Dec 2026).
+      max-parallel: 4
+      matrix:
+        include:
+          - {name: gcp-a, packages: gcp, run: '^TestA'}
+          - {name: gcp-b, packages: gcp, run: '^TestB'}
+          - {name: gcp-cf, packages: gcp, run: '^Test[C-F]'}
+          - {name: gcp-g, packages: gcp, run: '^TestG'}
+          - {name: gcp-hn, packages: gcp, run: '^Test[H-N]'}
+          - {name: gcp-o, packages: gcp, run: '^TestO'}
+          - {name: gcp-pz, packages: gcp, run: '^Test[P-Z]'}
+          - {name: non-gcp, packages: non-gcp, run: ''}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run test shard on macOS
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          SHARD_RUN: ${{ matrix.run }}
+        run: bash scripts/ci-test-shard.sh -timeout=100m
+
+  cloud-sdk-compatibility:
+    # gcloud runs only for the IAP tunnel; API calls use official Go clients.
+    # Each supported version must pass the tunnel's local runtime discovery.
+    name: Cloud SDK ${{ matrix.sdk-version }} tunnel runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        # Archive digests observed from Google's download channel on 2 Dec 2026
+        # (cloud harness quality run cb451249). The repository allows only
+        # GitHub-owned actions, so the SDK is fetched and verified directly.
+        include:
+          - sdk-version: '560.0.0'
+            sdk-sha256: '07510f2984f95cf96b7b3a0dd854a6513d028c1b6ad658e6195b8e18dd2045a3'
+          - sdk-version: '565.0.0'
+            sdk-sha256: '733e3640b5892baecd997474cb1b2cfe80204b6584c64166c3d78bae3f1108c3'
+          - sdk-version: '586.0.0'
+            sdk-sha256: '6c774c76793eedd501150b59da653610fbe3eaac169e822965b722de75a2f001'
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install supported Cloud SDK
+        shell: bash
+        env:
+          SDK_VERSION: ${{ matrix.sdk-version }}
+          SDK_SHA256: ${{ matrix.sdk-sha256 }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/google-cloud-cli.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-${SDK_VERSION}-linux-x86_64.tar.gz"
+          echo "${SDK_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/google-cloud-sdk/bin" >> "$GITHUB_PATH"
+
+      - name: Verify the tunnel accepts the installed SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_path="$(command -v gcloud)"
+          # The test skips without CTRLDB_VERIFY_SDK_PATH; a skip must fail this step.
+          CTRLDB_VERIFY_SDK_PATH="$sdk_path" go test -count=1 -v -run '^TestSDKRuntimeInstalled$' ./internal/gcp | tee sdk-runtime.log
+          grep -q '^--- PASS: TestSDKRuntimeInstalled ' sdk-runtime.log

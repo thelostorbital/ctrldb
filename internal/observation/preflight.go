@@ -19,10 +19,30 @@ import (
 )
 
 const (
-	SupportedGcloudVersion   = "560.0.0"
-	GcloudCompletenessPolicy = "gcloud-auto-pagination/unlimited"
-	MaxEvidenceLifetime      = 5 * time.Minute
+	SupportedGcloudVersion = "560.0.0"
+	// MaxEvidenceLifetime bounds resource and permission evidence (owner
+	// decision D7, 3 Dec 2026: ten minutes, so a live resource stage fits its
+	// checks at measured provider latency).
+	MaxEvidenceLifetime = 10 * time.Minute
+	// MaxPricingEvidenceLifetime bounds published-price quotes and the
+	// quantities derived for them (owner decision 2026-10-07). Resource and
+	// permission evidence keeps MaxEvidenceLifetime.
+	MaxPricingEvidenceLifetime = 60 * time.Minute
 )
+
+// SupportedGcloudVersion is the original verified baseline of the Google Cloud
+// CLI that runs the IAP tunnel. Later releases are admitted individually after
+// the tunnel command is checked. An unrecognized release must fail closed
+// rather than inherit compatibility. Provider evidence records no CLI version:
+// every API read uses official Go clients.
+func IsSupportedGcloudVersion(version string) bool {
+	switch version {
+	case SupportedGcloudVersion, "565.0.0", "586.0.0":
+		return true
+	default:
+		return false
+	}
+}
 
 var (
 	ErrInvalidObservation = errors.New("invalid provider observation")
@@ -113,8 +133,7 @@ var requiredSchemas = []string{
 	"gcloud-560/run-jobs-v1",
 	"gcloud-560/scheduler-jobs-v1",
 	"gcloud-560/secrets-v1",
-	"gcloud-560/storage-buckets-v1",
-	"gcloud-560/version-v1",
+	"gcloud-560/storage-buckets-v2",
 }
 
 // RequiredSchemas returns the closed M1-03 source catalogue. Its completeness,
@@ -183,43 +202,39 @@ type Protocol struct {
 }
 
 type Seed struct {
-	Account            string
-	Project            string
-	Region             string
-	Zone               string
-	GcloudVersion      string
-	CompletenessPolicy string
-	ObservedAt         time.Time
-	ValidUntil         time.Time
-	Schemas            []string
-	Regions            []Region
-	Zones              []Zone
-	MachineTypes       []MachineType
-	SubnetRanges       []SubnetRange
-	Resources          []Resource
-	APIs               []APIService
-	Firewalls          []FirewallRule
-	Exhaustive         bool
+	Account      string
+	Project      string
+	Region       string
+	Zone         string
+	ObservedAt   time.Time
+	ValidUntil   time.Time
+	Schemas      []string
+	Regions      []Region
+	Zones        []Zone
+	MachineTypes []MachineType
+	SubnetRanges []SubnetRange
+	Resources    []Resource
+	APIs         []APIService
+	Firewalls    []FirewallRule
+	Exhaustive   bool
 }
 
 type preflightPayload struct {
-	Account            string         `json:"account"`
-	Project            string         `json:"project"`
-	Region             string         `json:"region"`
-	Zone               string         `json:"zone"`
-	GcloudVersion      string         `json:"gcloudVersion"`
-	CompletenessPolicy string         `json:"completenessPolicy"`
-	ObservedAt         time.Time      `json:"observedAt"`
-	ValidUntil         time.Time      `json:"validUntil"`
-	Schemas            []string       `json:"schemas"`
-	Regions            []Region       `json:"regions"`
-	Zones              []Zone         `json:"zones"`
-	MachineTypes       []MachineType  `json:"machineTypes"`
-	SubnetRanges       []SubnetRange  `json:"subnetRanges"`
-	Resources          []Resource     `json:"resources"`
-	APIs               []APIService   `json:"apis"`
-	Firewalls          []FirewallRule `json:"firewalls"`
-	Exhaustive         bool           `json:"exhaustive"`
+	Account      string         `json:"account"`
+	Project      string         `json:"project"`
+	Region       string         `json:"region"`
+	Zone         string         `json:"zone"`
+	ObservedAt   time.Time      `json:"observedAt"`
+	ValidUntil   time.Time      `json:"validUntil"`
+	Schemas      []string       `json:"schemas"`
+	Regions      []Region       `json:"regions"`
+	Zones        []Zone         `json:"zones"`
+	MachineTypes []MachineType  `json:"machineTypes"`
+	SubnetRanges []SubnetRange  `json:"subnetRanges"`
+	Resources    []Resource     `json:"resources"`
+	APIs         []APIService   `json:"apis"`
+	Firewalls    []FirewallRule `json:"firewalls"`
+	Exhaustive   bool           `json:"exhaustive"`
 }
 
 // HarnessPreflight is immutable, exhaustive evidence for WF-TEST-01 planning.
@@ -231,7 +246,6 @@ type HarnessPreflight struct {
 func NewHarnessPreflight(seed Seed) (HarnessPreflight, error) {
 	payload := preflightPayload{
 		Account: seed.Account, Project: seed.Project, Region: seed.Region, Zone: seed.Zone,
-		GcloudVersion: seed.GcloudVersion, CompletenessPolicy: seed.CompletenessPolicy,
 		ObservedAt: seed.ObservedAt, ValidUntil: seed.ValidUntil,
 		Schemas: append([]string(nil), seed.Schemas...), Regions: append([]Region(nil), seed.Regions...),
 		Zones: append([]Zone(nil), seed.Zones...), MachineTypes: append([]MachineType(nil), seed.MachineTypes...),
@@ -254,16 +268,14 @@ func NewHarnessPreflight(seed Seed) (HarnessPreflight, error) {
 	return HarnessPreflight{payload: payload, revision: hex.EncodeToString(digest[:])}, nil
 }
 
-func (value HarnessPreflight) Account() string            { return value.payload.Account }
-func (value HarnessPreflight) Project() string            { return value.payload.Project }
-func (value HarnessPreflight) Region() string             { return value.payload.Region }
-func (value HarnessPreflight) Zone() string               { return value.payload.Zone }
-func (value HarnessPreflight) GcloudVersion() string      { return value.payload.GcloudVersion }
-func (value HarnessPreflight) CompletenessPolicy() string { return value.payload.CompletenessPolicy }
-func (value HarnessPreflight) ObservedAt() time.Time      { return value.payload.ObservedAt }
-func (value HarnessPreflight) ValidUntil() time.Time      { return value.payload.ValidUntil }
-func (value HarnessPreflight) Exhaustive() bool           { return value.payload.Exhaustive }
-func (value HarnessPreflight) Revision() string           { return value.revision }
+func (value HarnessPreflight) Account() string       { return value.payload.Account }
+func (value HarnessPreflight) Project() string       { return value.payload.Project }
+func (value HarnessPreflight) Region() string        { return value.payload.Region }
+func (value HarnessPreflight) Zone() string          { return value.payload.Zone }
+func (value HarnessPreflight) ObservedAt() time.Time { return value.payload.ObservedAt }
+func (value HarnessPreflight) ValidUntil() time.Time { return value.payload.ValidUntil }
+func (value HarnessPreflight) Exhaustive() bool      { return value.payload.Exhaustive }
+func (value HarnessPreflight) Revision() string      { return value.revision }
 func (value HarnessPreflight) Schemas() []string {
 	return append([]string(nil), value.payload.Schemas...)
 }
@@ -395,6 +407,10 @@ func (value HarnessPreflight) PublicMongoDBIngressAt(now time.Time) ([]string, e
 }
 
 func validatePayload(value preflightPayload) error {
+	return validatePayloadSchemas(value, requiredSchemas)
+}
+
+func validatePayloadSchemas(value preflightPayload, catalogue []string) error {
 	if !value.Exhaustive {
 		return observationError("exhaustive", "must be true for absence proof")
 	}
@@ -403,19 +419,13 @@ func validatePayload(value preflightPayload) error {
 		!strings.HasPrefix(value.Zone, value.Region+"-") {
 		return observationError("context", "must contain one explicit matching account, project, region, and zone")
 	}
-	if value.GcloudVersion != SupportedGcloudVersion {
-		return observationError("gcloudVersion", "is unsupported")
-	}
-	if value.CompletenessPolicy != GcloudCompletenessPolicy {
-		return observationError("completenessPolicy", "is unsupported")
-	}
 	if err := validateWindow(value.ObservedAt, value.ValidUntil); err != nil {
 		return err
 	}
-	if hasDuplicateOrBlank(value.Schemas) || len(value.Schemas) != len(requiredSchemas) {
+	if hasDuplicateOrBlank(value.Schemas) || len(value.Schemas) != len(catalogue) {
 		return observationError("schemas", "must be the complete unique source catalogue")
 	}
-	for index, expected := range requiredSchemas {
+	for index, expected := range catalogue {
 		if value.Schemas[index] != expected {
 			return observationError("schemas", "does not match the closed source catalogue")
 		}
@@ -487,6 +497,11 @@ func validatePayload(value preflightPayload) error {
 			if !immutableIDPattern.MatchString(resource.ImmutableID) {
 				return observationError("resources."+string(resource.Kind), "contains an invalid immutable identity")
 			}
+		} else if resource.Kind == ResourceBucket {
+			generation, err := strconv.ParseInt(resource.ImmutableID, 10, 64)
+			if err != nil || generation <= 0 || strconv.FormatInt(generation, 10) != resource.ImmutableID {
+				return observationError("resources.bucket", "contains an invalid bucket generation")
+			}
 		} else if resource.ImmutableID != "" {
 			return observationError("resources."+string(resource.Kind), "contains an unexpected immutable identity")
 		}
@@ -517,7 +532,6 @@ func validatePayload(value preflightPayload) error {
 			return observationError("firewalls", "contains a duplicate identity")
 		}
 		seenFirewalls[firewall.ProviderID] = struct{}{}
-		seenProtocols := make(map[string]struct{}, len(firewall.Allowed))
 		for _, source := range firewall.SourceRanges {
 			prefix, err := netip.ParsePrefix(source)
 			if err != nil || prefix != prefix.Masked() {
@@ -528,10 +542,6 @@ func validatePayload(value preflightPayload) error {
 			if !validIPProtocol(allowed.Name) {
 				return observationError("firewalls", "contains an unsupported protocol")
 			}
-			if _, duplicate := seenProtocols[allowed.Name]; duplicate {
-				return observationError("firewalls", "contains a duplicate protocol")
-			}
-			seenProtocols[allowed.Name] = struct{}{}
 			for _, port := range allowed.Ports {
 				if !validPortExpression(port) {
 					return observationError("firewalls", "contains an invalid port expression")
@@ -831,7 +841,13 @@ func canonicalize(value *preflightPayload) {
 			sort.Strings(value.Firewalls[index].Allowed[protocol].Ports)
 		}
 		sort.Slice(value.Firewalls[index].Allowed, func(i, j int) bool {
-			return value.Firewalls[index].Allowed[i].Name < value.Firewalls[index].Allowed[j].Name
+			left, right := value.Firewalls[index].Allowed[i], value.Firewalls[index].Allowed[j]
+			if left.Name == right.Name {
+				// Compute can return multiple entries for one protocol. Preserve
+				// every entry, including all-port entries, in deterministic order.
+				return strings.Join(left.Ports, "\x00") < strings.Join(right.Ports, "\x00")
+			}
+			return left.Name < right.Name
 		})
 	}
 	sort.Slice(value.Firewalls, func(i, j int) bool { return value.Firewalls[i].ProviderID < value.Firewalls[j].ProviderID })

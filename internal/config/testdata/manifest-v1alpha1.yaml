@@ -161,7 +161,7 @@ spec:
       regions: [us-east1]
       drBucket: example-project-ctrldb-dr
       transferServiceAccount: ctrldb-transfer@example-project.iam.gserviceaccount.com
-      schedule: 15m
+      schedule: 1h
       drVersioning:
         enabled: true
         noncurrentRetentionDays: 30
@@ -259,7 +259,7 @@ spec:
     channels:
       email: [alerts@example.com]
       mobileApp: google-cloud
-    criticalOverride: [mongodb_down, backup_stale]
+    criticalOverride: [pitr_lag, backup_stale]
   automations:
     AUTO-01: {mode: enforce}
     AUTO-02: {mode: enforce}
@@ -338,6 +338,7 @@ spec:
     schedulerJob: ctrldb-reconcile
     runJob: ctrldb-reconcile
     serviceAccount: ctrldb-reconciler@example-project.iam.gserviceaccount.com
+    imageRepository: us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe
     imageDigest: sha256:2222222222222222222222222222222222222222222222222222222222222222
   migration:
     method: full-copy

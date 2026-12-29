@@ -7,6 +7,10 @@ coverage.out
 *.prof
 *.test
 
+# Python interpreter output
+__pycache__/
+*.py[cod]
+
 # Local CtrlDB state
 .ctrldb/
 
@@ -18,6 +22,8 @@ coverage.out
 *.p12
 *.pfx
 *.pem
+# The release public key is published on purpose; private keys never live here.
+!release/ctrldb-release-public.pem
 *credentials*.json
 *service-account*.json
 

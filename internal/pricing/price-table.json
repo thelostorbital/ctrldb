@@ -1,0 +1,180 @@
+{
+  "schema": "ctrldb.ctrlboard.dev/price-table/v1",
+  "tableDate": "2026-09-09",
+  "currency": "USD",
+  "sources": [
+    {
+      "id": "general-purpose-pricing-us-central1",
+      "url": "https://cloud.google.com/products/compute/pricing/general-purpose",
+      "retrievedAt": "2026-09-09",
+      "selection": "E2 machine types table, region Iowa (us-central1), hourly view, column 'Default* (USD)' (on-demand, consumption model 7754-699E-0EBF), as server-rendered by the page"
+    },
+    {
+      "id": "disks-image-pricing-us-central1",
+      "url": "https://cloud.google.com/compute/disks-image-pricing",
+      "retrievedAt": "2026-09-09",
+      "selection": "Persistent Disk table, region Iowa (us-central1), hourly view, 'provisioned space' rows (pd-standard uses the above-free-tier 30 GiB-month-and-above rate), as server-rendered by the page"
+    }
+  ],
+  "machines": [
+    {
+      "region": "us-central1",
+      "name": "e2-highcpu-16",
+      "guestCpus": 16,
+      "memoryMiB": 16384,
+      "hourNanos": 395761920,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highcpu-2",
+      "guestCpus": 2,
+      "memoryMiB": 2048,
+      "hourNanos": 49470240,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highcpu-32",
+      "guestCpus": 32,
+      "memoryMiB": 32768,
+      "hourNanos": 791523840,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highcpu-4",
+      "guestCpus": 4,
+      "memoryMiB": 4096,
+      "hourNanos": 98940480,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highcpu-8",
+      "guestCpus": 8,
+      "memoryMiB": 8192,
+      "hourNanos": 197880960,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highmem-16",
+      "guestCpus": 16,
+      "memoryMiB": 131072,
+      "hourNanos": 723197280,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highmem-2",
+      "guestCpus": 2,
+      "memoryMiB": 16384,
+      "hourNanos": 90399660,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highmem-4",
+      "guestCpus": 4,
+      "memoryMiB": 32768,
+      "hourNanos": 180799320,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-highmem-8",
+      "guestCpus": 8,
+      "memoryMiB": 65536,
+      "hourNanos": 361598640,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-medium",
+      "guestCpus": 2,
+      "memoryMiB": 4096,
+      "hourNanos": 33505710,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-micro",
+      "guestCpus": 2,
+      "memoryMiB": 1024,
+      "hourNanos": 8376428,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-small",
+      "guestCpus": 2,
+      "memoryMiB": 2048,
+      "hourNanos": 16752855,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-standard-16",
+      "guestCpus": 16,
+      "memoryMiB": 65536,
+      "hourNanos": 536091360,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-standard-2",
+      "guestCpus": 2,
+      "memoryMiB": 8192,
+      "hourNanos": 67011420,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-standard-32",
+      "guestCpus": 32,
+      "memoryMiB": 131072,
+      "hourNanos": 1072182720,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-standard-4",
+      "guestCpus": 4,
+      "memoryMiB": 16384,
+      "hourNanos": 134022840,
+      "sourceId": "general-purpose-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "name": "e2-standard-8",
+      "guestCpus": 8,
+      "memoryMiB": 32768,
+      "hourNanos": 268045680,
+      "sourceId": "general-purpose-pricing-us-central1"
+    }
+  ],
+  "disks": [
+    {
+      "region": "us-central1",
+      "type": "pd-balanced",
+      "scope": "zonal",
+      "gibHourNanos": 136986,
+      "sourceId": "disks-image-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "type": "pd-ssd",
+      "scope": "zonal",
+      "gibHourNanos": 232877,
+      "sourceId": "disks-image-pricing-us-central1"
+    },
+    {
+      "region": "us-central1",
+      "type": "pd-standard",
+      "scope": "zonal",
+      "gibHourNanos": 54795,
+      "sourceId": "disks-image-pricing-us-central1"
+    }
+  ]
+}

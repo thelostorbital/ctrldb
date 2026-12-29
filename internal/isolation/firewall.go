@@ -7,7 +7,10 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
 )
 
 const (
@@ -134,6 +137,9 @@ type FirewallObservation struct {
 // later than ExpiresAt. This pure package performs no provider or durable-record
 // I/O.
 type RunLifetimeContract struct {
+	// Network binds the exact configured VPC. An omitted value is the legacy
+	// test VPC only; it never authorizes a namespaced network.
+	Network              ResourceIdentity `json:"network,omitzero"`
 	ProjectID            string
 	RunID                string
 	Plan                 PlanIdentity
@@ -168,6 +174,15 @@ type FirewallValidationContext struct {
 func RunLifetimeContractFingerprint(contract RunLifetimeContract) (string, error) {
 	if !projectIDPattern.MatchString(contract.ProjectID) {
 		return "", guardError(ErrInvalidGuardInput, "runLifetime.projectID", "must identify the explicit configured project")
+	}
+	if contract.Network != (ResourceIdentity{}) {
+		network := contract.Network
+		if err := validateResourceIdentity(network); err != nil {
+			return "", guardError(ErrInvalidGuardInput, "runLifetime.network", "must be a canonical network identity")
+		}
+		if network.Service != ComputeServiceName || network.Kind != ComputeNetworkKind || network.Scope != ResourceScopeGlobal || network.Project != contract.ProjectID || !strings.HasSuffix(network.Name, "vpc") || !config.ValidHarnessPrefix(strings.TrimSuffix(network.Name, "vpc")) {
+			return "", guardError(ErrUnsafeFirewall, "runLifetime.network", "must identify the configured test VPC in the same project")
+		}
 	}
 	if err := ValidateRunID(contract.RunID); err != nil {
 		return "", err
@@ -315,7 +330,7 @@ func ValidateFirewallRules(rules []FirewallRule, observations []FirewallObservat
 			return guardError(ErrInvalidGuardInput, path, "duplicates an earlier firewall purpose")
 		}
 		seen[rule.Purpose] = struct{}{}
-		if err := validateFirewallRule(rule, productionCIDRs, context.RunID, context.RunLifetime.ProjectID, lifetimeFingerprint); err != nil {
+		if err := validateFirewallRule(rule, productionCIDRs, context.RunID, context.RunLifetime.ProjectID, context.RunLifetime.Network, lifetimeFingerprint); err != nil {
 			return guardError(err, path, "failed its purpose proof")
 		}
 		if _, exists := rulesByKey[rule.Identity.CanonicalKey]; exists {
@@ -355,7 +370,7 @@ func ValidateFirewallRules(rules []FirewallRule, observations []FirewallObservat
 			if observation.PresentRule == nil {
 				return guardError(ErrInvalidGuardInput, path, "must include complete present provider state")
 			}
-			if err := validateFirewallRule(*observation.PresentRule, productionCIDRs, context.RunID, context.RunLifetime.ProjectID, lifetimeFingerprint); err != nil {
+			if err := validateFirewallRule(*observation.PresentRule, productionCIDRs, context.RunID, context.RunLifetime.ProjectID, context.RunLifetime.Network, lifetimeFingerprint); err != nil {
 				return guardError(err, path+".presentRule", "is not a safe complete provider state")
 			}
 			if !equalFirewallRule(*observation.PresentRule, desired) {
@@ -393,10 +408,10 @@ func ValidateFirewallRule(rule FirewallRule, productionCIDRs []string, context F
 	if err != nil {
 		return err
 	}
-	return validateFirewallRule(rule, productionCIDRs, context.RunID, context.RunLifetime.ProjectID, lifetimeFingerprint)
+	return validateFirewallRule(rule, productionCIDRs, context.RunID, context.RunLifetime.ProjectID, context.RunLifetime.Network, lifetimeFingerprint)
 }
 
-func validateFirewallRule(rule FirewallRule, productionCIDRs []string, runID, projectID, lifetimeFingerprint string) error {
+func validateFirewallRule(rule FirewallRule, productionCIDRs []string, runID, projectID string, network ResourceIdentity, lifetimeFingerprint string) error {
 	rule = normalizeFirewallRule(rule)
 	if err := ValidateRunID(runID); err != nil {
 		return err
@@ -425,7 +440,7 @@ func validateFirewallRule(rule FirewallRule, productionCIDRs []string, runID, pr
 	}
 	if rule.Identity.Service != ComputeServiceName || rule.Identity.Kind != ComputeFirewallKind || rule.Identity.Scope != ResourceScopeGlobal ||
 		rule.Network.Service != ComputeServiceName || rule.Network.Kind != ComputeNetworkKind || rule.Network.Scope != ResourceScopeGlobal ||
-		rule.Network.Name != TestVPCName || rule.Identity.Project != rule.Network.Project || rule.Identity.Project != projectID {
+		((network == (ResourceIdentity{}) && rule.Network.Name != TestVPCName) || (network != (ResourceIdentity{}) && rule.Network != network)) || rule.Identity.Project != rule.Network.Project || rule.Identity.Project != projectID {
 		return guardError(ErrUnsafeFirewall, "identity", "must bind a global Compute firewall to the explicit test VPC project")
 	}
 	if rule.Priority != FirewallPriority {

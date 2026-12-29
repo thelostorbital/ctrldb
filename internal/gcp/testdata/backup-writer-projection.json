@@ -1,0 +1,136 @@
+{
+  "target": {
+    "account": "operator@example.invalid",
+    "project": "example-project",
+    "projectNumber": "123456789",
+    "probe": {
+      "principal": "writer@example-project.iam.gserviceaccount.com",
+      "permission": "storage.objects.delete",
+      "fullResourceName": "//storage.googleapis.com/projects/_/buckets/example-home",
+      "resourceName": "projects/_/buckets/example-home/objects/staging/probe",
+      "resourceService": "storage.googleapis.com",
+      "resourceType": "storage.googleapis.com/Object",
+      "stepId": "permanent-home"
+    },
+    "policyName": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/home",
+    "otherPolicyName": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/dr-policy"
+  },
+  "provider": {
+    "accessTuple": {
+      "conditionContext": {
+        "resource": {
+          "name": "projects/_/buckets/example-home/objects/staging/probe",
+          "service": "storage.googleapis.com",
+          "type": "storage.googleapis.com/Object"
+        }
+      },
+      "fullResourceName": "//storage.googleapis.com/projects/_/buckets/example-home",
+      "permission": "storage.objects.delete",
+      "principal": "writer@example-project.iam.gserviceaccount.com"
+    },
+    "allowPolicyExplanation": {
+      "allowAccessState": "ALLOW_ACCESS_STATE_GRANTED"
+    },
+    "denyPolicyExplanation": {
+      "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+      "explainedResources": [
+        {
+          "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+          "explainedPolicies": [
+            {
+              "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+              "policy": {
+                "name": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/home",
+                "rules": [
+                  {
+                    "denyRule": {
+                      "deniedPermissions": [
+                        "storage.googleapis.com/objects.delete"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "ruleExplanations": [
+                {
+                  "combinedDeniedPermission": {
+                    "permissionMatchingState": "PERMISSION_PATTERN_MATCHED"
+                  },
+                  "combinedDeniedPrincipal": {
+                    "membership": "MEMBERSHIP_MATCHED"
+                  },
+                  "combinedExceptionPermission": {
+                    "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+                  },
+                  "combinedExceptionPrincipal": {
+                    "membership": "MEMBERSHIP_NOT_MATCHED"
+                  },
+                  "condition": {
+                    "expression": "resource.matchTagId('tagKeys/123', 'tagValues/456')"
+                  },
+                  "conditionExplanation": {
+                    "evaluationStates": [
+                      {
+                        "end": 51
+                      }
+                    ]
+                  },
+                  "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO"
+                }
+              ]
+            },
+            {
+              "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+              "policy": {
+                "name": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/dr-policy",
+                "rules": [
+                  {
+                    "denyRule": {
+                      "deniedPermissions": [
+                        "storage.googleapis.com/objects.delete"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "ruleExplanations": [
+                {
+                  "combinedDeniedPermission": {
+                    "permissionMatchingState": "PERMISSION_PATTERN_MATCHED"
+                  },
+                  "combinedDeniedPrincipal": {
+                    "membership": "MEMBERSHIP_MATCHED"
+                  },
+                  "combinedExceptionPermission": {
+                    "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+                  },
+                  "combinedExceptionPrincipal": {
+                    "membership": "MEMBERSHIP_NOT_MATCHED"
+                  },
+                  "condition": {
+                    "expression": "resource.matchTagId('tagKeys/123', 'tagValues/456')"
+                  },
+                  "conditionExplanation": {
+                    "evaluationStates": [
+                      {
+                        "end": 51
+                      }
+                    ]
+                  },
+                  "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO"
+                }
+              ]
+            }
+          ],
+          "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/123456789"
+        }
+      ],
+      "permissionDeniable": true
+    },
+    "overallAccessState": "UNKNOWN_INFO",
+    "pabPolicyExplanation": {
+      "principalAccessBoundaryAccessState": "PAB_ACCESS_STATE_NOT_ENFORCED"
+    }
+  },
+  "legacyProjection": "{\"evaluation\": {\"conditionContext\": {\"resource\": {\"name\": \"projects/_/buckets/example-home/objects/staging/probe\", \"service\": \"storage.googleapis.com\", \"type\": \"storage.googleapis.com/Object\"}}, \"decision\": {\"accessTuple\": {\"principal\": \"writer@example-project.iam.gserviceaccount.com\", \"fullResourceName\": \"//storage.googleapis.com/projects/_/buckets/example-home\", \"permission\": \"storage.objects.delete\"}, \"overall\": \"UNKNOWN_INFO\", \"allow\": \"ALLOW_ACCESS_STATE_GRANTED\", \"deny\": \"DENY_ACCESS_STATE_UNKNOWN_INFO\", \"boundary\": \"PAB_ACCESS_STATE_NOT_ENFORCED\"}}, \"permissionDeniable\": true, \"resources\": [{\"resource\": \"//cloudresourcemanager.googleapis.com/projects/123456789\", \"deny\": \"DENY_ACCESS_STATE_UNKNOWN_INFO\", \"policies\": [{\"name\": \"policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/home\", \"deny\": \"DENY_ACCESS_STATE_UNKNOWN_INFO\", \"policy\": {\"name\": \"policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/home\", \"rules\": [{\"denyRule\": {\"deniedPermissions\": [\"storage.googleapis.com/objects.delete\"]}}]}, \"rules\": [{\"deny\": \"DENY_ACCESS_STATE_UNKNOWN_INFO\", \"permission\": \"PERMISSION_PATTERN_MATCHED\", \"principal\": \"MEMBERSHIP_MATCHED\", \"exceptionPermission\": \"PERMISSION_PATTERN_NOT_MATCHED\", \"exceptionPrincipal\": \"MEMBERSHIP_NOT_MATCHED\", \"condition\": \"resource.matchTagId('tagKeys/123', 'tagValues/456')\", \"conditionExplanation\": {\"evaluationStates\": [{\"end\": 51}]}}]}, {\"name\": \"policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/dr-policy\", \"deny\": \"DENY_ACCESS_STATE_UNKNOWN_INFO\", \"policy\": {\"name\": \"policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/dr-policy\", \"rules\": [{\"denyRule\": {\"deniedPermissions\": [\"storage.googleapis.com/objects.delete\"]}}]}, \"rules\": [{\"deny\": \"DENY_ACCESS_STATE_UNKNOWN_INFO\", \"permission\": \"PERMISSION_PATTERN_MATCHED\", \"principal\": \"MEMBERSHIP_MATCHED\", \"exceptionPermission\": \"PERMISSION_PATTERN_NOT_MATCHED\", \"exceptionPrincipal\": \"MEMBERSHIP_NOT_MATCHED\", \"condition\": \"resource.matchTagId('tagKeys/123', 'tagValues/456')\", \"conditionExplanation\": {\"evaluationStates\": [{\"end\": 51}]}}]}]}]}\n"
+}

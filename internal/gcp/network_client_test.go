@@ -6,7 +6,6 @@ package gcp
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,27 +20,23 @@ import (
 
 var networkKinds = []bootstrap.IntentKind{bootstrap.IntentNetwork, bootstrap.IntentSubnet, bootstrap.IntentNAT, bootstrap.IntentFirewall}
 
-func TestNewNetworkClientSealsGcloudExactlyLikeReadClient(t *testing.T) {
-	base := NetworkClientOptions{GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
-		CloudSDKConfig: t.TempDir(), Locale: "C.UTF-8", CommandTimeout: time.Second, Clock: fixedClock}
+func TestNewNetworkClientRejectsInvalidOptions(t *testing.T) {
+	base := NetworkClientOptions{GoogleCredentialsFile: filepath.Join(t.TempDir(), "adc.json"), CommandTimeout: time.Second, Clock: fixedClock}
 	if _, err := NewNetworkClient(base); err != nil {
 		t.Fatalf("NewNetworkClient() error = %v", err)
 	}
 	invalid := []func(*NetworkClientOptions){
 		func(value *NetworkClientOptions) { value.CommandTimeout = 0 },
 		func(value *NetworkClientOptions) { value.CommandTimeout = networkStepTimeout + time.Second },
-		func(value *NetworkClientOptions) { value.Locale = "" },
 		func(value *NetworkClientOptions) { value.Clock = nil },
-		func(value *NetworkClientOptions) { value.GcloudPath = "" },
-		func(value *NetworkClientOptions) { value.GcloudPath = "gcloud" },
-		func(value *NetworkClientOptions) { value.GcloudPath = filepath.Join(t.TempDir(), "not-gcloud") },
+		func(value *NetworkClientOptions) { value.GoogleCredentialsFile = "" },
+		func(value *NetworkClientOptions) { value.GoogleCredentialsFile = "adc.json" },
 	}
-	for index, mutate := range invalid {
+	for _, mutate := range invalid {
 		options := base
 		mutate(&options)
 		_, err := NewNetworkClient(options)
 		assertNetworkFailure(t, "options", err, NetworkFailureInvalid, domain.MutationNotOccurred)
-		_ = index
 	}
 	var client *NetworkClient
 	_, err := client.ApplyStep(context.Background(), NetworkMutationAuthorization{}, bootstrap.StepIntent{}, nil, NetworkTarget{})
@@ -119,13 +114,15 @@ func assertClosedCommandShape(t *testing.T, calls [][]string, kind bootstrap.Int
 				t.Fatalf("command admitted forbidden token %q: %s", forbidden, joined)
 			}
 		}
-		for _, required := range []string{"--account=" + networkTestAccount, "--project=" + networkTestProject, "--quiet", "--verbosity=error"} {
-			if !strings.Contains(joined, " "+required+" ") {
-				t.Fatalf("command lacks %q: %s", required, joined)
-			}
+		// Official-client requests carry the project (and region) in their
+		// path; the identity binding is the selected ADC credential.
+		if !strings.Contains(joined, " --project="+networkTestProject+" ") {
+			t.Fatalf("request lacks the project scope: %s", joined)
 		}
+		// The exhaustive subnet set is an aggregated list and routes are
+		// global; every other regional request names the region.
 		if regional && !strings.Contains(joined, "--region="+networkTestRegion) && !strings.Contains(joined, "--regions="+networkTestRegion) &&
-			!strings.Contains(joined, allSubnetFormat) {
+			!strings.HasPrefix(joined, " compute networks subnets list ") && !strings.HasPrefix(joined, " compute routes list ") {
 			t.Fatalf("regional command lacks explicit region: %s", joined)
 		}
 		if call[0] != "compute" {
@@ -255,7 +252,7 @@ func TestNetworkClientRejectsMalformedProviderIncarnationsBeforeMutation(t *test
 		{name: "zero network id", kind: bootstrap.IntentNetwork, script: []networkFakeStep{ok(strings.Replace(presentNetwork, `"id":"`+networkIncarnation+`"`, `"id":"0"`, 1))}},
 		{name: "overflowing subnet id", kind: bootstrap.IntentSubnet, script: []networkFakeStep{ok(strings.Replace(presentSubnet, `"id":"`+subnetIncarnation+`"`, `"id":"18446744073709551616"`, 1))}},
 		{name: "nonnumeric router id", kind: bootstrap.IntentNAT, script: []networkFakeStep{ok(strings.Replace(presentRouter, `"id":"`+routerIncarnation+`"`, `"id":"router"`, 1))}},
-		{name: "malformed nat owner fingerprint", kind: bootstrap.IntentNAT, script: []networkFakeStep{ok(presentRouter), ok(presentNAT), ok(strings.Replace(presentNATOwner, natRouterFingerprint, "not+base64", 1))}},
+		{name: "foreign nat owner network", kind: bootstrap.IntentNAT, script: []networkFakeStep{ok(presentRouter), ok(presentNAT), ok(strings.Replace(presentNATOwner, "networks/ctrldb-test-vpc", "networks/foreign-vpc", 1))}},
 		{name: "missing firewall id", kind: bootstrap.IntentFirewall, script: []networkFakeStep{ok(strings.Replace(presentFirewall("test-iap-firewall"), `"id":"`+iapIncarnation+`",`, "", 1))}},
 	}
 	for _, test := range tests {
@@ -305,6 +302,12 @@ func TestNetworkClientFailsClosedBeforeAnyProcess(t *testing.T) {
 		{name: "zero now", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = time.Time{} }},
 		{name: "now before observation", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = value.ObservedAt.Add(-time.Second) }},
 		{name: "now after validity", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = value.ValidUntil }},
+		{name: "expired authorization deadline", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) {
+			value.AuthorizationValidUntil = value.Now
+		}},
+		{name: "non-utc authorization deadline", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) {
+			value.AuthorizationValidUntil = value.ValidUntil.In(time.FixedZone("x", 3600))
+		}},
 		{name: "non-utc now", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = value.Now.In(time.FixedZone("x", 3600)) }},
 		{name: "stale preflight", kind: NetworkFailureAuthorization, target: stalePreflight},
 		{name: "foreign intent kind", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.Kind = bootstrap.IntentIdentities }},
@@ -315,7 +318,7 @@ func TestNetworkClientFailsClosedBeforeAnyProcess(t *testing.T) {
 		{name: "kind step mismatch", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.StepID = "t2-subnet" }},
 		{name: "extra resource id", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.ResourceIDs = append(value.ResourceIDs, "test-subnet") }},
 		{name: "intent identity", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.ExecutingIdentity = domain.IdentityTestOperator }},
-		{name: "intent timeout", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.TimeoutSeconds = 61 }},
+		{name: "intent timeout", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.TimeoutSeconds = int64(networkStepTimeout/time.Second) + 1 }},
 		{name: "intent retry", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.Retry = domain.RetryPolicy{} }},
 		{name: "intent ponr", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.PointOfNoReturn = bootstrap.PONRAuditRetentionLock }},
 		{name: "intent transition", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.Transition = &bootstrap.HarnessTransition{} }},
@@ -409,81 +412,48 @@ func TestNetworkClientReportsMutationObservationOnPartialFailure(t *testing.T) {
 	resources := networkStepResources(bootstrap.IntentNAT)
 	authorization := networkAuthorization(intent, target.Preflight)
 
-	client, fake := testNetworkClient(t, ok("[]"), networkFakeStep{exitCode: 1, stderr: "ERROR: token=SYNTHETIC_SECRET_VALUE"})
+	client, fake := testNetworkClient(t, ok("[]"), ok("[]"), networkFakeStep{exitCode: 1, stderr: "ERROR: token=SYNTHETIC_SECRET_VALUE"})
 	result, err := client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "create exit", err, NetworkFailureProcess, domain.MutationUnknown)
-	if strings.Contains(err.Error(), "SYNTHETIC") || len(result.Created) != 0 || len(fake.calls) != 2 {
+	if strings.Contains(err.Error(), "SYNTHETIC") || len(result.Created) != 0 || len(fake.calls) != 3 {
 		t.Fatalf("create failure result = %#v, err = %v", result, err)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok("[]"))
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok("[]"))
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "absent after create", err, NetworkFailureUnverified, domain.MutationOccurred)
-	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || len(fake.calls) != 3 {
+	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || len(fake.calls) != 5 {
 		t.Fatalf("unverified result = %#v", result)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok(strings.Replace(presentRouter, "networks/ctrldb-test-vpc", "networks/default", 1)))
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok(strings.Replace(presentRouter, "networks/ctrldb-test-vpc", "networks/default", 1)))
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "drift after create", err, NetworkFailureUnverified, domain.MutationOccurred)
-	if len(result.Created) != 1 || len(fake.calls) != 3 {
+	if len(result.Created) != 1 || len(fake.calls) != 5 {
 		t.Fatalf("post-create drift result = %#v", result)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok(presentRouter), ok("[]"), networkFakeStep{err: errors.New("timeout")})
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok(presentRouter), ok("[]"), networkFakeStep{err: errors.New("timeout")})
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "second create", err, NetworkFailureProcess, domain.MutationUnknown)
-	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || result.Created[0].OperationID != authorization.OperationID || len(fake.calls) != 5 {
+	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || result.Created[0].OperationID != authorization.OperationID || len(fake.calls) != 7 {
 		t.Fatalf("partial result = %#v", result)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok(presentRouter), ok("[]"), ok(""), ok(presentNAT), ok(presentNATOwner), ok(strings.Replace(presentStatus, `"minExtraNatIpsNeeded":0`, `"minExtraNatIpsNeeded":2`, 1)))
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok(presentRouter), ok("[]"), ok(""), ok(presentNAT), ok(presentNATOwner), ok(strings.Replace(presentStatus, `"minExtraNatIpsNeeded":0`, `"minExtraNatIpsNeeded":2`, 1)))
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "nat not operational after create", err, NetworkFailureUnverified, domain.MutationOccurred)
-	if len(result.Created) != 2 || len(fake.calls) != 8 {
+	if len(result.Created) != 2 || len(fake.calls) != 10 {
 		t.Fatalf("nat status result = %#v", result)
 	}
 
 	client, fake = testNetworkClient(t, networkFakeStep{stdout: "[]", stderr: "WARNING: partial"})
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
-	assertNetworkFailure(t, "diagnostic on observe", err, NetworkFailureProcess, domain.MutationNotOccurred)
+	// gcloud's partial diagnostic is a provider page warning to the official
+	// client: the page is refused as unverifiable output, not retried.
+	assertNetworkFailure(t, "diagnostic on observe", err, NetworkFailureSchema, domain.MutationNotOccurred)
 	if len(result.Created) != 0 || len(fake.calls) != 1 {
 		t.Fatalf("diagnostic result = %#v", result)
-	}
-}
-
-func TestNetworkClientRunsThroughTheSealedProcessBoundary(t *testing.T) {
-	executable := readHelperExecutable(t)
-	sdkConfig := filepath.Join(t.TempDir(), "valid")
-	if err := os.MkdirAll(sdkConfig, 0o700); err != nil {
-		t.Fatalf("create SDK config fixture: %v", err)
-	}
-	client, err := NewNetworkClient(NetworkClientOptions{GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
-		CloudSDKConfig: sdkConfig, Locale: "C.UTF-8", CommandTimeout: 5 * time.Second, Clock: fixedClock})
-	if err != nil {
-		t.Fatalf("NewNetworkClient() error = %v", err)
-	}
-	intent := networkIntent(bootstrap.IntentNetwork)
-	target := networkTarget(t)
-	// The shared helper answers the exact-name network read with its canned
-	// M1-03 fixture, which carries no subnet-mode field. The sealed path must
-	// therefore report drift after exactly one real process and render no
-	// create command.
-	result, err := client.ApplyStep(context.Background(), networkAuthorization(intent, target.Preflight), intent, networkStepResources(intent.Kind), target)
-	assertNetworkFailure(t, "helper", err, NetworkFailureSchema, domain.MutationNotOccurred)
-	if len(result.Created) != 0 {
-		t.Fatalf("helper result = %#v", result)
-	}
-	commands, readErr := os.ReadFile(filepath.Join(sdkConfig, "commands.log"))
-	if readErr != nil {
-		t.Fatalf("read command log: %v", readErr)
-	}
-	lines := strings.Split(strings.TrimSpace(string(commands)), "\n")
-	want := []string{
-		"compute networks list --filter=name=ctrldb-test-vpc " + networkFormat + " --account=operator@example.invalid --project=example-project --quiet --verbosity=error",
-	}
-	if !reflect.DeepEqual(lines, want) {
-		t.Fatalf("helper commands = %q, want %q", lines, want)
 	}
 }
 
@@ -534,17 +504,15 @@ func TestNetworkClientRevalidatesAuthorizationImmediatelyBeforeEveryMutation(t *
 
 	t.Run("approval expires between creates", func(t *testing.T) {
 		client, fake := testNetworkClient(t, createScript(bootstrap.IntentNAT)...)
-		calls := 0
 		client.clock = func() time.Time {
-			calls++
-			if calls <= 2 {
+			if len(fake.calls) < 6 {
 				return authorization.Now
 			}
 			return authorization.ValidUntil
 		}
 		result, err := client.ApplyStep(context.Background(), authorization, intent, networkStepResources(intent.Kind), target)
 		assertNetworkFailure(t, "expiry between creates", err, NetworkFailureAuthorization, domain.MutationOccurred)
-		if len(fake.calls) != 4 || len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" {
+		if len(fake.calls) != 6 || len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" {
 			t.Fatalf("calls = %d, result = %#v", len(fake.calls), result)
 		}
 		for _, call := range fake.calls {

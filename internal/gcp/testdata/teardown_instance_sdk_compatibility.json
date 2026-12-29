@@ -1,0 +1,4221 @@
+[
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        null
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": null,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "guestOsFeatures": [
+            null
+          ]
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].guestOsFeatures/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "guestOsFeatures": []
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].guestOsFeatures/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "guestOsFeatures": null
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].guestOsFeatures/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "licenses": [
+              null
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.licenses/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "licenses": []
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.licenses/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "licenses": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.licenses/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "replicaZones": [
+              null
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.replicaZones/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "replicaZones": []
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.replicaZones/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "replicaZones": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.replicaZones/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "resourcePolicies": [
+              null
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.resourcePolicies/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "resourcePolicies": []
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.resourcePolicies/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "resourcePolicies": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.resourcePolicies/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "licenses": [
+            null
+          ]
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].licenses/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "licenses": []
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].licenses/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "licenses": null
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].licenses/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              null
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbs/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": []
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbs/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbs/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              null
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbxs/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": []
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbxs/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbxs/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              null
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.keks/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": []
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.keks/empty",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.keks/null-list",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        null
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "guestAccelerators/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "guestAccelerators": [],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "guestAccelerators/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "guestAccelerators": null,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "guestAccelerators/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "items": [
+          null
+        ]
+      },
+      "name": "example-vm"
+    },
+    "name": "metadata.items/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "items": []
+      },
+      "name": "example-vm"
+    },
+    "name": "metadata.items/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {},
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "items": null
+      },
+      "name": "example-vm"
+    },
+    "name": "metadata.items/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {},
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        null
+      ]
+    },
+    "name": "networkInterfaces/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": []
+    },
+    "name": "networkInterfaces/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": null
+    },
+    "name": "networkInterfaces/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            null
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].accessConfigs/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": []
+        }
+      ]
+    },
+    "name": "networkInterfaces[].accessConfigs/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].accessConfigs/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "aliasIpRanges": [
+            null
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].aliasIpRanges/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "aliasIpRanges": []
+        }
+      ]
+    },
+    "name": "networkInterfaces[].aliasIpRanges/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "aliasIpRanges": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].aliasIpRanges/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "aliasIpv6Ranges": [
+            null
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].aliasIpv6Ranges/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "aliasIpv6Ranges": []
+        }
+      ]
+    },
+    "name": "networkInterfaces[].aliasIpv6Ranges/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "aliasIpv6Ranges": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].aliasIpv6Ranges/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            null
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].ipv6AccessConfigs/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": []
+        }
+      ]
+    },
+    "name": "networkInterfaces[].ipv6AccessConfigs/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].ipv6AccessConfigs/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "reservationAffinity": {
+        "values": [
+          null
+        ]
+      }
+    },
+    "name": "reservationAffinity.values/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "reservationAffinity": {
+        "values": []
+      }
+    },
+    "name": "reservationAffinity.values/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "reservationAffinity": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "reservationAffinity": {
+        "values": null
+      }
+    },
+    "name": "reservationAffinity.values/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "reservationAffinity": {}
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourcePolicies": [
+        null
+      ]
+    },
+    "name": "resourcePolicies/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourcePolicies": []
+    },
+    "name": "resourcePolicies/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourcePolicies": null
+    },
+    "name": "resourcePolicies/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "upcomingMaintenance": {
+          "maintenanceReasons": [
+            null
+          ]
+        }
+      }
+    },
+    "name": "resourceStatus.upcomingMaintenance.maintenanceReasons/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "upcomingMaintenance": {
+          "maintenanceReasons": []
+        }
+      }
+    },
+    "name": "resourceStatus.upcomingMaintenance.maintenanceReasons/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "upcomingMaintenance": {}
+      }
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "upcomingMaintenance": {
+          "maintenanceReasons": null
+        }
+      }
+    },
+    "name": "resourceStatus.upcomingMaintenance.maintenanceReasons/null-list",
+    "output": null
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": [
+          null
+        ]
+      }
+    },
+    "name": "scheduling.nodeAffinities/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": []
+      }
+    },
+    "name": "scheduling.nodeAffinities/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": null
+      }
+    },
+    "name": "scheduling.nodeAffinities/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {}
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": [
+          {
+            "values": [
+              null
+            ]
+          }
+        ]
+      }
+    },
+    "name": "scheduling.nodeAffinities[].values/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": [
+          {
+            "values": []
+          }
+        ]
+      }
+    },
+    "name": "scheduling.nodeAffinities[].values/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": [
+          {}
+        ]
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": [
+          {
+            "values": null
+          }
+        ]
+      }
+    },
+    "name": "scheduling.nodeAffinities[].values/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "nodeAffinities": [
+          {}
+        ]
+      }
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": [
+        null
+      ]
+    },
+    "name": "serviceAccounts/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": []
+    },
+    "name": "serviceAccounts/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": null
+    },
+    "name": "serviceAccounts/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": [
+        {
+          "scopes": [
+            null
+          ]
+        }
+      ]
+    },
+    "name": "serviceAccounts[].scopes/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": [
+        {
+          "scopes": []
+        }
+      ]
+    },
+    "name": "serviceAccounts[].scopes/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": [
+        {
+          "scopes": null
+        }
+      ]
+    },
+    "name": "serviceAccounts[].scopes/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "serviceAccounts": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": false,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "items": [
+          null
+        ]
+      }
+    },
+    "name": "tags.items/null-member",
+    "output": null
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "items": []
+      }
+    },
+    "name": "tags.items/empty",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "items": null
+      }
+    },
+    "name": "tags.items/null-list",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "advancedMachineFeatures": {
+        "threadsPerCore": "24"
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "advancedMachineFeatures.threadsPerCore/0",
+    "output": {
+      "advancedMachineFeatures": {
+        "threadsPerCore": 24
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "advancedMachineFeatures": {
+        "threadsPerCore": 24
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "advancedMachineFeatures.threadsPerCore/1",
+    "output": {
+      "advancedMachineFeatures": {
+        "threadsPerCore": 24
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "advancedMachineFeatures": {
+        "threadsPerCore": null
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "advancedMachineFeatures.threadsPerCore/2",
+    "output": {
+      "advancedMachineFeatures": {},
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "advancedMachineFeatures": {
+        "visibleCoreCount": "24"
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "advancedMachineFeatures.visibleCoreCount/0",
+    "output": {
+      "advancedMachineFeatures": {
+        "visibleCoreCount": 24
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "advancedMachineFeatures": {
+        "visibleCoreCount": 24
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "advancedMachineFeatures.visibleCoreCount/1",
+    "output": {
+      "advancedMachineFeatures": {
+        "visibleCoreCount": 24
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "advancedMachineFeatures": {
+        "visibleCoreCount": null
+      },
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "advancedMachineFeatures.visibleCoreCount/2",
+    "output": {
+      "advancedMachineFeatures": {},
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "diskSizeGb": "24"
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].diskSizeGb/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "diskSizeGb": "24"
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "diskSizeGb": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].diskSizeGb/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "diskSizeGb": "24"
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "diskSizeGb": null
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].diskSizeGb/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "index": "24"
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].index/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "index": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "index": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].index/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "index": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "index": null
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].index/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "diskSizeGb": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.diskSizeGb/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "diskSizeGb": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "diskSizeGb": 24
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.diskSizeGb/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "diskSizeGb": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "diskSizeGb": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.diskSizeGb/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedIops": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.provisionedIops/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedIops": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedIops": 24
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.provisionedIops/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedIops": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedIops": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.provisionedIops/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedThroughput": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.provisionedThroughput/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedThroughput": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedThroughput": 24
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.provisionedThroughput/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedThroughput": "24"
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {
+            "provisionedThroughput": null
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].initializeParams.provisionedThroughput/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "initializeParams": {}
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              {
+                "content": "+/8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbs[].content/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbs[].content/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              {
+                "content": null
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbs[].content/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbs": [
+              {}
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              {
+                "content": "+/8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbxs[].content/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbxs[].content/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              {
+                "content": null
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.dbxs[].content/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "dbxs": [
+              {}
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              {
+                "content": "+/8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.keks[].content/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.keks[].content/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              {
+                "content": "-_8="
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              {
+                "content": null
+              }
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.keks[].content/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "keks": [
+              {}
+            ]
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "pk": {
+              "content": "+/8="
+            }
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.pk.content/0",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "pk": {
+              "content": "-_8="
+            }
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "pk": {
+              "content": "-_8="
+            }
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.pk.content/1",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "pk": {
+              "content": "-_8="
+            }
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "pk": {
+              "content": null
+            }
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "disks[].shieldedInstanceInitialState.pk.content/2",
+    "output": {
+      "deletionProtection": false,
+      "disks": [
+        {
+          "shieldedInstanceInitialState": {
+            "pk": {}
+          }
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "fingerprint": "+/8=",
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "fingerprint/0",
+    "output": {
+      "deletionProtection": false,
+      "fingerprint": "-_8=",
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "fingerprint": "-_8=",
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "fingerprint/1",
+    "output": {
+      "deletionProtection": false,
+      "fingerprint": "-_8=",
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "fingerprint": null,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "fingerprint/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        {
+          "acceleratorCount": "24"
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "guestAccelerators[].acceleratorCount/0",
+    "output": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        {
+          "acceleratorCount": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        {
+          "acceleratorCount": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "guestAccelerators[].acceleratorCount/1",
+    "output": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        {
+          "acceleratorCount": 24
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        {
+          "acceleratorCount": null
+        }
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    },
+    "name": "guestAccelerators[].acceleratorCount/2",
+    "output": {
+      "deletionProtection": false,
+      "guestAccelerators": [
+        {}
+      ],
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "24",
+      "name": "example-vm"
+    },
+    "name": "id/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "24",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": 24,
+      "name": "example-vm"
+    },
+    "name": "id/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "24",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "labelFingerprint": "+/8=",
+      "name": "example-vm"
+    },
+    "name": "labelFingerprint/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "labelFingerprint": "-_8=",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "labelFingerprint": "-_8=",
+      "name": "example-vm"
+    },
+    "name": "labelFingerprint/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "labelFingerprint": "-_8=",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "labelFingerprint": null,
+      "name": "example-vm"
+    },
+    "name": "labelFingerprint/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "fingerprint": "+/8="
+      },
+      "name": "example-vm"
+    },
+    "name": "metadata.fingerprint/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "fingerprint": "-_8="
+      },
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "fingerprint": "-_8="
+      },
+      "name": "example-vm"
+    },
+    "name": "metadata.fingerprint/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "fingerprint": "-_8="
+      },
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {
+        "fingerprint": null
+      },
+      "name": "example-vm"
+    },
+    "name": "metadata.fingerprint/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "metadata": {},
+      "name": "example-vm"
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            {
+              "externalIpv6PrefixLength": "24"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].accessConfigs[].externalIpv6PrefixLength/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            {
+              "externalIpv6PrefixLength": 24
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            {
+              "externalIpv6PrefixLength": 24
+            }
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].accessConfigs[].externalIpv6PrefixLength/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            {
+              "externalIpv6PrefixLength": 24
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            {
+              "externalIpv6PrefixLength": null
+            }
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].accessConfigs[].externalIpv6PrefixLength/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "accessConfigs": [
+            {}
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "fingerprint": "+/8="
+        }
+      ]
+    },
+    "name": "networkInterfaces[].fingerprint/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "fingerprint": "-_8="
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "fingerprint": "-_8="
+        }
+      ]
+    },
+    "name": "networkInterfaces[].fingerprint/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "fingerprint": "-_8="
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "fingerprint": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].fingerprint/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "internalIpv6PrefixLength": "24"
+        }
+      ]
+    },
+    "name": "networkInterfaces[].internalIpv6PrefixLength/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "internalIpv6PrefixLength": 24
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "internalIpv6PrefixLength": 24
+        }
+      ]
+    },
+    "name": "networkInterfaces[].internalIpv6PrefixLength/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "internalIpv6PrefixLength": 24
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "internalIpv6PrefixLength": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].internalIpv6PrefixLength/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            {
+              "externalIpv6PrefixLength": "24"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].ipv6AccessConfigs[].externalIpv6PrefixLength/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            {
+              "externalIpv6PrefixLength": 24
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            {
+              "externalIpv6PrefixLength": 24
+            }
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].ipv6AccessConfigs[].externalIpv6PrefixLength/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            {
+              "externalIpv6PrefixLength": 24
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            {
+              "externalIpv6PrefixLength": null
+            }
+          ]
+        }
+      ]
+    },
+    "name": "networkInterfaces[].ipv6AccessConfigs[].externalIpv6PrefixLength/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "ipv6AccessConfigs": [
+            {}
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "queueCount": "24"
+        }
+      ]
+    },
+    "name": "networkInterfaces[].queueCount/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "queueCount": 24
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "queueCount": 24
+        }
+      ]
+    },
+    "name": "networkInterfaces[].queueCount/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "queueCount": 24
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "queueCount": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].queueCount/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "vlan": "24"
+        }
+      ]
+    },
+    "name": "networkInterfaces[].vlan/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "vlan": 24
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "vlan": 24
+        }
+      ]
+    },
+    "name": "networkInterfaces[].vlan/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "vlan": 24
+        }
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {
+          "vlan": null
+        }
+      ]
+    },
+    "name": "networkInterfaces[].vlan/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "networkInterfaces": [
+        {}
+      ]
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "nanos": "24"
+        }
+      }
+    },
+    "name": "params.requestValidForDuration.nanos/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "nanos": 24
+        }
+      }
+    },
+    "name": "params.requestValidForDuration.nanos/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "nanos": null
+        }
+      }
+    },
+    "name": "params.requestValidForDuration.nanos/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "seconds": "24"
+        }
+      }
+    },
+    "name": "params.requestValidForDuration.seconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "seconds": 24
+        }
+      }
+    },
+    "name": "params.requestValidForDuration.seconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {
+          "seconds": null
+        }
+      }
+    },
+    "name": "params.requestValidForDuration.seconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "params": {
+        "requestValidForDuration": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "scheduling": {
+          "availabilityDomain": "24"
+        }
+      }
+    },
+    "name": "resourceStatus.scheduling.availabilityDomain/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "scheduling": {
+          "availabilityDomain": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "scheduling": {
+          "availabilityDomain": 24
+        }
+      }
+    },
+    "name": "resourceStatus.scheduling.availabilityDomain/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "scheduling": {
+          "availabilityDomain": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "scheduling": {
+          "availabilityDomain": null
+        }
+      }
+    },
+    "name": "resourceStatus.scheduling.availabilityDomain/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "scheduling": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "nanos": "24"
+          }
+        }
+      }
+    },
+    "name": "resourceStatus.shutdownDetails.maxDuration.nanos/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "nanos": 24
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "nanos": 24
+          }
+        }
+      }
+    },
+    "name": "resourceStatus.shutdownDetails.maxDuration.nanos/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "nanos": 24
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "nanos": null
+          }
+        }
+      }
+    },
+    "name": "resourceStatus.shutdownDetails.maxDuration.nanos/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {}
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "seconds": "24"
+          }
+        }
+      }
+    },
+    "name": "resourceStatus.shutdownDetails.maxDuration.seconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "seconds": "24"
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "seconds": 24
+          }
+        }
+      }
+    },
+    "name": "resourceStatus.shutdownDetails.maxDuration.seconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "seconds": "24"
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {
+            "seconds": null
+          }
+        }
+      }
+    },
+    "name": "resourceStatus.shutdownDetails.maxDuration.seconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "resourceStatus": {
+        "shutdownDetails": {
+          "maxDuration": {}
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "availabilityDomain": "24"
+      }
+    },
+    "name": "scheduling.availabilityDomain/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "availabilityDomain": 24
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "availabilityDomain": 24
+      }
+    },
+    "name": "scheduling.availabilityDomain/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "availabilityDomain": 24
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "availabilityDomain": null
+      }
+    },
+    "name": "scheduling.availabilityDomain/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "nanos": "24"
+          }
+        }
+      }
+    },
+    "name": "scheduling.gracefulShutdown.maxDuration.nanos/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "nanos": 24
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "nanos": 24
+          }
+        }
+      }
+    },
+    "name": "scheduling.gracefulShutdown.maxDuration.nanos/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "nanos": 24
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "nanos": null
+          }
+        }
+      }
+    },
+    "name": "scheduling.gracefulShutdown.maxDuration.nanos/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {}
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "seconds": "24"
+          }
+        }
+      }
+    },
+    "name": "scheduling.gracefulShutdown.maxDuration.seconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "seconds": "24"
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "seconds": 24
+          }
+        }
+      }
+    },
+    "name": "scheduling.gracefulShutdown.maxDuration.seconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "seconds": "24"
+          }
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {
+            "seconds": null
+          }
+        }
+      }
+    },
+    "name": "scheduling.gracefulShutdown.maxDuration.seconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "gracefulShutdown": {
+          "maxDuration": {}
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "hostErrorTimeoutSeconds": "24"
+      }
+    },
+    "name": "scheduling.hostErrorTimeoutSeconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "hostErrorTimeoutSeconds": 24
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "hostErrorTimeoutSeconds": 24
+      }
+    },
+    "name": "scheduling.hostErrorTimeoutSeconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "hostErrorTimeoutSeconds": 24
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "hostErrorTimeoutSeconds": null
+      }
+    },
+    "name": "scheduling.hostErrorTimeoutSeconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "nanos": "24"
+        }
+      }
+    },
+    "name": "scheduling.localSsdRecoveryTimeout.nanos/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "nanos": 24
+        }
+      }
+    },
+    "name": "scheduling.localSsdRecoveryTimeout.nanos/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "nanos": null
+        }
+      }
+    },
+    "name": "scheduling.localSsdRecoveryTimeout.nanos/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "seconds": "24"
+        }
+      }
+    },
+    "name": "scheduling.localSsdRecoveryTimeout.seconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "seconds": 24
+        }
+      }
+    },
+    "name": "scheduling.localSsdRecoveryTimeout.seconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {
+          "seconds": null
+        }
+      }
+    },
+    "name": "scheduling.localSsdRecoveryTimeout.seconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "localSsdRecoveryTimeout": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "nanos": "24"
+        }
+      }
+    },
+    "name": "scheduling.maxRunDuration.nanos/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "nanos": 24
+        }
+      }
+    },
+    "name": "scheduling.maxRunDuration.nanos/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "nanos": null
+        }
+      }
+    },
+    "name": "scheduling.maxRunDuration.nanos/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "seconds": "24"
+        }
+      }
+    },
+    "name": "scheduling.maxRunDuration.seconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "seconds": 24
+        }
+      }
+    },
+    "name": "scheduling.maxRunDuration.seconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {
+          "seconds": null
+        }
+      }
+    },
+    "name": "scheduling.maxRunDuration.seconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "maxRunDuration": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "minNodeCpus": "24"
+      }
+    },
+    "name": "scheduling.minNodeCpus/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "minNodeCpus": 24
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "minNodeCpus": 24
+      }
+    },
+    "name": "scheduling.minNodeCpus/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "minNodeCpus": 24
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "minNodeCpus": null
+      }
+    },
+    "name": "scheduling.minNodeCpus/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {}
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "nanos": "24"
+        }
+      }
+    },
+    "name": "scheduling.preemptionNoticeDuration.nanos/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "nanos": 24
+        }
+      }
+    },
+    "name": "scheduling.preemptionNoticeDuration.nanos/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "nanos": 24
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "nanos": null
+        }
+      }
+    },
+    "name": "scheduling.preemptionNoticeDuration.nanos/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "seconds": "24"
+        }
+      }
+    },
+    "name": "scheduling.preemptionNoticeDuration.seconds/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "seconds": 24
+        }
+      }
+    },
+    "name": "scheduling.preemptionNoticeDuration.seconds/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "seconds": "24"
+        }
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {
+          "seconds": null
+        }
+      }
+    },
+    "name": "scheduling.preemptionNoticeDuration.seconds/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "scheduling": {
+        "preemptionNoticeDuration": {}
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "fingerprint": "+/8="
+      }
+    },
+    "name": "tags.fingerprint/0",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "fingerprint": "-_8="
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "fingerprint": "-_8="
+      }
+    },
+    "name": "tags.fingerprint/1",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "fingerprint": "-_8="
+      }
+    }
+  },
+  {
+    "accepted": true,
+    "input": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {
+        "fingerprint": null
+      }
+    },
+    "name": "tags.fingerprint/2",
+    "output": {
+      "deletionProtection": false,
+      "id": "9007199254740993",
+      "name": "example-vm",
+      "tags": {}
+    }
+  }
+]

@@ -550,3 +550,62 @@ func cloneFirewallTrafficRules(rules []isolation.FirewallTrafficRule) []isolatio
 	}
 	return cloned
 }
+
+func TestFirewallLifetimeBindsExactNamespacedNetwork(t *testing.T) {
+	t.Parallel()
+	context := validFirewallValidationContext("run1")
+	context.RunLifetime.Network = testResourceIdentity("ctrldb-test-01234567-vpc", isolation.ComputeNetworkKind, isolation.ResourceScopeGlobal, "global")
+	fingerprint, err := isolation.RunLifetimeContractFingerprint(context.RunLifetime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprint == validLifetimeFingerprint("run1") {
+		t.Fatal("network did not change lifetime fingerprint")
+	}
+	description, _ := isolation.RunFirewallDescription(fingerprint)
+	tag, _ := isolation.RunNodeTag(fingerprint)
+	rule := validFirewallRules()[0]
+	rule.Network = context.RunLifetime.Network
+	rule.Description = description
+	rule.LifetimeContractFingerprint = fingerprint
+	rule.TargetTags = []string{tag}
+	if err := isolation.ValidateFirewallRule(rule, nil, context); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{isolation.TestVPCName, "ctrldb-test-89abcdef-vpc"} {
+		replaced := rule
+		replaced.Network = testResourceIdentity(name, isolation.ComputeNetworkKind, isolation.ResourceScopeGlobal, "global")
+		if err := isolation.ValidateFirewallRule(replaced, nil, context); err == nil {
+			t.Fatal("accepted a different VPC")
+		}
+	}
+	if err := isolation.ValidateFirewallRule(rule, nil, validFirewallValidationContext("run1")); err == nil {
+		t.Fatal("legacy contract authorized namespaced VPC")
+	}
+	rule.Description, _ = isolation.RunFirewallDescription(validLifetimeFingerprint("run1"))
+	if err := isolation.ValidateFirewallRule(rule, nil, context); err == nil {
+		t.Fatal("accepted old lifetime description")
+	}
+}
+
+func TestFirewallLifetimeRejectsInvalidNetworkBinding(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"production-vpc", "ctrldb-test-short-vpc", "ctrldb-test-01234567-other"} {
+		contract := validRunLifetimeContract("run1")
+		contract.Network = testResourceIdentity(name, isolation.ComputeNetworkKind, isolation.ResourceScopeGlobal, "global")
+		if _, err := isolation.RunLifetimeContractFingerprint(contract); err == nil {
+			t.Fatal("accepted non-harness VPC")
+		}
+	}
+	contract := validRunLifetimeContract("run1")
+	contract.Network = testResourceIdentity("ctrldb-test-01234567-vpc", isolation.ComputeNetworkKind, isolation.ResourceScopeGlobal, "global")
+	contract.ProjectID = "other-test-project"
+	if _, err := isolation.RunLifetimeContractFingerprint(contract); err == nil {
+		t.Fatal("accepted cross-project VPC")
+	}
+	contract.ProjectID = "example-test-project"
+	contract.Network.CanonicalKey += "-tampered"
+	if _, err := isolation.RunLifetimeContractFingerprint(contract); err == nil {
+		t.Fatal("accepted malformed identity")
+	}
+}

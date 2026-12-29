@@ -1,43 +1,72 @@
 # CtrlDB
 
-CtrlDB is a safety-first terminal control plane for self-managed databases on
-Google Cloud, starting with MongoDB.
+CtrlDB is a safety-first command-line tool for running self-managed MongoDB on
+Google Cloud. It plans each change, shows the cost and downtime, waits for an
+explicit approval, and stops when it cannot prove that the next step is safe.
 
-The project is in early development and is not ready for production use.
+> **Status: in active development. Not ready for production use.** There is no
+> supported release yet, and commands and file formats may change.
 
-See the [roadmap](ROADMAP.md) for the planned direction.
+## What works today
 
-## Direction
+These results come from disposable test environments on Google Cloud, not from
+production databases. Last updated 29 December 2026.
 
-CtrlDB is being designed to make routine database operations observable,
-repeatable, and difficult to perform unsafely. The initial scope includes:
+| Workflow | Tested on real infrastructure |
+| --- | --- |
+| Deploy a single-node MongoDB environment | Yes |
+| Verify a deployment | Yes |
+| Scheduled backups with point-in-time recovery | Yes |
+| Restore a backup into an isolated environment | Yes |
+| Restart the database VM | Partly. See below. |
+| Grow the data disk | Not yet. Automated tests only. |
+| Tear down an environment | Not yet completed by CtrlDB's own command. |
+| Rotate application credentials | Not yet. Automated tests only. |
 
-- discovering Google Cloud resources and database health;
-- planning changes with cost, downtime, and rollback information;
-- provisioning and resizing Compute Engine infrastructure;
-- managing backups, recovery rehearsals, and operational automation; and
-- granting time-bounded external access without exposing databases broadly.
+In the restart test, the database restarted and returned healthy, but CtrlDB
+stopped before its own final checks completed.
 
-The command-line interface will support both an interactive terminal UI and
-scriptable, non-interactive commands.
+## How it works
 
-The current CLI supports [manifest validation and read-only inventory](docs/commands.md),
-harness planning, and [local preparation and envelope confirmation](docs/bootstrap-preparation.md).
-Default builds refuse live mutations. Explicitly enabled development builds
-include guarded provisioning, isolated recovery rehearsals and original VM
-restart, with full live acceptance still pending. See the
-[development quick start](docs/quick-start.md) for the workflow and limits, and
-[local distribution builds](docs/distribution.md) for archives, checksums,
-installation and [Google Cloud access](docs/distribution.md#google-cloud-access).
-The [incident and recovery procedure](docs/incident-recovery.md) records the
-manual investigation and isolated-backup recovery steps being prepared for
-the first release; they have not passed live acceptance in this development build.
+A change goes through the same steps each time:
+
+1. **Review.** CtrlDB reads the current state from Google Cloud and writes a
+    plan with its cost and effects.
+2. **Approve.** You approve that exact plan by its digest. An approval expires.
+3. **Apply.** CtrlDB takes a lock on the environment, checks again before each
+    change, and records what it did.
+4. **Verify.** It reads the result back from Google Cloud before it reports
+    success.
+
+If a check fails or a result is uncertain, CtrlDB stops and keeps its records
+for investigation. It does not guess or repeat the change.
+
+Google Cloud API calls use the official Go client libraries. The Google Cloud
+CLI is still required for the secure tunnel to the database host.
+
+## Current limits
+
+- One MongoDB node per environment. High availability is not supported.
+- A failed VM restart cannot be resumed by a command and needs manual recovery.
+- Restores took about an hour in testing, even with little data.
+- There is no interactive terminal interface yet.
+- Default builds refuse to change live infrastructure.
+
+## Documentation
+
+- [Development quick start](docs/quick-start.md): the workflow and its limits
+- [Command reference](docs/commands.md)
+- [Building and installing](docs/distribution.md), including
+  [Google Cloud access](docs/distribution.md#google-cloud-access)
+- [Incident and recovery procedure](docs/incident-recovery.md)
+- [Roadmap](ROADMAP.md)
+- [Security policy](SECURITY.md)
 
 ## Development
 
-CtrlDB requires Go 1.27 or later. The repository uses
-[Qlty](https://docs.qlty.sh/) as the common interface for formatting, linting,
-security scanning, and maintainability checks.
+CtrlDB requires Go 1.27.5 or later. The repository uses
+[Qlty](https://docs.qlty.sh/) for formatting, linting, security scanning, and
+maintainability checks.
 
 ```sh
 export QLTY_TELEMETRY=off

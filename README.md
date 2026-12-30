@@ -10,7 +10,7 @@ explicit approval, and stops when it cannot prove that the next step is safe.
 ## What works today
 
 These results come from disposable test environments on Google Cloud, not from
-production databases. Last updated 29 December 2026.
+production databases. Last updated 30 December 2026.
 
 | Workflow | Tested on real infrastructure |
 | --- | --- |
@@ -18,13 +18,13 @@ production databases. Last updated 29 December 2026.
 | Verify a deployment | Yes |
 | Scheduled backups with point-in-time recovery | Yes |
 | Restore a backup into an isolated environment | Yes |
-| Restart the database VM | Partly. See below. |
-| Grow the data disk | Not yet. Automated tests only. |
-| Tear down an environment | Not yet completed by CtrlDB's own command. |
+| Restart the database VM | Yes. One full run so far. |
+| Grow the data disk | Not yet. See below. |
+| Tear down an environment | Yes |
 | Rotate application credentials | Not yet. Automated tests only. |
 
-In the restart test, the database restarted and returned healthy, but CtrlDB
-stopped before its own final checks completed.
+In its first real test, disk growth stopped at its last check, before changing
+the disk. The fix has not been tested on real infrastructure yet.
 
 ## How it works
 

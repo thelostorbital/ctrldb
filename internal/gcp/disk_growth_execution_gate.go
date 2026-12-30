@@ -14,6 +14,12 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
+// maxDiskGrowthAdmissionBytes bounds the combined admission, which carries the
+// whole current cost evidence. With Google's live price catalog that is about
+// 160 KB (live attempt 186, 30 Dec 2026, refused at the former 128 KB); the
+// journal record that keeps it may be 8 MB.
+const maxDiskGrowthAdmissionBytes = 2 << 20
+
 type growthExecutionReads struct {
 	cloud func(context.Context) (diskGrowthCloudAdmission, error)
 	// credential issues the host credential right after the cloud admission
@@ -81,7 +87,7 @@ func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis
 		ObservedAt, CompletedAt, ValidUntil                         time.Time
 	}{"DiskGrowthExecutionAdmissionV1", a.Scope().EnvelopeSHA256, b.sourceSHA, b.recoveryRecordsSHA, cloud.JSON(), guest.JSON(), quiescence.JSON(), started, finished, until})
 	final := clock().UTC()
-	if err != nil || len(document) > 128<<10 || ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !cloud.matches(b, a, final) || !guest.matches(b, a, final) || !quiescence.matches(b, a, final) {
+	if err != nil || len(document) > maxDiskGrowthAdmissionBytes || ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !cloud.matches(b, a, final) || !guest.matches(b, a, final) || !quiescence.matches(b, a, final) {
 		return fail(8)
 	}
 	return document, until, nil

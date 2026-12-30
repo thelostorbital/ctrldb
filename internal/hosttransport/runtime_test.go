@@ -150,6 +150,10 @@ func runtimeSSH(t *testing.T, mode string) (net.Conn, Request, hostoperation.Run
 		if strings.Contains(command.Command, " verify-runtime ") {
 			schema = "HostRuntimeVerifiedV1"
 			line, _ := reader.ReadSlice('\n')
+			line = bytes.Clone(line)
+			// The real agent answers after the client closed its input; an
+			// earlier answer could end the channel under the client's close.
+			_, _ = io.Copy(io.Discard, reader)
 			var staged hostoperation.RuntimeTransferReceipt
 			if json.Unmarshal(line, &staged) != nil {
 				return

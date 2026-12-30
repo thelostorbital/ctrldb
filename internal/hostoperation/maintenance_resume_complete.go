@@ -86,7 +86,9 @@ func (s *maintenanceResumeSession) finishResumedMaintenance(ctx context.Context)
 		}
 		return maintenanceResumeCompleted{}, ErrMaintenanceRequest
 	}
-	if s == nil || s.checkResumedServices(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) ||
+	// The live owner and both services are checked right before the record is
+	// written, below. Here only the retained local state is.
+	if s == nil || s.revalidateLocal(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) ||
 		s.bootCompleted == nil || s.bootJournal == nil || s.bootJournal.next != 13 {
 		return fail()
 	}

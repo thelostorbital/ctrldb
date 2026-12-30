@@ -107,11 +107,14 @@ func (s *maintenanceResumeSession) completeRecoveredBoot(ctx context.Context) (B
 	s.mu.Unlock()
 	ctx, cancel := context.WithDeadline(ctx, s.request.request.ValidUntil)
 	defer cancel()
+	// record runs the boot authority's fence, a full live revalidation, right
+	// before it writes. Running it separately first only spent the 30 s of the
+	// final health reading (live attempt 186 finished with 4 s left).
 	a, journal := s.engineAuthority, s.bootJournal
 	health := s.completionHealth.Health.Health
-	if a.check(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) ||
+	if !a.readyToRecord(s) || !s.currentCompletionHealth(walltime.Now()) ||
 		journal.record(ctx, bootStep{Step: "health", Manager: a.manager, Health: &health, ObservedAt: walltime.Now()}) != nil ||
-		s.checkResumedServices(ctx) != nil || a.check(ctx) != nil || !s.currentCompletionHealth(walltime.Now()) {
+		s.checkResumedServices(ctx) != nil || !a.readyToRecord(s) || !s.currentCompletionHealth(walltime.Now()) {
 		return fail()
 	}
 	completedAt := walltime.Now()

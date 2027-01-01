@@ -162,3 +162,109 @@ func TestRecoverySourceIsCanonicalAndBounded(t *testing.T) {
 		t.Fatal("non-canonical bytes accepted")
 	}
 }
+
+func recoverySourceFor(t *testing.T, r Request) RecoverySource {
+	t.Helper()
+	var manifest struct {
+		Spec struct {
+			MongoDB struct {
+				MajorLine  string `json:"majorLine"`
+				ReplicaSet string `json:"replicaSet"`
+			} `json:"mongodb"`
+			PBM struct {
+				Version string `json:"version"`
+				Prefix  string `json:"prefix"`
+			} `json:"pbm"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(r.Configuration.Manifest().JSON(), &manifest) != nil {
+		t.Fatal("manifest")
+	}
+	m := manifest.Spec
+	last := uint32(r.Now.Add(-time.Hour).Unix())
+	return RecoverySource{Schema: "DeploymentRecoverySourceV1", Account: r.Account, Project: r.Configuration.Project(), ProjectNumber: "123456789012", Bucket: "lost-environment-dr", Prefix: m.PBM.Prefix, ReplicaSet: m.MongoDB.ReplicaSet, Member: "lost-db.example.internal:27017", MongoVersion: m.MongoDB.MajorLine + ".32", PBMVersion: m.PBM.Version,
+		Backup:            RestoreBackup{Name: recoveryTestBackup, MetadataObject: m.PBM.Prefix + "/" + recoveryTestBackup + ".pbm.json", MetadataGeneration: "7", LastWriteSeconds: last, MetadataCreated: r.Now.Add(-59 * time.Minute)},
+		FirstWriteSeconds: last - 15, OplogSeconds: last + 2400, CopyObjects: 6, CopyBytes: 330, ObjectsSHA256: strings.Repeat("a", 64), CreatedAt: r.Now.Add(-time.Minute), ValidUntil: r.Now.Add(time.Hour)}
+}
+
+func TestRecoveryPlanBindsTheReviewedSource(t *testing.T) {
+	request, _ := requestFixture(t)
+	ordinary, err := Compile(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, recovering, err := ordinary.RecoverySource(request.Now); recovering || err != nil {
+		t.Fatal("an ordinary deployment recovers something", err)
+	}
+	source := recoverySourceFor(t, request)
+	encode := func(s RecoverySource) json.RawMessage {
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	request.RecoverySource = encode(source)
+	plan, err := Compile(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(plan.JSON())
+	if err != nil {
+		t.Fatal("a saved recovery plan does not parse", err)
+	}
+	got, recovering, err := parsed.RecoverySource(request.Now)
+	if err != nil || !recovering || got != source {
+		t.Fatal(got, recovering, err)
+	}
+	review, err := parsed.Review(request.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{}
+	for _, step := range review.Steps {
+		ids = append(ids, step.ID)
+	}
+	if at := slices.Index(ids, "recover-data"); at < 1 || ids[at-1] != "secure-host-stack" || ids[at+1] != "backup-and-pitr" {
+		t.Fatal("recovery is not shown in the approved steps", ids)
+	}
+	before, err := ordinary.Review(request.Now)
+	if err != nil || before.DocumentSHA256 == review.DocumentSHA256 {
+		t.Fatal("the source is not part of the approved document")
+	}
+	for name, change := range map[string]func(*RecoverySource){
+		"another account":      func(s *RecoverySource) { s.Account = "other@example.invalid" },
+		"another project":      func(s *RecoverySource) { s.Project = "other-project" },
+		"another replica set":  func(s *RecoverySource) { s.ReplicaSet = "rs9" },
+		"another MongoDB line": func(s *RecoverySource) { s.MongoVersion = "7.0.1" },
+		"another PBM version":  func(s *RecoverySource) { s.PBMVersion = "2.14.0" },
+		"another backup prefix": func(s *RecoverySource) {
+			s.Prefix = "r9"
+			s.Backup.MetadataObject = "r9/" + recoveryTestBackup + ".pbm.json"
+		},
+		"the same VM name": func(s *RecoverySource) { s.Member = request.Configuration.Instance() + ".example.internal:27017" },
+		"expired":          func(s *RecoverySource) { s.ValidUntil = request.Now },
+		"from the future": func(s *RecoverySource) {
+			s.CreatedAt, s.ValidUntil = request.Now.Add(time.Second), request.Now.Add(time.Hour)
+		},
+	} {
+		changed := source
+		change(&changed)
+		request.RecoverySource = encode(changed)
+		if _, err := Compile(request); err == nil {
+			t.Fatal(name, "accepted")
+		}
+	}
+	// The new environment must not write into the storage it recovers from.
+	for _, r := range review.Resources {
+		if r.ID != "backup" && r.ID != "dr-backup" {
+			continue
+		}
+		changed := source
+		changed.Bucket = r.Name
+		request.RecoverySource = encode(changed)
+		if _, err := Compile(request); err == nil {
+			t.Fatal("recovery from the new environment's own bucket accepted", r.ID)
+		}
+	}
+}

@@ -166,6 +166,9 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 	public := ed25519.PublicKey(enrollment.PublicKey)
 	return servePreparedHostSession(conn, server, enrollment.RunnerInput, public, func(channel io.ReadWriter, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string) error {
 		sequence, completed := uint64(0), 0
+		if next != nil {
+			stopAfter = len(input.CommandKinds())
+		}
 		var escrowChain hostoperation.EscrowStepChain
 		var storageChain hostoperation.PBMStorageStepChain
 		var storagePrior hostoperation.PBMStorageStepReceipt
@@ -284,11 +287,17 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				if escrowChain.Complete() {
 					completed++
 				}
-			case "storage", "access", "backup":
-				if completed >= len(hostoperation.ProtectionKinds()) || frame.Kind != hostoperation.ProtectionKinds()[completed] {
+			case "storage", "recover-catalog", "recover-data", "recover-accounts", "access", "backup":
+				kinds := input.CommandKinds()
+				if completed >= len(kinds) || frame.Kind != kinds[completed] {
 					return errors.New("protection ordering")
 				}
-				receipt, err := testApplyProtectionReceipt(frame, input, request, publishAccess, storagePrior)
+				var receipt []byte
+				if strings.HasPrefix(frame.Kind, "recover-") {
+					receipt, err = testRecoveryReceipt(frame, public, claim, storageChain.FinalStorageReceipt())
+				} else {
+					receipt, err = testApplyProtectionReceipt(frame, input, request, publishAccess, storagePrior)
+				}
 				if err != nil {
 					return err
 				}

@@ -681,6 +681,60 @@ Cloud clients. That fixture's apply is a `staging` manifest: the tests check
 that both commands refuse it, and run the steps after the class check
 directly. Neither has run against Google Cloud.
 
+## Recover a lost environment
+
+Use this when a deployment's server and disk are gone and its second-region
+backup bucket is not. It deploys a new environment that starts with the
+restored data. The lost environment is only read, and none of its local
+records are needed.
+
+1. Review what can be recovered. This reads the bucket and changes nothing:
+
+    ```sh
+    ctrldb provision recovery-review --account EMAIL --project PROJECT_ID \
+      --dr-bucket LOST_DR_BUCKET --prefix LOST_PREFIX --replica-set rs0 \
+      --gcloud /abs/path/to/gcloud --output /abs/recovery-source.json
+    ```
+
+    It chooses the newest completed CtrlDB backup and follows the copied oplog
+    for as long as it has no gap. The recovery point it prints is the newest
+    second the new database can hold; later writes are not in that storage.
+2. Write the manifest of the new environment. It needs new names for the
+    environment, network, VM, buckets and identities. The replica set, backup
+    prefix, MongoDB line and PBM version must be the lost environment's, and
+    point-in-time recovery must be enabled.
+3. Add `--recovery-source /abs/recovery-source.json` to `provision plan`, then
+    follow [the deployment workflow](#review-a-deployment-plan) unchanged. The
+    plan carries the reviewed source, so approving the plan approves it. A
+    source is valid for two hours; review it again after that.
+
+Apply then does two more things than usual. After the backup storage exists it
+copies exactly the reviewed objects into the new home bucket. It stops if the
+second-region storage no longer matches the review. After the new database has
+started, and before any application user exists, the host:
+
+- holds point-in-time recovery off and catalogues the copied backup;
+- restores it once, replaying the copied oplog up to the recovery point;
+- gives the administrator this deployment's password and removes every other
+  restored user and role;
+- turns point-in-time recovery on again.
+
+The normal steps follow: new application users, a first backup of the new
+environment, activation, monitoring and a new second-region copy.
+
+Before you switch the application over:
+
+- Point it at the new private address, CA certificate and secret. The lost
+  environment's database passwords do not work on the new server.
+- Create again any database user or role that CtrlDB did not create. The
+  recovery removes them and records only how many there were.
+- Keep the lost environment's buckets until the new one has its own verified
+  backup and second-region copy.
+
+A recovery copies at most 200 GiB, and its restore has to finish inside the
+90-minute host session of a deployment. The copy's storage operations and
+network transfer between regions are not part of the cost review.
+
 ## Rehearse a restore
 
 A restore rehearsal proves that a completed deployment's backups restore. It

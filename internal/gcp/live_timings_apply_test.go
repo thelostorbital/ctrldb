@@ -48,10 +48,15 @@ func TestApplyApprovedDeploymentSessionStagesWithLiveTimingsThroughSDK(t *testin
 // what only a recovery does: the copy of the backup and the three recovery
 // commands. Its restore takes longer than any evidence stays valid, so every
 // later step must observe the world again.
+//
+// It uses half of liveCallLatency. At the full value a lock renewal takes
+// about 24 s and a session's re-approval more than 90 s; over live attempts
+// 181 to 187, some 2,300 renewals had medians of 9 to 13 s and the slowest of
+// 117 re-approvals took 49 s.
 func TestApplyRecoveryWithLiveTimingsThroughSDK(t *testing.T) {
 	var provider *recoveryStorageProvider
 	testRecoverySource, testRecoveryRestoreTime = recoverySourceOnce(t, &provider), 12*time.Minute
-	testRecoveryProgress = func(next string) { setLiveSpeed(strings.HasPrefix(next, "recover-")) }
+	testRecoveryProgress = func(next string) { setRecoverySpeed(strings.HasPrefix(next, "recover-")) }
 	t.Cleanup(func() { testRecoverySource, testRecoveryRestoreTime, testRecoveryProgress = nil, 0, nil })
 	runApplyWithLiveTimings(t, "recovery copy", func(f deploymentApplySDKFixture) {
 		provider.next = f.Client.googleIdentity.base
@@ -109,10 +114,11 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(depl
 			now := time.Now()
 			t.Logf("live-timings stage %q starts at %.1fs (previous stage took %.1fs)", stage, now.Sub(began).Seconds(), now.Sub(stageBegan).Seconds())
 			stageBegan = now
-			if stage == liveFrom {
-				setLiveSpeed(true)
-			} else if testRecoverySource != nil {
-				setLiveSpeed(false)
+			if testRecoverySource != nil {
+				setRecoverySpeed(stage == liveFrom)
+			} else if stage == liveFrom {
+				providerLatencyNanos.Store(int64(liveCallLatency))
+				liveEmulationLatencyNanos.Store(int64(liveCallLatency))
 			}
 		}
 		t.Cleanup(func() { publicApplyStageHook = nil })
@@ -140,11 +146,12 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(depl
 	})
 }
 
-// setLiveSpeed makes every provider call take as long as a live one, or none.
-func setLiveSpeed(live bool) {
+// setRecoverySpeed makes a recovery's own steps as slow as measured live ones
+// and everything else instant.
+func setRecoverySpeed(live bool) {
 	latency := int64(0)
 	if live {
-		latency = int64(liveCallLatency)
+		latency = int64(liveCallLatency / 2)
 	}
 	providerLatencyNanos.Store(latency)
 	liveEmulationLatencyNanos.Store(latency)

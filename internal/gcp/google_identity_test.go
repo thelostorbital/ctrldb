@@ -443,7 +443,7 @@ func TestGoogleIdentitySnapshotIgnoresLocalSDK(t *testing.T) {
 // failure; transport failures and cancellation remain process failures.
 func TestReadIdentityFailureKinds(t *testing.T) {
 	common := commandContext{account: "operator@example.com", project: "example-project"}
-	for _, fault := range []string{"foreign account", "project denied", "transport", "canceled"} {
+	for _, fault := range []string{"foreign account", "foreign quota project", "project denied", "transport", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			user, project, status := identityUserFixture, identityProjectFixture, 200
 			want := ReadFailureIdentity
@@ -460,6 +460,11 @@ func TestReadIdentityFailureKinds(t *testing.T) {
 				r.base = identityRoundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic transport failure") })
 			}
 			c, _ := googleSnapshotClientFixture(t, r)
+			if fault == "foreign quota project" {
+				if err := os.WriteFile(r.filename, []byte(strings.ReplaceAll(identityADCFixture, "example-project", "other-project")), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "canceled" {
@@ -469,6 +474,9 @@ func TestReadIdentityFailureKinds(t *testing.T) {
 			var failure *ReadError
 			if !errors.As(err, &failure) || failure.kind != want || failure.source != schemaIdentity {
 				t.Fatalf("%s reported %v, want kind %v", fault, err, want)
+			}
+			if (failure.processReason == quotaProjectMismatch) != (fault == "foreign quota project") || strings.Contains(err.Error(), "other-project") {
+				t.Fatalf("%s explained as %v", fault, err)
 			}
 		})
 	}

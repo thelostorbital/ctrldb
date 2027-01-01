@@ -30,6 +30,58 @@ explicitly selected SSH agent. Provisioning enrolls that exact key; later
 maintenance requires it. A public-key file alone cannot recover signing access.
 CtrlDB does not export or persist the private key for you.
 
+## Prepare a new project
+
+CtrlDB checks these prerequisites but does not create them. Replace the
+placeholders and run the commands as a project owner.
+
+1. Turn on the services that planning reads. `provision apply` enables the
+    remaining ones in its reviewed list.
+
+    ```sh
+    gcloud services enable cloudbilling.googleapis.com \
+      cloudresourcemanager.googleapis.com compute.googleapis.com \
+      iam.googleapis.com policytroubleshooter.googleapis.com \
+      secretmanager.googleapis.com serviceusage.googleapis.com \
+      --project=PROJECT_ID
+    ```
+
+2. Set the quota project of your Application Default Credentials, as in
+    [Google Cloud access](distribution.md#google-cloud-access).
+3. Create the operator and application service accounts that the manifest
+    names with `gcloud iam service-accounts create`. Apply creates the host and
+    transfer accounts.
+4. Turn on Data Access audit logs: `DATA_READ` and `DATA_WRITE` for
+    `secretmanager.googleapis.com`, and `ADMIN_READ`, `DATA_READ` and
+    `DATA_WRITE` for `storage.googleapis.com`.
+5. Create the project's bucket deletion guard. Apply refuses to run without
+    it, and CtrlDB never removes it. Creating it needs the Deny Admin role on
+    the organization. Save this as `guard.json`:
+
+    ```json
+    {
+      "displayName": "CtrlDB bucket deletion guard",
+      "annotations": {"purpose": "bucket-deletion-guard"},
+      "rules": [{"denyRule": {
+        "deniedPrincipals": ["principalSet://goog/public:all"],
+        "deniedPermissions": [
+          "storage.googleapis.com/buckets.delete",
+          "cloudresourcemanager.googleapis.com/projects.delete"
+        ]
+      }}]
+    }
+    ```
+
+    ```sh
+    gcloud iam policies create GUARD_ID --kind=denypolicies \
+      --attachment-point=cloudresourcemanager.googleapis.com%2Fprojects%2FPROJECT_ID \
+      --policy-file=guard.json
+    ```
+
+    Save the policy with `gcloud iam policies get --format=json`, using the
+    project number in the attachment point. That file is the `--guard-policy`
+    input. See [provisioning review](provisioning-review.md).
+
 ## Follow the single-node workflow
 
 1. **Inspect, plan and approve.** Follow the

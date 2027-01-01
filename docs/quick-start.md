@@ -35,15 +35,17 @@ CtrlDB does not export or persist the private key for you.
 CtrlDB checks these prerequisites but does not create them. Replace the
 placeholders and run the commands as a project owner.
 
-1. Turn on the services that planning reads. `provision apply` enables the
-    remaining ones in its reviewed list.
+1. Turn on the services that planning and the first apply step use. Planning
+    stops when a service it reads is off. `provision apply` enables the
+    remaining ones in its reviewed list: IAP, Monitoring, OS Login and Storage
+    Transfer.
 
     ```sh
     gcloud services enable cloudbilling.googleapis.com \
       cloudresourcemanager.googleapis.com compute.googleapis.com \
       iam.googleapis.com policytroubleshooter.googleapis.com \
       secretmanager.googleapis.com serviceusage.googleapis.com \
-      --project=PROJECT_ID
+      storage.googleapis.com --project=PROJECT_ID
     ```
 
 2. Set the quota project of your Application Default Credentials, as in

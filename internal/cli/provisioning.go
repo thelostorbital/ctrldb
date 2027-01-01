@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -155,6 +156,10 @@ func (run *invocation) provisioning(args []string) int {
 		return ExitPreconditionFailed
 	}
 	if args[0] == "plan" {
+		if off := disabledServices(observed); len(off) != 0 {
+			run.errorf("these Google services are off in the project and apply needs them from its first step; run: gcloud services enable %s --project=%s", strings.Join(off, " "), target.Project())
+			return ExitPreconditionFailed
+		}
 		imageRequest, err := provision.BootImageRequest(target, *account)
 		if err != nil {
 			run.errorf("image inputs rejected: %v", err)
@@ -231,4 +236,16 @@ func (run *invocation) provisioning(args []string) int {
 	}
 	run.outputf("observed %d resources across %d inventory kinds in %s; valid until %s; readiness and mutation permission remain unverified", len(observed.Resources()), len(observation.ProvisioningResourceKinds()), observed.Project(), observed.ValidUntil().Format(time.RFC3339))
 	return ExitOK
+}
+
+// disabledServices lists the inventory services that are off. Apply turns on
+// the rest of its reviewed list only after it has created its first buckets.
+func disabledServices(v observation.ProvisioningInventory) []string {
+	var off []string
+	for _, service := range v.APIs() {
+		if service.State != observation.APIEnabled {
+			off = append(off, service.Name)
+		}
+	}
+	return off
 }

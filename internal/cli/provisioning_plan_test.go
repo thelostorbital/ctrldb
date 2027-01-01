@@ -12,6 +12,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
-func planningCLIObserver(t *testing.T, collision bool) ProvisioningObserver {
+func planningCLIObserver(t *testing.T, collision bool, off ...string) ProvisioningObserver {
 	t.Helper()
 	return provisioningObserverFunc(func(_ context.Context, r gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error) {
 		c := r.Configuration
@@ -31,7 +32,11 @@ func planningCLIObserver(t *testing.T, collision bool) ProvisioningObserver {
 			MachineTypes: []observation.MachineType{{Name: c.MachineType(), Zone: c.Zone(), GuestCPUs: 2, MemoryMiB: 4096, ProviderID: provider("zones/" + c.Zone() + "/machineTypes/" + c.MachineType())}},
 		}
 		for _, name := range observation.ProvisioningInventoryAPIs() {
-			seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
+			state := observation.APIEnabled
+			if slices.Contains(off, name) {
+				state = observation.APIDisabled
+			}
+			seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: state})
 		}
 		accounts, _ := provision.PrerequisiteServiceAccounts(c)
 		for i, account := range accounts {
@@ -94,6 +99,19 @@ func TestProvisioningPlanWritesNothingForExistingTarget(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("rejected target produced a plan")
+	}
+}
+
+// Apply creates its first bucket before it turns on any service, so a plan for
+// a project where a needed service is off could never be applied.
+func TestProvisioningPlanNamesServicesThatAreOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false, "storage.googleapis.com", "secretmanager.googleapis.com"), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
+	if result.code != ExitPreconditionFailed || !strings.Contains(result.stderr, "gcloud services enable secretmanager.googleapis.com storage.googleapis.com --project=") {
+		t.Fatal(result)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("a plan that cannot be applied was written")
 	}
 }
 

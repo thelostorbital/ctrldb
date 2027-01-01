@@ -74,6 +74,43 @@ func dialHost(ctx context.Context, dial Dial, base error) (net.Conn, error) {
 	return conn, nil
 }
 
+// hostProbeTime bounds one probe connection.
+const hostProbeTime = 20 * time.Second
+
+// ProbeHost reports whether one connection reaches the host's SSH server: it
+// reads the version line that a server sends first, then closes. It sends
+// nothing, signs in to nothing and proves no identity, so a caller may repeat
+// it. A relay can accept a tunnel and still drop it before the host.
+func ProbeHost(ctx context.Context, dial Dial) error {
+	if ctx == nil || ctx.Err() != nil || dial == nil {
+		return errSession
+	}
+	conn, err := dialHost(ctx, dial, errSession)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if conn.SetReadDeadline(time.Now().Add(hostProbeTime)) != nil {
+		return errSession
+	}
+	// RFC 4253, section 4.2: the line has at most 255 characters.
+	line := make([]byte, 0, 255)
+	for one := make([]byte, 1); len(line) < cap(line); {
+		if _, err := io.ReadFull(conn, one); err != nil {
+			return errSession
+		}
+		if line = append(line, one[0]); one[0] == '\n' {
+			if bytes.HasPrefix(line, []byte("SSH-2.0-")) {
+				return nil
+			}
+			return errSession
+		}
+	}
+	return errSession
+}
+
 // Open takes ownership of conn even on failure. It requests no PTY, forwarding,
 // agent access, or user-controlled remote command. SSH host trust is exact-key
 // equality, never TOFU. A successful SSH exit is only transport completion.

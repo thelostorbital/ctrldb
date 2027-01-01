@@ -150,6 +150,9 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err = s.revalidate(ctx); err != nil {
 		return err
 	}
+	if err = s.awaitHostConnection(ctx); err != nil {
+		return err
+	}
 	s.signLast = true
 	if err = s.authorize(ctx); err != nil {
 		return err
@@ -206,6 +209,40 @@ var (
 	bootstrapAnnouncementWait     = 20 * time.Minute
 	bootstrapAnnouncementInterval = 15 * time.Second
 )
+
+// A project's first IAP tunnels can be accepted and then dropped before they
+// reach the VM. In the first deployment to a new project (1 January 2027) the
+// VM's own log showed no connection when the installation was dispatched, 21
+// minutes after apply had turned IAP on, and a tunnel 90 seconds later worked.
+// Tests shorten both.
+var (
+	hostConnectionWait     = 10 * time.Minute
+	hostConnectionInterval = 15 * time.Second
+)
+
+// awaitHostConnection waits until a tunnel reaches the new VM's SSH server,
+// before any certificate is requested or any command is dispatched. A probe
+// changes nothing, so it may be repeated; the installation itself still runs
+// once.
+func (s *deploymentHostInstaller) awaitHostConnection(ctx context.Context) error {
+	until := time.Now().Add(hostConnectionWait)
+	dial := func(ctx context.Context) (net.Conn, error) {
+		return s.env.stageClient().boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.inputs.Zone, s.inputs.Instance}, time.Now().UTC().Add(time.Minute))
+	}
+	for {
+		if hosttransport.ProbeHost(ctx, dial) == nil {
+			return nil
+		}
+		if ctx.Err() != nil || !s.env.stageCurrent(ctx) || !time.Now().Add(hostConnectionInterval).Before(until) {
+			return refusalError{errDeploymentHostInstallation, "no tunnel reached the new VM's SSH server"}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(hostConnectionInterval):
+		}
+	}
+}
 
 // awaitBootstrapHostKey repeats the full serial observation until the first
 // announcement is present, the stage's authority lapses, or the wait ends. It

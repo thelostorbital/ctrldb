@@ -83,6 +83,31 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 
 type hostInstallIAPFixture struct{ Address, Instance string }
 
+// serveHostProbe answers the connection check that precedes an installation.
+// As in a new project, the relay accepts two tunnels and drops them before one
+// reaches the host. A probe must send nothing.
+func serveHostProbe(listener net.Listener) error {
+	for attempt := range 3 {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		if attempt < 2 {
+			_ = conn.Close()
+			continue
+		}
+		_, err = conn.Write([]byte("SSH-2.0-fixture\r\n"))
+		sent, _ := io.ReadAll(conn) // Ends when the probe closes its tunnel.
+		_ = conn.Close()
+		if err != nil || len(sent) != 0 {
+			return errors.New("host probe sent data or failed")
+		}
+	}
+	return nil
+}
+
+func init() { hostConnectionInterval = 10 * time.Millisecond }
+
 // Only the synthetic gcloud test executable uses this loopback forwarding path.
 // Production still launches its ordinary scoped IAP process and pinned SSH.
 func runHostInstallIAPFixture() bool {
@@ -173,6 +198,10 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	done := make(chan error, 1)
 	go func() {
 		var receipt hosttransport.BootstrapReceipt
+		if err := serveHostProbe(listener); err != nil {
+			done <- err
+			return
+		}
 		for pass := 0; pass < 2; pass++ {
 			conn, err := listener.Accept()
 			if err != nil {

@@ -329,6 +329,9 @@ func servePublicApplyHost(listener net.Listener, server *ssh.ServerConfig, artif
 	volumeRequests := make(chan hosttransport.VolumeRequest, 2)
 	runtimeRequests := make(chan hostoperation.RuntimeTransferRequest, 2)
 	runnerInputs := make(chan hostoperation.RunnerInput, 1)
+	if err := serveHostProbe(listener); err != nil {
+		return fmt.Errorf("session 0: %w", err)
+	}
 	for pass := 0; pass < 10; pass++ {
 		conn, err := listener.Accept()
 		if err != nil {

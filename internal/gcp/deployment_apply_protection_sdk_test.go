@@ -301,6 +301,23 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				if err != nil {
 					return err
 				}
+				if frame.Kind == "recover-data" {
+					for finished := time.Now().Add(testRecoveryRestoreTime); time.Now().Before(finished); {
+						renewal, err := readTestControllerFrame(channel)
+						if err != nil || renewal.Kind != "ownership" || !ed25519.Verify(public, renewal.Document, renewal.Signature) {
+							return fmt.Errorf("ownership during the restore: %q %w", renewal.Kind, err)
+						}
+						sequence++
+						var proof hostoperation.ControllerOwnershipProof
+						if json.Unmarshal(renewal.Document, &proof) != nil || proof.ClaimSHA256 != claim || proof.Sequence != sequence {
+							return errors.New("ownership binding during the restore")
+						}
+						ack, _ := json.Marshal(hostoperation.ControllerOwnershipAcknowledgement{Schema: "HostControllerOwnershipRecordedV1", ClaimSHA256: claim, Sequence: sequence, ProofSHA256: backupHash(renewal.Document)})
+						if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "ownership-recorded", Document: ack}); err != nil {
+							return err
+						}
+					}
+				}
 				result, _ := json.Marshal(struct {
 					Schema    string          `json:"schema"`
 					Kind      string          `json:"kind"`

@@ -30,6 +30,10 @@ import (
 // environment; nil for every other test.
 var testRecoverySource func(config.ProvisioningConfiguration, string, time.Time) json.RawMessage
 
+// testRecoveryRestoreTime is how long the fixture host reports nothing but
+// ownership after the restore command, as a real restore does.
+var testRecoveryRestoreTime time.Duration
+
 // recoveryStorageProvider is a lost environment's second-region bucket and the
 // new home bucket's objects, in front of the composite provider. The lost
 // bucket only answers reads.
@@ -67,6 +71,7 @@ func (p *recoveryStorageProvider) RoundTrip(r *http.Request) (*http.Response, er
 	if r.URL.Host != "storage.googleapis.com" {
 		return p.next.RoundTrip(r)
 	}
+	time.Sleep(providerLatency())
 	q := r.URL.Query()
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -75,9 +75,9 @@ placeholders and run the commands as a project owner.
     ```
 
     ```sh
+    POINT=cloudresourcemanager.googleapis.com%2Fprojects%2FPROJECT_ID
     gcloud iam policies create GUARD_ID --kind=denypolicies \
-      --attachment-point=cloudresourcemanager.googleapis.com%2Fprojects%2FPROJECT_ID \
-      --policy-file=guard.json
+      --attachment-point="$POINT" --policy-file=guard.json
     ```
 
     Save the policy with `gcloud iam policies get --format=json`, using the

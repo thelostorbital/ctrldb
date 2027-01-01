@@ -36,10 +36,30 @@ type PBMStorageSnapshot struct {
 // ObservePBMStorage brackets find with exact index verification over the pinned private
 // transport as the heartbeat observer. It never calls PBM's mutating SDK.
 func ObservePBMStorage(ctx context.Context, id Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration) (snapshot PBMStorageSnapshot, err error) {
-	if ctx == nil || ctx.Err() != nil {
+	expected, err := expectedPBMStorage(desired)
+	if err != nil {
 		return snapshot, errStorageObservation
 	}
-	if _, err := expectedPBMStorage(desired); err != nil {
+	return observePBMStorageExpected(ctx, id, ca, password, desired, expected)
+}
+
+// ObservePausedPBMStorage is ObservePBMStorage while a recovery holds PITR
+// off: the approved configuration with only pitr.enabled false. It must never
+// satisfy a check that requires the approved configuration itself.
+func ObservePausedPBMStorage(ctx context.Context, id Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration) (PBMPITRMaintenanceState, error) {
+	expected, err := maintenancePBMProjection(desired, false)
+	if err != nil {
+		return PBMPITRMaintenanceState{}, errStorageObservation
+	}
+	snapshot, err := observePBMStorageExpected(ctx, id, ca, password, desired, expected)
+	if err != nil {
+		return PBMPITRMaintenanceState{}, err
+	}
+	return PBMPITRMaintenanceState{Storage: snapshot, Enabled: false}, nil
+}
+
+func observePBMStorageExpected(ctx context.Context, id Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration, expected bson.Raw) (snapshot PBMStorageSnapshot, err error) {
+	if ctx == nil || ctx.Err() != nil {
 		return snapshot, errStorageObservation
 	}
 	opts, err := clientOptions(id, ca, password, walltime.Now())
@@ -84,7 +104,7 @@ func ObservePBMStorage(ctx context.Context, id Identity, ca []byte, password hos
 	if err != nil || ctx.Err() != nil {
 		return snapshot, errStorageObservation
 	}
-	snapshot, err = parsePBMStorage(result, last, id, desired, walltime.Now())
+	snapshot, err = parsePBMStorageExpected(result, last, id, desired, expected, walltime.Now())
 	if err != nil || before.after(snapshot.ClusterTime) {
 		return PBMStorageSnapshot{}, errStorageObservation
 	}

@@ -675,11 +675,12 @@ accepts that record: `teardown-review` lists only the verified resources and
 shows each uncertain step as retained. A second close of the same apply is
 refused. Every refusal names its step.
 
-**Verification status:** the close and the teardown that follows are
-exercised against the fixture provider only, through the official Google
-Cloud clients. That fixture's apply is a `staging` manifest: the tests check
-that both commands refuse it, and run the steps after the class check
-directly. Neither has run against Google Cloud.
+**Verification status:** on 1 January 2027 the review and the close ran against
+Google Cloud for an apply that had failed while it installed the host. The
+teardown that followed deleted the VM, its disks and the host's project binding,
+then stopped because it did not accept the project policy left without any
+conditional binding. That is fixed and tested against the fixture provider, but
+a complete teardown after a close has not yet run against Google Cloud.
 
 ## Recover a lost environment
 

@@ -166,7 +166,7 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 		same = v.Name == r.Name && teardownSameTime(v.CreationTime, r.ID)
 	case "project-binding":
 		updated, found, err := teardownWithoutMember(o.Resource, r.Name, r.ID)
-		if err != nil || v.Version != 3 || v.Etag == "" {
+		if err != nil || !teardownPolicyVersion(v.Version, v.Bindings) || v.Etag == "" {
 			return teardownCurrent{}, errTeardown
 		}
 		if !found {
@@ -179,6 +179,25 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 		return teardownCurrent{}, errTeardown
 	}
 	return c, nil
+}
+
+// teardownPolicyVersion accepts the version that Google returns for a policy
+// with these bindings. It is 3 while any binding has a condition. Once the
+// last one is gone it is 1, although version 3 was requested and written: a
+// new project has no other conditional binding (live, 1 January 2027).
+func teardownPolicyVersion(version int, bindings []json.RawMessage) bool {
+	if version == 3 {
+		return true
+	}
+	for _, raw := range bindings {
+		var binding struct {
+			Condition json.RawMessage `json:"condition"`
+		}
+		if json.Unmarshal(raw, &binding) != nil || len(binding.Condition) != 0 {
+			return false
+		}
+	}
+	return version == 1
 }
 
 func teardownSameSecret(observed, recorded string) bool {
@@ -221,6 +240,7 @@ func teardownWithoutMember(raw []byte, role, member string) (json.RawMessage, bo
 		kept = append(kept, binding)
 	}
 	policy["bindings"] = kept
+	policy["version"] = 3 // What a write must ask for, whatever the read returned.
 	updated, err := json.Marshal(policy)
 	return updated, found, err
 }

@@ -230,7 +230,7 @@ func (p *teardownSDKProvider) policy(base map[string]any) map[string]any {
 	for k, v := range base {
 		policy[k] = v
 	}
-	policy["version"], policy["etag"] = 3, p.etag()
+	policy["etag"] = p.etag()
 	bindings, _ := policy["bindings"].([]any)
 	roles := make([]string, 0, len(p.bindings))
 	for role := range p.bindings {
@@ -243,6 +243,7 @@ func (p *teardownSDKProvider) policy(base map[string]any) map[string]any {
 		}
 	}
 	policy["bindings"] = bindings
+	policy["version"] = returnedPolicyVersion(policy["bindings"])
 	return policy
 }
 

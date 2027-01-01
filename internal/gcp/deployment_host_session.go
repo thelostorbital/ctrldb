@@ -194,7 +194,7 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	if err != nil {
 		return progress, err
 	}
-	if outcomeErr != nil || !s.escrowWrite.valid() || !progress.Activated || !progress.PITRBytesRecorded || progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
+	if outcomeErr != nil || !s.escrowWrite.valid() || !progress.Activated || !progress.PITRBytesRecorded || progress.ProtectionCompleted != len(s.commandKinds()) {
 		return progress, errDeploymentHostSession
 	}
 	// Activation is a milestone, not closure: ownership is still held until
@@ -334,7 +334,8 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 		storageKey := s.protectionKey("storage")
 		needStorage := len(s.issued[storageKey]) == 0 && request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-protectionMargin)))
 		accessDone := len(s.verified["access"]) != 0
-		needGrant := request != nil && storageDone && !accessDone && len(s.issued["access"]) == 0
+		recovered := s.access.p.recovery == nil || len(s.verified["recover-accounts"]) != 0
+		needGrant := request != nil && storageDone && recovered && !accessDone && len(s.issued["access"]) == 0
 		needReadback := request != nil && accessDone && s.readback == nil
 		needCustody := request != nil && accessDone && s.readback != nil && len(s.issued["backup"]) == 0
 		var accessReceipt *hostoperation.AccessReceipt
@@ -475,6 +476,14 @@ func (s *deploymentHostSession) clearProtectionFailure(kind string) {
 	if strings.HasPrefix(s.protectionFailure, kind+"-") || strings.HasPrefix(s.protectionFailure, kind+" ") {
 		s.protectionFailure = ""
 	}
+}
+
+// commandKinds is the order the enrolled host is served.
+func (s *deploymentHostSession) commandKinds() []string {
+	if s.access.p.recovery != nil {
+		return hostoperation.RecoveryKinds()
+	}
+	return hostoperation.ProtectionKinds()
 }
 
 func (s *deploymentHostSession) pause(ctx context.Context, d time.Duration) {
@@ -836,6 +845,27 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		}
 		s.issued[key] = document
 		return bytes.Clone(document), nil
+	case "recover-catalog", "recover-data", "recover-accounts":
+		p := s.access.p
+		now := p.owner.store.read.clock().UTC()
+		desired, err := hostPBMStorage(p)
+		if err != nil || p.recovery == nil || len(s.verified["storage"]) == 0 {
+			return nil, hostIssueRefusal{"recovery-state"}
+		}
+		storage := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
+		permit, ok := p.recovery.permit(kind, storage, now, until, request.ExpiresAt)
+		if !ok {
+			return nil, hostIssueRefusal{"recovery-permit"}
+		}
+		if kind != "recover-data" && !permitCoversRun(permit.ValidUntil, now, min(p.owner.store.read.evidenceTTL, control.EnvironmentLockLease), recoveryPermitMinimumRun) {
+			return nil, hostoperation.ErrProtectionPending
+		}
+		document, err := json.Marshal(permit)
+		if err != nil {
+			return nil, hostIssueRefusal{"document"}
+		}
+		s.issued[key] = document
+		return bytes.Clone(document), nil
 	case "storage", "backup":
 		p := s.access.p
 		now := p.owner.store.read.clock().UTC()
@@ -958,6 +988,14 @@ func (s *deploymentHostSession) VerifyHostProtectionResult(ctx context.Context, 
 		if err := s.acceptStorageStep(document, result, s.access.p.owner.store.read.clock().UTC()); err != nil {
 			return err
 		}
+	}
+	if kind == "recover-accounts" {
+		var receipt hostoperation.RecoveryAccountsReceipt
+		if json.Unmarshal(result, &receipt) != nil || !receipt.Verified {
+			return errDeploymentHostSession
+		}
+		// The backup permit binds the storage configuration stored now.
+		s.receipt = &receipt.Storage
 	}
 	if kind == "access" {
 		var receipt hostoperation.AccessReceipt

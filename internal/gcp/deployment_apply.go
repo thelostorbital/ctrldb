@@ -101,6 +101,10 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 		return result, fmt.Errorf("%w: network and identities: %w", errDeploymentApply, err)
 	}
 	result.Completed = append(result.Completed, "network, router, address and identities")
+	_, recovering, err := r.provider.plan.RecoverySource(c.clock().UTC())
+	if err != nil {
+		return result, fmt.Errorf("%w: recovery source: %w", errDeploymentApply, err)
+	}
 	stages := []struct {
 		name string
 		run  func(context.Context) ([]byte, error)
@@ -116,12 +120,16 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 		{"host runtime", func(ctx context.Context) ([]byte, error) { return r.stageRuntime(ctx, o.Runtime) }},
 		{"credential escrow", r.createEscrow},
 		{"protected backup storage", r.createBackupStorage},
+		{"recovery copy", r.copyRecoveryBackup},
 		{"host metric grant", r.createHostMetrics},
 		{"controller enrollment", func(ctx context.Context) ([]byte, error) {
 			return r.enrollHost(ctx, o.ControllerKey, o.ControllerKeySHA256)
 		}},
 	}
 	for _, stage := range stages {
+		if stage.name == "recovery copy" && !recovering {
+			continue
+		}
 		progress(stage.name)
 		if _, err := stage.run(ctx); err != nil {
 			return result, fmt.Errorf("%w: %s: %w", errDeploymentApply, stage.name, err)

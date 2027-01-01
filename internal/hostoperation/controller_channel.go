@@ -24,6 +24,7 @@ import (
 type ControllerChannel struct {
 	activationProposed bool
 	restoreMode        bool
+	recoveryMode       bool
 	ctx                context.Context
 	cancel             context.CancelFunc
 	conn               net.Conn

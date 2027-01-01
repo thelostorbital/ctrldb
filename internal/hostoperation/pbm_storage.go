@@ -18,8 +18,22 @@ import (
 // a matching configuration does not prove this operation wrote it, and must
 // never substitute for a creation receipt or storage-protection proof.
 func (s *StartedPBM) ObserveStorage(ctx context.Context, desired host.PBMStorageConfiguration) (hostmongo.PBMStorageSnapshot, error) {
-	if s == nil || ctx == nil || ctx.Err() != nil || s.inputs == nil || s.inputs.inputs == nil || s.inputs.inputs.claim == nil || s.authority == nil || s.authority.job == nil || s.authority.running == nil {
+	var observed hostmongo.PBMStorageSnapshot
+	err := s.observeStorageWith(ctx, desired, func(ctx context.Context, id hostmongo.Identity, ca []byte) (err error) {
+		observed, err = hostmongo.ObservePBMStorage(ctx, id, ca, s.inputs.password, desired)
+		return err
+	})
+	if err != nil {
 		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
+	}
+	return observed, nil
+}
+
+// observeStorageWith runs one read of the stored PBM configuration between two
+// checks of the original process and records.
+func (s *StartedPBM) observeStorageWith(ctx context.Context, desired host.PBMStorageConfiguration, read func(context.Context, hostmongo.Identity, []byte) error) error {
+	if s == nil || ctx == nil || ctx.Err() != nil || s.inputs == nil || s.inputs.inputs == nil || s.inputs.inputs.claim == nil || s.authority == nil || s.authority.job == nil || s.authority.running == nil {
+		return errEngineInstall
 	}
 	a := s.authority
 	a.job.mu.Lock()
@@ -27,7 +41,7 @@ func (s *StartedPBM) ObserveStorage(ctx context.Context, desired host.PBMStorage
 	c := s.inputs.inputs.claim
 	// Refuse a foreign manifest before any Docker or database observation.
 	if desired.ManifestRevision() != c.record.Request.ManifestSHA256 || desired.SHA256() == "" || len(a.heartbeatEvidence.data) == 0 {
-		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
+		return errEngineInstall
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.record.Request.ExpiresAt)
 	defer cancel()
@@ -44,7 +58,7 @@ func (s *StartedPBM) ObserveStorage(ctx context.Context, desired host.PBMStorage
 		return a.withCurrent(ctx, func(c *Claim) error { return a.verifyRecordsLocked() })
 	}
 	if check() != nil {
-		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
+		return errEngineInstall
 	}
 	c.mu.Lock()
 	ca, err := readPBMCA(c.root)
@@ -55,13 +69,13 @@ func (s *StartedPBM) ObserveStorage(ctx context.Context, desired host.PBMStorage
 	c.mu.Unlock()
 	defer clear(ca)
 	if err != nil {
-		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
+		return errEngineInstall
 	}
 	started := time.Now()
-	observed, err := hostmongo.ObservePBMStorage(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, s.inputs.password, desired)
+	err = read(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca)
 	phaseSince(ctx, "observe-read", started)
 	if err != nil || check() != nil || ctx.Err() != nil {
-		return hostmongo.PBMStorageSnapshot{}, errEngineInstall
+		return errEngineInstall
 	}
-	return observed, nil
+	return nil
 }

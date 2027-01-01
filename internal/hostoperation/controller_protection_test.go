@@ -41,7 +41,7 @@ func TestControllerProtectionRefusesInvalidPermitsWithoutWrites(t *testing.T) {
 			t.Fatal("unverified permit dispatched", kind)
 		}
 	}
-	if c.ServeProtection(state, config.ProvisioningConfiguration{}) == nil {
+	if c.ServeProtection(state, config.ProvisioningConfiguration{}, false) == nil {
 		t.Fatal("unbound manifest accepted")
 	}
 	after, err := os.ReadDir(claim.root.Name())

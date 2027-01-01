@@ -95,6 +95,8 @@ type approvedPrivateNetwork struct {
 	routerSubmission                      routerSubmission
 	routerOperation, routerReadback       []byte
 	children                              []subnetParentAttachment
+	// recovery is set once a lost environment's reviewed backup is copied.
+	recovery *environmentRecovery
 }
 
 func (p *approvedPrivateNetwork) poison(err *error) {

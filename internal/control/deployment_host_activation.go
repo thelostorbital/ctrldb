@@ -27,13 +27,13 @@ type deploymentHostActivation struct {
 }
 
 func (a *deploymentHostAdmission) activationAvailable() bool {
-	return !a.lost && a.recorded && a.protectionCompleted == len(hostoperation.ProtectionKinds()) && a.protection == nil && a.refresh == nil && a.backupBytesRecorded && a.activation.ready != nil && a.milestoneCurrent()
+	return !a.lost && a.recorded && a.protectionCompleted == len(a.kinds()) && a.protection == nil && a.refresh == nil && a.backupBytesRecorded && a.activation.ready != nil && a.milestoneCurrent()
 }
 
 // recordActivationReady persists the host's public proposal. It never signs.
 func (a *deploymentHostAdmission) recordActivationReady(frame hostoperation.ControllerFrame) error {
 	var ready hostoperation.ActivationReady
-	if a.activation.ready != nil || a.protectionCompleted != len(hostoperation.ProtectionKinds()) || !a.backupState.Complete() || !a.backupState.WindowObserved() || json.Unmarshal(frame.Document, &ready) != nil {
+	if a.activation.ready != nil || a.protectionCompleted != len(a.kinds()) || !a.backupState.Complete() || !a.backupState.WindowObserved() || json.Unmarshal(frame.Document, &ready) != nil {
 		return a.fail()
 	}
 	canonical, err := json.Marshal(ready)

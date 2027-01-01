@@ -66,10 +66,13 @@ type deploymentHostAdmission struct {
 	storageReceipt      hostoperation.PBMStorageReceipt
 	backupReceipt       hostmongo.BackupDispatchReceipt
 	restoreBase         *hostoperation.RestoreRehearsalReceipt
-	restoreReceipts     []hostoperation.RestoreRehearsalReceipt
-	backupState         hostoperation.BackupObservationState
-	backupBytesRecorded bool
-	activation          deploymentHostActivation
+	// recoverCatalog is what a recovery's catalogue step found in the copy, and
+	// recovery its latest completed catalogue or restore.
+	recoverCatalog, recovery *hostoperation.RestoreRehearsalReceipt
+	restoreReceipts          []hostoperation.RestoreRehearsalReceipt
+	backupState              hostoperation.BackupObservationState
+	backupBytesRecorded      bool
+	activation               deploymentHostActivation
 }
 
 func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key crypto.Signer, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {

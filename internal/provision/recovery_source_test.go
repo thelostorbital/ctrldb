@@ -40,7 +40,7 @@ func recoveryTestStorage() (time.Time, RecoveryWrites, []RecoveryObject) {
 
 func TestRecoverySelectsTheBackupAndItsUnbrokenOplog(t *testing.T) {
 	last, writes, objects := recoveryTestStorage()
-	selected, oplog, err := SelectRecoveryObjects(objects, "r1", "rs0", recoveryTestBackup, writes)
+	selected, oplog, err := SelectRecoveryObjects(objects, "r1", "rs0", recoveryTestBackup, writes, 0)
 	if err != nil || oplog != uint32(last.Add(40*time.Minute).Unix()) || len(selected) != 6 {
 		t.Fatalf("selected %d objects to %d: %v", len(selected), oplog, err)
 	}
@@ -54,9 +54,15 @@ func TestRecoverySelectsTheBackupAndItsUnbrokenOplog(t *testing.T) {
 	}
 	// The order of the listing does not matter.
 	slices.Reverse(objects)
-	again, _, err := SelectRecoveryObjects(objects, "r1", "rs0", recoveryTestBackup, writes)
+	again, _, err := SelectRecoveryObjects(objects, "r1", "rs0", recoveryTestBackup, writes, 0)
 	if err != nil || !slices.Equal(again, selected) {
 		t.Fatal("selection depends on the listing order")
+	}
+	// Storage that kept growing still selects what was reviewed.
+	grown := append(slices.Clone(objects), recoveryTestChunk(last.Add(40*time.Minute), last.Add(55*time.Minute), 1, 1))
+	again, through, err := SelectRecoveryObjects(grown, "r1", "rs0", recoveryTestBackup, writes, oplog)
+	if err != nil || through != oplog || !slices.Equal(again, selected) {
+		t.Fatal("a later chunk changed the reviewed selection", through, err)
 	}
 	digest, total, err := RecoveryObjectsDigest(selected)
 	if err != nil || len(digest) != 64 || total != 330 {
@@ -77,7 +83,7 @@ func TestRecoveryNeverReachesPastAGap(t *testing.T) {
 		{"first chunk missing", 7, 0, 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			selected, oplog, err := SelectRecoveryObjects(slices.Delete(slices.Clone(objects), test.remove, test.remove+1), "r1", "rs0", recoveryTestBackup, writes)
+			selected, oplog, err := SelectRecoveryObjects(slices.Delete(slices.Clone(objects), test.remove, test.remove+1), "r1", "rs0", recoveryTestBackup, writes, 0)
 			want := uint32(0)
 			if test.want != 0 {
 				want = uint32(last.Add(test.want).Unix())
@@ -90,7 +96,7 @@ func TestRecoveryNeverReachesPastAGap(t *testing.T) {
 	// One increment missing between two chunks is a gap too.
 	gapped := slices.Clone(objects)
 	gapped[8] = recoveryTestChunk(last.Add(10*time.Minute), last.Add(25*time.Minute), 5, 1)
-	if _, oplog, err := SelectRecoveryObjects(gapped, "r1", "rs0", recoveryTestBackup, writes); err != nil || oplog != uint32(last.Add(10*time.Minute).Unix()) {
+	if _, oplog, err := SelectRecoveryObjects(gapped, "r1", "rs0", recoveryTestBackup, writes, 0); err != nil || oplog != uint32(last.Add(10*time.Minute).Unix()) {
 		t.Fatal("an increment gap was crossed", oplog, err)
 	}
 }
@@ -102,14 +108,14 @@ func TestRecoveryRefusesIncompleteOrUnknownStorage(t *testing.T) {
 		"no data":       func(o []RecoveryObject) []RecoveryObject { return slices.Delete(o, 1, 3) },
 		"unknown chunk": func(o []RecoveryObject) []RecoveryObject { o[7].Name += ".tmp"; return o },
 	} {
-		if _, _, err := SelectRecoveryObjects(change(slices.Clone(objects)), "r1", "rs0", recoveryTestBackup, writes); err == nil {
+		if _, _, err := SelectRecoveryObjects(change(slices.Clone(objects)), "r1", "rs0", recoveryTestBackup, writes, 0); err == nil {
 			t.Fatal(name, "accepted")
 		}
 	}
-	if _, _, err := SelectRecoveryObjects(objects, "../r1", "rs0", recoveryTestBackup, writes); err == nil {
+	if _, _, err := SelectRecoveryObjects(objects, "../r1", "rs0", recoveryTestBackup, writes, 0); err == nil {
 		t.Fatal("prefix outside the bucket accepted")
 	}
-	selected, _, err := SelectRecoveryObjects(objects, "r1", "rs0", recoveryTestBackup, writes)
+	selected, _, err := SelectRecoveryObjects(objects, "r1", "rs0", recoveryTestBackup, writes, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

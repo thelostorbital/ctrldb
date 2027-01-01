@@ -87,27 +87,14 @@ func (s *InitializedHost) RehearseRestore(ctx context.Context, desired host.PBMS
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.claim == nil || s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.authority.storageStepsIncomplete() || s.pbm.inputs == nil || len(s.pbm.authority.storageEvidence.data) == 0 {
+	if permit.permit.Kind != "restore-base" && permit.permit.Kind != "restore-pitr" {
 		return fail()
 	}
-	ctx, cancel := context.WithDeadline(ctx, s.claim.record.Request.ExpiresAt)
-	defer cancel()
-	c := s.claim
-	c.mu.Lock()
-	ca, err := readPBMCA(c.root)
-	sum := sha256.Sum256(ca)
-	c.mu.Unlock()
-	defer clear(ca)
-	if err != nil || hex.EncodeToString(sum[:]) != c.record.Request.CASHA256 {
+	ctx, reader, authority, done, err := s.openRestore(ctx, desired, permit)
+	if err != nil {
 		return fail()
 	}
-	r := c.record.Request
-	reader := nativeRestoreReader{hostmongo.Identity{ReplicaSet: r.ReplicaSet, MemberDNS: r.MemberDNS}, ca, s.pbm.inputs.password, desired}
-	authority := &hostRestoreAuthority{claim: s.claim.Digest(), permit: permit, records: map[string]jobEvidence{}, baseDone: len(s.restoreBase) != 0}
-	authority.verify = func(ctx context.Context) error { return authority.checkHost(ctx, s, desired) }
-	authority.store = func(ctx context.Context, name string, value any) error {
-		return authority.writeHost(ctx, s.claim, name, value)
-	}
+	defer done()
 	receipt, err := rehearseRestore(ctx, authority, reader, walltime.Now)
 	if err == nil && permit.permit.Kind == "restore-base" {
 		s.restoreBase = authority.records["restore.base.result.json"].data
@@ -115,59 +102,45 @@ func (s *InitializedHost) RehearseRestore(ctx context.Context, desired host.PBMS
 	return receipt, err
 }
 
+// openRestore prepares one signed restore command of this initialized host:
+// its database access and the authority that admits and records it. The caller
+// holds s.mu and calls done, which clears the CA copy.
+func (s *InitializedHost) openRestore(parent context.Context, desired host.PBMStorageConfiguration, permit *SignedRestoreRehearsal) (ctx context.Context, reader nativeRestoreReader, authority *hostRestoreAuthority, done func(), err error) {
+	if s.closed || s.claim == nil || s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.authority.storageStepsIncomplete() || s.pbm.inputs == nil || len(s.pbm.authority.storageEvidence.data) == 0 {
+		return nil, reader, nil, nil, errInitialization
+	}
+	c := s.claim
+	c.mu.Lock()
+	ca, err := readPBMCA(c.root)
+	sum := sha256.Sum256(ca)
+	c.mu.Unlock()
+	if err != nil || hex.EncodeToString(sum[:]) != c.record.Request.CASHA256 {
+		clear(ca)
+		return nil, reader, nil, nil, errInitialization
+	}
+	ctx, cancel := context.WithDeadline(parent, c.record.Request.ExpiresAt)
+	r := c.record.Request
+	reader = nativeRestoreReader{hostmongo.Identity{ReplicaSet: r.ReplicaSet, MemberDNS: r.MemberDNS}, ca, s.pbm.inputs.password, desired}
+	a := &hostRestoreAuthority{claim: c.Digest(), permit: permit, records: map[string]jobEvidence{}, baseDone: len(s.restoreBase) != 0}
+	a.verify = func(ctx context.Context) error { return a.checkHost(ctx, s, desired) }
+	a.custody = func(ctx context.Context) error { return a.checkClaim(ctx, s, desired) }
+	a.store = func(ctx context.Context, name string, value any) error { return a.writeHost(ctx, s.claim, name, value) }
+	return ctx, reader, a, func() { cancel(); clear(ca) }, nil
+}
+
 func rehearseRestore(ctx context.Context, a *hostRestoreAuthority, reader restoreRehearsalReader, clock func() time.Time) (RestoreRehearsalReceipt, error) {
 	fail := func(r RestoreRehearsalReceipt) (RestoreRehearsalReceipt, error) { return r, errInitialization }
 	p := a.permit.permit
 	receipt := RestoreRehearsalReceipt{Schema: "HostRestoreRehearsalV1", ClaimSHA256: a.claim, Kind: p.Kind}
-	prefix := "restore." + map[string]string{"restore-base": "base", "restore-pitr": "pitr"}[p.Kind]
+	prefix := "restore." + restoreRecordKeys[p.Kind]
 	if a.check(ctx) != nil || a.write(ctx, prefix+".permit.json", json.RawMessage(a.permit.evidence)) != nil {
 		return fail(receipt)
 	}
 	backup := hostmongo.BackupIdentity{Name: p.BackupName, OperationID: p.BackupName[len("ctrldb-"):]}
 	if p.Kind == "restore-base" {
-		// The base restore performs the target's only resync. Until it has
-		// rebuilt the catalogue from the copy, the entry is absent or still
-		// names the source storage, so the observer refuses it.
-		a.stage = "resync"
-		resync, err := reader.Dispatch(ctx, hostmongo.RestoreRequest{Kind: "resync"}, a)
-		receipt.Resync = &resync
-		if err != nil {
+		if err := resyncCatalogue(ctx, a, reader, backup, &receipt, true); err != nil {
 			return fail(receipt)
 		}
-		// The copied oplog window, read from the resynced catalogue, is the
-		// evidence the controller chooses the point-in-time restore from. PBM
-		// inserts the copied chunks while the resync runs, so a window read can
-		// fail or grow until it finishes; accept only a window that names the
-		// same backup and is unchanged across two reads one poll apart. Live
-		// attempt 147 read the window once, 15 seconds after the resync, and
-		// compared it with the backup read just before it including the read
-		// time, which a real catalogue never repeats.
-		var window, previous hostmongo.PITRWindow
-		seen := false
-		limit := min(resyncLimit, time.Until(p.ValidUntil)-restoreDispatchMargin)
-		if limit <= 0 {
-			return fail(receipt)
-		}
-		_, err = pollRestore(ctx, limit, func() (hostmongo.BackupSnapshot, bool, error) {
-			b, err := reader.CopiedBackup(ctx, backup, p.SourceMember)
-			if err != nil {
-				return b, false, nil
-			}
-			w, err := reader.CopiedWindow(ctx, backup, p.SourceMember)
-			if err != nil || !sameCopiedBackup(w.Backup, b) {
-				seen = false
-				return b, false, nil
-			}
-			stable := seen && sameCopiedWindow(previous, w)
-			previous, window, seen = w, w, true
-			return b, stable, nil
-		})
-		if err != nil {
-			return fail(receipt)
-		}
-		// The window binds the backup as it read it; the controller requires
-		// the receipt's backup to be exactly that record.
-		receipt.Backup, receipt.Window = window.Backup, &window
 	} else {
 		if !a.baseDone {
 			return fail(receipt)
@@ -178,6 +151,74 @@ func rehearseRestore(ctx context.Context, a *hostRestoreAuthority, reader restor
 		}
 		receipt.Backup, receipt.Window = window.Backup, &window
 	}
+	return restoreCopiedBackup(ctx, a, reader, clock, prefix, receipt)
+}
+
+// resyncCatalogue rebuilds PBM's catalogue from the copied storage and waits
+// for the copied backup, and with oplog also for its copied oplog window.
+func resyncCatalogue(ctx context.Context, a *hostRestoreAuthority, reader restoreRehearsalReader, backup hostmongo.BackupIdentity, receipt *RestoreRehearsalReceipt, oplog bool) error {
+	p := a.permit.permit
+	// This is the target's only resync. Until it has
+	// rebuilt the catalogue from the copy, the entry is absent or still
+	// names the source storage, so the observer refuses it.
+	a.stage = "resync"
+	resync, err := reader.Dispatch(ctx, hostmongo.RestoreRequest{Kind: "resync"}, a)
+	receipt.Resync = &resync
+	if err != nil {
+		return errInitialization
+	}
+	// The copied oplog window, read from the resynced catalogue, is the
+	// evidence the controller chooses the point-in-time restore from. PBM
+	// inserts the copied chunks while the resync runs, so a window read can
+	// fail or grow until it finishes; accept only a window that names the
+	// same backup and is unchanged across two reads one poll apart. Live
+	// attempt 147 read the window once, 15 seconds after the resync, and
+	// compared it with the backup read just before it including the read
+	// time, which a real catalogue never repeats.
+	var window, previous hostmongo.PITRWindow
+	var copied hostmongo.BackupSnapshot
+	seen := false
+	limit := min(resyncLimit, time.Until(p.ValidUntil)-restoreDispatchMargin)
+	if limit <= 0 {
+		return errInitialization
+	}
+	_, err = pollRestore(ctx, limit, func() (hostmongo.BackupSnapshot, bool, error) {
+		b, err := reader.CopiedBackup(ctx, backup, p.SourceMember)
+		if err != nil {
+			return b, false, nil
+		}
+		if !oplog {
+			stable := seen && sameCopiedBackup(b, copied)
+			copied, seen = b, true
+			return b, stable, nil
+		}
+		w, err := reader.CopiedWindow(ctx, backup, p.SourceMember)
+		if err != nil || !sameCopiedBackup(w.Backup, b) {
+			seen = false
+			return b, false, nil
+		}
+		stable := seen && sameCopiedWindow(previous, w)
+		previous, window, seen = w, w, true
+		return b, stable, nil
+	})
+	if err != nil {
+		return errInitialization
+	}
+	if !oplog {
+		receipt.Backup = copied
+		return nil
+	}
+	// The window binds the backup as it read it; the controller requires
+	// the receipt's backup to be exactly that record.
+	receipt.Backup, receipt.Window = window.Backup, &window
+	return nil
+}
+
+// restoreCopiedBackup dispatches the permit's one restore, follows it to its
+// end and verifies what was restored. It records the result either way.
+func restoreCopiedBackup(ctx context.Context, a *hostRestoreAuthority, reader restoreRehearsalReader, clock func() time.Time, prefix string, receipt RestoreRehearsalReceipt) (RestoreRehearsalReceipt, error) {
+	fail := func(r RestoreRehearsalReceipt) (RestoreRehearsalReceipt, error) { return r, errInitialization }
+	p := a.permit.permit
 	if a.check(ctx) != nil {
 		return fail(receipt)
 	}
@@ -214,13 +255,19 @@ func rehearseRestore(ctx context.Context, a *hostRestoreAuthority, reader restor
 
 // verifyRestoredCanaries requires the newest restored synthetic document to
 // lie at or before the recovery point and within two canary intervals of it,
-// so the node holds the copied data up to, and not after, that point.
+// so the node holds the copied data up to, and not after, that point. A lost
+// server may have stopped writing canaries long before its last oplog was
+// copied, so a recovery requires only the first half; its receipt carries the
+// canary's own time for the operator.
 func verifyRestoredCanaries(r RestoreRehearsalReceipt, p RestoreRehearsalPermit) bool {
 	point := int64(r.Backup.LastWrite.Seconds)
-	if p.Kind == "restore-pitr" {
+	if p.OplogSeconds != 0 {
 		point = int64(p.OplogSeconds)
 	}
 	newest := r.Canaries.NewestAt.Unix()
+	if p.Kind == "recover-data" {
+		return r.Canaries.Count > 0 && !r.Canaries.NewestAt.IsZero() && newest <= point
+	}
 	return r.Canaries.Count > 0 && !r.Canaries.NewestAt.IsZero() && newest <= point && newest >= point-int64(canaryWindow/time.Second)
 }
 
@@ -280,10 +327,15 @@ type hostRestoreAuthority struct {
 	permit   *SignedRestoreRehearsal
 	baseDone bool
 	verify   func(context.Context) error
-	store    func(context.Context, string, any) error
-	records  map[string]jobEvidence
-	stage    string
-	intents  map[string]hostmongo.RestoreCommandIntent
+	// custody is verify without the stored PBM configuration, for the moment a
+	// recovery is changing it.
+	custody func(context.Context) error
+	store   func(context.Context, string, any) error
+	records map[string]jobEvidence
+	stage   string
+	intents map[string]hostmongo.RestoreCommandIntent
+	// paused is the storage state while a recovery holds PITR off.
+	paused *hostmongo.PBMPITRMaintenanceState
 }
 
 func (a *hostRestoreAuthority) check(ctx context.Context) error {
@@ -291,6 +343,13 @@ func (a *hostRestoreAuthority) check(ctx context.Context) error {
 		return errInitialization
 	}
 	return a.verify(ctx)
+}
+
+func (a *hostRestoreAuthority) checkCustody(ctx context.Context) error {
+	if a == nil || a.permit == nil || a.custody == nil || ctx == nil || ctx.Err() != nil || !validRestorePermit(a.permit.permit, walltime.Now()) {
+		return errInitialization
+	}
+	return a.custody(ctx)
 }
 
 func (a *hostRestoreAuthority) write(ctx context.Context, name string, value any) error {
@@ -303,6 +362,27 @@ func (a *hostRestoreAuthority) write(ctx context.Context, name string, value any
 // checkHost binds the permit to this claim, its running PBM container, the
 // exact configured copy, the enrolled controller key and current ownership.
 func (a *hostRestoreAuthority) checkHost(ctx context.Context, s *InitializedHost, desired host.PBMStorageConfiguration) error {
+	if a.checkClaim(ctx, s, desired) != nil {
+		return errInitialization
+	}
+	c := s.claim
+	var receipt PBMStorageReceipt
+	matches := backupStorageMatches
+	if _, resynced := a.intents["resync"]; resynced || a.baseDone {
+		matches = restoreStorageMatches
+	}
+	if a.paused != nil {
+		if s.pbm.pausedStorageCurrent(ctx, desired, *a.paused) != nil {
+			return errInitialization
+		}
+	} else if observed, err := s.pbm.ObserveStorage(ctx, desired); err != nil || json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !matches(receipt, observed, c.Digest(), desired) {
+		return errInitialization
+	}
+	return a.checkClaim(ctx, s, desired)
+}
+
+// checkClaim is checkHost without the stored PBM configuration.
+func (a *hostRestoreAuthority) checkClaim(ctx context.Context, s *InitializedHost, desired host.PBMStorageConfiguration) error {
 	c, p := s.claim, a.permit.permit
 	if s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || a.permit.keySHA256 != c.record.Request.PBMControllerKeySHA256 {
 		return errInitialization
@@ -310,15 +390,6 @@ func (a *hostRestoreAuthority) checkHost(ctx context.Context, s *InitializedHost
 	r := c.record.Request
 	expected := PBMStorageProtectionRequest{c.Digest(), s.pbm.authority.running.Creation.ContainerID, r.Project, r.Zone, r.InstanceID, r.ManifestSHA256, desired.SHA256(), r.ExpiresAt}
 	if p.Request != expected || p.SourceMember == r.MemberDNS+":27017" {
-		return errInitialization
-	}
-	var receipt PBMStorageReceipt
-	matches := backupStorageMatches
-	if _, resynced := a.intents["resync"]; resynced || a.baseDone {
-		matches = restoreStorageMatches
-	}
-	observed, err := s.pbm.ObserveStorage(ctx, desired)
-	if err != nil || json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !matches(receipt, observed, c.Digest(), desired) {
 		return errInitialization
 	}
 	c.mu.Lock()
@@ -372,7 +443,7 @@ func (a *hostRestoreAuthority) writeHost(_ context.Context, c *Claim, name strin
 }
 
 func (a *hostRestoreAuthority) recordName(suffix string) string {
-	return "restore." + map[string]string{"restore-base": "base", "restore-pitr": "pitr"}[a.permit.permit.Kind] + "." + a.stage + "." + suffix + ".json"
+	return "restore." + restoreRecordKeys[a.permit.permit.Kind] + "." + a.stage + "." + suffix + ".json"
 }
 
 func (a *hostRestoreAuthority) BeforeRestoreCommand(ctx context.Context, i hostmongo.RestoreCommandIntent) error {

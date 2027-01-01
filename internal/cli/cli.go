@@ -200,6 +200,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision close-failed --state-dir <dir> --review <path> --gcloud <path> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
 		"  ctrldb provision teardown-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +
 		"  ctrldb provision teardown --state-dir <dir> --review <path> --gcloud <path> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
+		"  ctrldb provision recovery-review --account <email> --project <id> --dr-bucket <name> --prefix <prefix> --replica-set <name> --gcloud <path> --output <path>\n" +
 		"  ctrldb provision restore-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +
 		"  ctrldb provision restore --state-dir <dir> --review <path> --gcloud <path> --host-runtime <dir> <host release flags> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
 		"  ctrldb provision grow-review --state-dir <dir> --apply-operation <id> --recovery-operation <id> --account <account> --project <project> --new-size-gib <n> --workload <path> --gcloud <path> --output <path>\n" +

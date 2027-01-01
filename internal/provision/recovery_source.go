@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 // RecoverySourceValidity bounds how long a reviewed source may start a plan.
@@ -116,6 +119,72 @@ func (s RecoverySource) validate() error {
 	return nil
 }
 
+// admitRecoverySource binds a reviewed source to the deployment that replaces
+// the lost environment: the same account, project, replica set and pinned
+// database versions, and no resource of the new environment in common with it.
+func admitRecoverySource(c config.ProvisioningConfiguration, resources []Resource, account string, created time.Time, raw json.RawMessage) error {
+	s, err := ParseRecoverySource(raw)
+	if err != nil {
+		return err
+	}
+	var manifest struct {
+		Spec struct {
+			MongoDB struct {
+				MajorLine  string `json:"majorLine"`
+				ReplicaSet string `json:"replicaSet"`
+			} `json:"mongodb"`
+			PBM struct {
+				Version string `json:"version"`
+				Prefix  string `json:"prefix"`
+				PITR    struct {
+					Enabled bool `json:"enabled"`
+				} `json:"pitr"`
+			} `json:"pbm"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(c.Manifest().JSON(), &manifest) != nil {
+		return rejected("recovery manifest projection")
+	}
+	m := manifest.Spec
+	switch {
+	case s.Account != account || s.Project != c.Project():
+		return rejected("recovery source was reviewed for another account or project")
+	case created.Before(s.CreatedAt) || !created.Before(s.ValidUntil):
+		return rejected("recovery source is not current; review it again")
+	case m.MongoDB.ReplicaSet != s.ReplicaSet:
+		return rejected("the manifest's replica set must be the lost environment's: " + s.ReplicaSet)
+	case !strings.HasPrefix(s.MongoVersion, m.MongoDB.MajorLine+".") || m.PBM.Version != s.PBMVersion:
+		return rejected("the manifest's MongoDB line and PBM version must be the lost environment's")
+	case m.PBM.Prefix != s.Prefix:
+		return rejected("the manifest's backup prefix must be the lost environment's: " + s.Prefix)
+	case !m.PBM.PITR.Enabled:
+		return rejected("a recovery needs point-in-time recovery enabled in the manifest")
+	case strings.HasPrefix(s.Member, c.Instance()+".") || s.Member == c.Instance()+":27017":
+		return rejected("the new VM must have a different name from the lost one")
+	}
+	for _, r := range resources {
+		if r.Kind == observation.ResourceBucket && r.Name == s.Bucket {
+			return rejected("the new environment cannot use the lost environment's backup bucket")
+		}
+	}
+	return nil
+}
+
+// RecoverySource returns the reviewed source of a current recovery plan, or
+// false for an ordinary deployment.
+func (p Plan) RecoverySource(at time.Time) (RecoverySource, bool, error) {
+	review, err := p.Review(at)
+	var wire planWire
+	if err != nil || review.Validity != "current" || json.Unmarshal(p.encoded, &wire) != nil {
+		return RecoverySource{}, false, rejected("current plan review required")
+	}
+	if len(wire.RecoverySource) == 0 {
+		return RecoverySource{}, false, nil
+	}
+	s, err := ParseRecoverySource(wire.RecoverySource)
+	return s, err == nil, err
+}
+
 func validRecoveryPrefix(prefix string) bool {
 	return restorePrefixValue.MatchString(prefix) && !strings.HasSuffix(prefix, "/") && !strings.Contains(prefix, "//") && !slices.Contains(strings.Split(prefix, "/"), "..") && !slices.Contains(strings.Split(prefix, "/"), ".")
 }
@@ -139,7 +208,9 @@ type RecoveryWrites struct {
 // it without a gap. It also returns the last second those chunks reach (zero
 // when none continues the backup). A chunk after a gap is never selected, so
 // the copied storage cannot suggest a recovery point that it does not hold.
-func SelectRecoveryObjects(objects []RecoveryObject, prefix, replica, backup string, writes RecoveryWrites) ([]RecoveryObject, uint32, error) {
+// A nonzero through ignores every chunk that ends after that second, so a
+// fresh listing of storage that is still growing selects what was reviewed.
+func SelectRecoveryObjects(objects []RecoveryObject, prefix, replica, backup string, writes RecoveryWrites, through uint32) ([]RecoveryObject, uint32, error) {
 	first, last := recoveryPosition{writes.FirstSeconds, writes.FirstIncrement}, recoveryPosition{writes.LastSeconds, writes.LastIncrement}
 	if !validRecoveryPrefix(prefix) || !recoveryReplicaSet.MatchString(replica) || !restoreBackupName.MatchString(backup) || first.seconds == 0 || last.before(first) {
 		return nil, 0, rejected("recovery selection invalid")
@@ -179,8 +250,8 @@ func SelectRecoveryObjects(objects []RecoveryObject, prefix, replica, backup str
 		if !first.before(c.end) {
 			continue // Ends before the backup's own oplog starts.
 		}
-		if covered.before(c.start) {
-			break // A gap: nothing after it can be replayed.
+		if covered.before(c.start) || (through != 0 && c.end.seconds > through) {
+			break // A gap, or past the reviewed end: nothing after it is used.
 		}
 		selected = append(selected, c.object)
 		if covered.before(c.end) {

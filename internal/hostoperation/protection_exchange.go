@@ -110,7 +110,7 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 		c.protectionAccess, err = VerifyAccessPermit(c.key, document, signature, walltime.Now())
 	case "backup":
 		c.protectionBackup, err = VerifyPBMBackupPermit(c.key, document, signature, walltime.Now())
-	case "restore-base", "restore-pitr":
+	case "restore-base", "restore-pitr", "recover-catalog", "recover-data", "recover-accounts":
 		c.protectionRestore, err = VerifyRestoreRehearsalPermit(c.key, document, signature, walltime.Now())
 	default:
 		return errControllerChannel
@@ -137,7 +137,17 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 	if !slices.Contains(c.kinds(), kind) {
 		return errControllerChannel
 	}
+	position := slices.Index(c.kinds(), kind)
 	switch kind {
+	case "recover-catalog", "recover-data", "recover-accounts":
+		verified, err := VerifyRestoreRehearsalPermit(c.key, document, signature, now)
+		if err != nil {
+			return errControllerChannel
+		}
+		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+		if err != nil || c.protectionCompleted != position || !ValidRecoveryPermit(verified, kind, c.storageRequest(desired), request.MemberDNS, c.recoverCatalog) {
+			return errControllerChannel
+		}
 	case "restore-base", "restore-pitr":
 		verified, err := VerifyRestoreRehearsalPermit(c.key, document, signature, now)
 		if err != nil {
@@ -145,7 +155,7 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 		}
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
 		expected := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ExpiresAt: request.ExpiresAt}
-		p, position := verified.permit, map[string]int{"restore-base": 1, "restore-pitr": 2}[kind]
+		p := verified.permit
 		if err != nil || c.protectionCompleted != position || p.Kind != kind || p.Request != expected || p.SourceMember == request.MemberDNS+":27017" {
 			return errControllerChannel
 		}
@@ -178,7 +188,7 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 		}
 		desired, err := host.RenderProvisionedAccess(c.input.configuration)
 		p := verified.permit
-		if err != nil || c.protectionCompleted != 2 || p.ClaimSHA256 != c.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(request.ExpiresAt) {
+		if err != nil || c.protectionCompleted != position || p.ClaimSHA256 != c.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(request.ExpiresAt) {
 			return errControllerChannel
 		}
 	case "backup":
@@ -189,7 +199,7 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
 		expected := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ExpiresAt: request.ExpiresAt}
 		p, o := verified.permit, c.storageReceipt.Observed
-		if err != nil || c.protectionCompleted != 3 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
+		if err != nil || c.protectionCompleted != position || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
 			return errControllerChannel
 		}
 	default:
@@ -202,7 +212,7 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 	now := walltime.Now()
 	switch frame.Kind {
 	case "backup-observation":
-		if c.protectionCompleted != len(protectionKinds) || c.protectionPending != "" {
+		if c.protectionCompleted != len(c.kinds()) || c.protectionPending != "" {
 			return errControllerChannel
 		}
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
@@ -278,7 +288,15 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 			if err != nil || c.protectionBackup.ValidateBackupReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
 				return errControllerChannel
 			}
-		case "restore-base", "restore-pitr":
+		case "recover-accounts":
+			desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+			if err != nil {
+				return errControllerChannel
+			}
+			if _, err := c.protectionRestore.ValidateRecoveryAccounts(p.Receipt, p.Succeeded, desired, c.storageReceipt, now); err != nil {
+				return errControllerChannel
+			}
+		case "restore-base", "restore-pitr", "recover-catalog", "recover-data":
 			if c.protectionRestore == nil || c.protectionRestore.permit.Kind != p.Kind || c.protectionRestore.ValidateRestoreReceipt(p.Receipt, p.Succeeded) != nil {
 				return errControllerChannel
 			}
@@ -356,6 +374,23 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 		if p.Kind == "backup" && json.Unmarshal(p.Receipt, &c.backupReceipt) != nil {
 			return errControllerChannel
 		}
+		if p.Kind == "recover-accounts" {
+			desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+			if err != nil {
+				return errControllerChannel
+			}
+			// The backup permit binds the configuration PITR runs under now.
+			if c.storageReceipt, err = c.protectionRestore.ValidateRecoveryAccounts(p.Receipt, true, desired, c.storageReceipt, walltime.Now()); err != nil {
+				return errControllerChannel
+			}
+		}
+		if p.Kind == "recover-catalog" {
+			var r RestoreRehearsalReceipt
+			if json.Unmarshal(p.Receipt, &r) != nil {
+				return errControllerChannel
+			}
+			c.recoverCatalog = &r
+		}
 		if p.Kind == "restore-base" || p.Kind == "restore-pitr" {
 			var r RestoreRehearsalReceipt
 			if json.Unmarshal(p.Receipt, &r) != nil {
@@ -375,14 +410,8 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 	return nil
 }
 
-// kinds is the command order for this enrolled input: deployment protection,
-// or the restore-rehearsal sequence.
-func (c *controllerContinuity) kinds() []string {
-	if c.input.RestoreRehearsal() {
-		return restoreKinds
-	}
-	return protectionKinds
-}
+// kinds is the command order for this enrolled input.
+func (c *controllerContinuity) kinds() []string { return c.input.CommandKinds() }
 
 func (c *controllerContinuity) storageRequest(desired host.PBMStorageConfiguration) PBMStorageProtectionRequest {
 	r := c.admission.Request

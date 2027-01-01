@@ -92,6 +92,9 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context, key cr
 	}
 	s := &deploymentHostEnrollment{access: &deploymentHostInstaller{p: p, env: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume), runtime: bytes.Clone(r.HostRuntime), protected: r.BackupStorage, protectedJSON: r.BackupStorage.JSON(), metrics: r.HostMetrics, metricsJSON: r.HostMetrics.JSON(),
 		plan: p.plan.JSON(), filesystemUUID: p.hostVolume.request.FilesystemUUID, runtimeDirectory: p.hostRuntime.verification.SourceDirectory}
+	if p.recovery != nil {
+		s.mode = hostoperation.RecoveryMode
+	}
 	s.prior = s.priorUnchanged
 	p.hostEnrollment = s
 	p.mu.Unlock()

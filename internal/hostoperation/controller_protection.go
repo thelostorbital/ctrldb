@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -18,6 +19,9 @@ func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 	c.operationMu.Lock()
 	defer c.operationMu.Unlock()
 	allowed := frame.Kind == "escrow" || frame.Kind == "storage" || frame.Kind == "access" || frame.Kind == "backup" || (frame.Kind == "activate" && c.activationProposed)
+	if c.recoveryMode && restoreRecordKeys[frame.Kind] != "" && strings.HasPrefix(frame.Kind, "recover-") {
+		allowed = true
+	}
 	if c.restoreMode {
 		allowed = frame.Kind == "storage" || frame.Kind == "restore-base" || frame.Kind == "restore-pitr"
 	}
@@ -37,7 +41,11 @@ func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 // the reader goroutine while one operation runs. Configuration is derived from
 // the exact approved manifest, never supplied by a command frame. This phase
 // does not certify final protection, quiescence, or terminal operation success.
-func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuration config.ProvisioningConfiguration) error {
+//
+// With recovery it also serves the three recovery commands, and refuses access
+// and backup until the lost environment's data is restored and its accounts
+// are taken over.
+func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuration config.ProvisioningConfiguration, recovery bool) error {
 	if c == nil || c.claim == nil || state == nil || state.claim != c.claim || c.ctx == nil || c.ctx.Err() != nil || configuration.Revision() == "" || configuration.Revision() != c.claim.record.Request.ManifestSHA256 {
 		return errControllerChannel
 	}
@@ -69,7 +77,7 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 		c.operationMu.Unlock()
 		return errControllerChannel
 	}
-	c.protectionStarted = true
+	c.protectionStarted, c.recoveryMode = true, recovery
 	c.operationMu.Unlock()
 	defer c.loseAuthority()
 	if c.ReportInitialization(state) != nil {
@@ -161,7 +169,7 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 // a frame's kind is peer input and never reaches the log otherwise.
 func protectionEndReason(kind string) string {
 	switch kind {
-	case "escrow", "storage", "access", "backup":
+	case "escrow", "storage", "recover-catalog", "recover-data", "recover-accounts", "access", "backup":
 		return kind + "-step-failed"
 	}
 	return "unknown-step-failed"
@@ -171,7 +179,16 @@ func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte
 	if c == nil || c.ctx == nil || c.ctx.Err() != nil || c.claim == nil || state == nil || state.claim != c.claim {
 		return nil, errControllerChannel
 	}
+	if c.recoveryMode && (frame.Kind == "access" || frame.Kind == "backup") && !state.recovered() {
+		return nil, errControllerChannel
+	}
 	switch frame.Kind {
+	case "recover-catalog", "recover-data", "recover-accounts":
+		permit, err := VerifyRestoreRehearsalPermit(key, frame.Document, frame.Signature, walltime.Now())
+		if err != nil || !c.recoveryMode || permit.permit.Kind != frame.Kind {
+			return nil, errControllerChannel
+		}
+		return state.RecoverStep(c.ctx, storage, permit)
 	case "escrow":
 		permit, err := VerifyEscrowStepPermit(key, frame.Document, frame.Signature, walltime.Now())
 		if err != nil {

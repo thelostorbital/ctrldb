@@ -3,10 +3,14 @@
 
 package provision
 
+import "slices"
+
 // This is the production deployment sequence, not the legacy test-harness
 // T1-T8 sequence. Summaries are review data, never executable command strings.
 // Restore rehearsals are a separate reviewed operation, not part of apply.
-func deploymentSteps() []Step {
+// With recovery the same sequence restores the lost
+// environment's data between preparing the host and its own first backup.
+func deploymentSteps(recovery bool) []Step {
 	steps := []Step{
 		{ID: "audit-create", Targets: []string{"audit"}, Action: "create audit storage with durable original-incarnation receipt", Verification: "original insertion and independently observed identity match"},
 		{ID: "control-and-lock", Targets: []string{"control", "audit"}, Action: "create control storage and elect one continuously held environment owner", Verification: "durable ownership and generation-conditioned lock are verified"},
@@ -21,6 +25,10 @@ func deploymentSteps() []Step {
 		{ID: "monitoring", Targets: []string{"instance"}, Action: "configure health, disk, certificate and backup alerts", Verification: "descriptors, the configured channel and every alert policy are created and read back; delivery is tested separately"},
 		{ID: "application-access", Targets: []string{"instance", "application-firewall"}, Action: "grant only declared private application access and scoped database credentials", Verification: "TLS application read/write succeeds and unauthorized access fails"},
 		{ID: "finalize", Targets: []string{"audit", "control"}, Action: "persist inventory/runbook, prove quiescence and durably release ownership", Verification: "terminal operation record and exclusive lock release are read back"},
+	}
+	if recovery {
+		at := slices.IndexFunc(steps, func(s Step) bool { return s.ID == "backup-and-pitr" })
+		steps = slices.Insert(steps, at, Step{ID: "recover-data", Targets: []string{"instance", "backup"}, Action: "copy the reviewed backup and oplog of the lost environment from its second-region bucket, restore them, and take over the restored database accounts", Verification: "copied generations and checksums match the review; the restored data reaches the reviewed second; only this deployment's accounts remain"})
 	}
 	for index := range steps {
 		steps[index].After = []string{}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -195,7 +196,7 @@ func readDiskGrowthSource(directory control.StateDirectory, operation string, no
 	}
 	sessionName := "deployment-host-session-" + operation + ".outcome.json"
 	stage = "original terminal intent and host session"
-	if !s.read("deployment-storage-admission-"+operation+".deployment-terminal-intent.json", &terminalIntent) || terminalIntent.Schema != "DeploymentTerminalIntentV1" || terminalIntent.OperationID != operation || terminalIntent.SessionSHA256 != c.SessionSHA256 || !bytes.Equal(terminalIntent.Dependencies, c.Dependencies) || terminalIntent.RecordedAt.After(c.CompletedAt) || !s.approval.ValidAt(terminalIntent.RecordedAt) || !s.read(sessionName, &session) || backupHash(s.file(sessionName)) != c.SessionSHA256 || session.Schema != "DeploymentHostSessionOutcomeV1" || session.Progress.HasFailureDiagnostic() || !session.Progress.AdmissionDispatched || !session.Progress.ClaimRecorded || !session.Progress.Initialized || !session.Progress.ProtectionReady || !session.Progress.PITRBytesRecorded || !session.Progress.Activated || session.Progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
+	if !s.read("deployment-storage-admission-"+operation+".deployment-terminal-intent.json", &terminalIntent) || terminalIntent.Schema != "DeploymentTerminalIntentV1" || terminalIntent.OperationID != operation || terminalIntent.SessionSHA256 != c.SessionSHA256 || !bytes.Equal(terminalIntent.Dependencies, c.Dependencies) || terminalIntent.RecordedAt.After(c.CompletedAt) || !s.approval.ValidAt(terminalIntent.RecordedAt) || !s.read(sessionName, &session) || backupHash(s.file(sessionName)) != c.SessionSHA256 || session.Schema != "DeploymentHostSessionOutcomeV1" || session.Progress.HasFailureDiagnostic() || !session.Progress.AdmissionDispatched || !session.Progress.ClaimRecorded || !session.Progress.Initialized || !session.Progress.ProtectionReady || !session.Progress.PITRBytesRecorded || !session.Progress.Activated || !slices.Contains([]int{len(hostoperation.ProtectionKinds()), len(hostoperation.RecoveryKinds())}, session.Progress.ProtectionCompleted) {
 		return fail()
 	}
 	s.host = HostDiskTarget{Account: s.inputs.Account, Project: s.inputs.Project, Zone: s.inputs.Zone}

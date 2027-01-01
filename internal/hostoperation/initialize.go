@@ -46,19 +46,25 @@ type InitializedHost struct {
 	accessAttempted bool
 	// restoreBase is the verified base-restore record of a rehearsal target;
 	// a point-in-time restore is admitted only after it.
-	restoreBase   []byte
-	privateIP     netip.Addr
-	closeHandles  []func()
-	claim         *Claim
-	runtimeSHA256 string
-	engine        *EngineObservation
-	inputs        *StagedInputs
-	recovery      *StagedInputs
-	pbmInputs     *StagedPBMInputs
-	ready         *ReadyMongo
-	job           *EngineJob
-	pbm           *StartedPBM
-	heartbeat     PBMHeartbeatReceipt
+	restoreBase []byte
+	// recoveryStep counts a recovery's completed commands, in RecoveryKinds
+	// order; recoveryPaused is its storage state while PITR is held off and
+	// recoveryPermit the reviewed backup and second every command must name.
+	recoveryStep   int
+	recoveryPaused *hostmongo.PBMPITRMaintenanceState
+	recoveryPermit *RestoreRehearsalPermit
+	privateIP      netip.Addr
+	closeHandles   []func()
+	claim          *Claim
+	runtimeSHA256  string
+	engine         *EngineObservation
+	inputs         *StagedInputs
+	recovery       *StagedInputs
+	pbmInputs      *StagedPBMInputs
+	ready          *ReadyMongo
+	job            *EngineJob
+	pbm            *StartedPBM
+	heartbeat      PBMHeartbeatReceipt
 }
 
 // Initialize performs one continuous native startup: runtime, credentials,

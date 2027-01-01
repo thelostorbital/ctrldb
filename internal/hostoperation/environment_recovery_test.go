@@ -18,7 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
-func recoveryFixture(t *testing.T) (time.Time, hostmongo.BackupSnapshot, uint32) {
+func environmentRecoveryFixture(t *testing.T) (time.Time, hostmongo.BackupSnapshot, uint32) {
 	t.Helper()
 	restorePollInterval, resyncLimit = time.Millisecond, 50*time.Millisecond
 	t.Cleanup(func() { restorePollInterval, resyncLimit = 5*time.Second, 10*time.Minute })
@@ -28,7 +28,7 @@ func recoveryFixture(t *testing.T) (time.Time, hostmongo.BackupSnapshot, uint32)
 }
 
 func TestRecoveryCataloguesThenRestoresOnce(t *testing.T) {
-	now, backup, oplog := recoveryFixture(t)
+	now, backup, oplog := environmentRecoveryFixture(t)
 	clock := func() time.Time { return now }
 	for _, test := range []struct {
 		name  string
@@ -77,7 +77,7 @@ func TestRecoveryCataloguesThenRestoresOnce(t *testing.T) {
 }
 
 func TestRecoveryReportsAnOldCanaryButNeverALaterOne(t *testing.T) {
-	now, backup, oplog := recoveryFixture(t)
+	now, backup, oplog := environmentRecoveryFixture(t)
 	for fault, want := range map[string]bool{"canary too old": true, "pitr after": false, "no canary": false, "restore error": false, "short window": false} {
 		permit, _ := restorePermitFixture(t, "recover-data", now, backup.Name, oplog)
 		reader := &fakeRestoreReader{now: now, backup: backup, fault: fault}
@@ -89,7 +89,7 @@ func TestRecoveryReportsAnOldCanaryButNeverALaterOne(t *testing.T) {
 }
 
 func TestRecoveryStopsBeforeTheCatalogueWithoutPauseOrCustody(t *testing.T) {
-	now, backup, oplog := recoveryFixture(t)
+	now, backup, oplog := environmentRecoveryFixture(t)
 	for _, fault := range []string{"pause refused", "custody lost", "catalogue never synced", "short window"} {
 		permit, _ := restorePermitFixture(t, "recover-catalog", now, backup.Name, oplog)
 		reader := &fakeRestoreReader{now: now, backup: backup, fault: fault}
@@ -110,7 +110,7 @@ func TestRecoveryStopsBeforeTheCatalogueWithoutPauseOrCustody(t *testing.T) {
 }
 
 func TestRecoveryPermitsFollowTheCatalogue(t *testing.T) {
-	now, backup, oplog := recoveryFixture(t)
+	now, backup, oplog := environmentRecoveryFixture(t)
 	catalog := RestoreRehearsalReceipt{Kind: "recover-catalog", Backup: backup, Window: &hostmongo.PITRWindow{Backup: backup, End: hostmongo.Timestamp{Seconds: oplog + 30}}, Verified: true}
 	first, _ := restorePermitFixture(t, "recover-catalog", now, backup.Name, oplog)
 	request := first.permit.Request
@@ -140,7 +140,7 @@ func TestRecoveryPermitsFollowTheCatalogue(t *testing.T) {
 }
 
 func TestRecoveryHostRefusesCommandsOutOfOrder(t *testing.T) {
-	now, backup, oplog := recoveryFixture(t)
+	now, backup, oplog := environmentRecoveryFixture(t)
 	permit := func(kind string) *SignedRestoreRehearsal {
 		p, _ := restorePermitFixture(t, kind, now, backup.Name, oplog)
 		return p

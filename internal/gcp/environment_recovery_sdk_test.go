@@ -185,6 +185,18 @@ func lostEnvironmentStorage(t *testing.T, cfg config.ProvisioningConfiguration, 
 	return p, source
 }
 
+// recoverySourceOnce keeps one lost environment for a whole test: the fixture
+// compiles its plan more than once, and every compilation must recover the
+// same backup.
+func recoverySourceOnce(t *testing.T, provider **recoveryStorageProvider) func(config.ProvisioningConfiguration, string, time.Time) json.RawMessage {
+	var once sync.Once
+	var source json.RawMessage
+	return func(cfg config.ProvisioningConfiguration, account string, at time.Time) json.RawMessage {
+		once.Do(func() { *provider, source = lostEnvironmentStorage(t, cfg, account, at) })
+		return source
+	}
+}
+
 // testRecoveryReceipt is what a recovering host reports for each command.
 func testRecoveryReceipt(frame hostoperation.ControllerFrame, public ed25519.PublicKey, claim string, storage hostoperation.PBMStorageReceipt) ([]byte, error) {
 	verified, err := hostoperation.VerifyRestoreRehearsalPermit(public, frame.Document, frame.Signature, time.Now().UTC())
@@ -224,11 +236,7 @@ func testRecoveryReceipt(frame hostoperation.ControllerFrame, public ed25519.Pub
 func TestApplyRecoversALostEnvironmentThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	var provider *recoveryStorageProvider
-	testRecoverySource = func(cfg config.ProvisioningConfiguration, account string, at time.Time) json.RawMessage {
-		p, source := lostEnvironmentStorage(t, cfg, account, at)
-		provider = p
-		return source
-	}
+	testRecoverySource = recoverySourceOnce(t, &provider)
 	t.Cleanup(func() { testRecoverySource = nil })
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
 		provider.next = f.Client.googleIdentity.base
@@ -266,11 +274,7 @@ func TestApplyRecoveryStopsOnChangedOrCorruptStorageThroughSDK(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 			var provider *recoveryStorageProvider
-			testRecoverySource = func(cfg config.ProvisioningConfiguration, account string, at time.Time) json.RawMessage {
-				p, source := lostEnvironmentStorage(t, cfg, account, at)
-				provider = p
-				return source
-			}
+			testRecoverySource = recoverySourceOnce(t, &provider)
 			t.Cleanup(func() { testRecoverySource = nil })
 			runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
 				change(provider)

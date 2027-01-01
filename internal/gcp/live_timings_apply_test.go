@@ -44,13 +44,15 @@ func TestApplyApprovedDeploymentSessionStagesWithLiveTimingsThroughSDK(t *testin
 	runApplyWithLiveTimings(t, "initialization, protection and activation")
 }
 
-// A deployment that recovers a lost environment, at live provider speeds from
-// the copy of the backup to closure. Its restore takes longer than any
-// evidence stays valid, so every later step must observe the world again.
+// A deployment that recovers a lost environment, at live provider speeds for
+// what only a recovery does: the copy of the backup and the three recovery
+// commands. Its restore takes longer than any evidence stays valid, so every
+// later step must observe the world again.
 func TestApplyRecoveryWithLiveTimingsThroughSDK(t *testing.T) {
 	var provider *recoveryStorageProvider
 	testRecoverySource, testRecoveryRestoreTime = recoverySourceOnce(t, &provider), 12*time.Minute
-	t.Cleanup(func() { testRecoverySource, testRecoveryRestoreTime = nil, 0 })
+	testRecoveryProgress = func(next string) { setLiveSpeed(strings.HasPrefix(next, "recover-")) }
+	t.Cleanup(func() { testRecoverySource, testRecoveryRestoreTime, testRecoveryProgress = nil, 0, nil })
 	runApplyWithLiveTimings(t, "recovery copy", func(f deploymentApplySDKFixture) {
 		provider.next = f.Client.googleIdentity.base
 		f.Client.googleIdentity.base = provider
@@ -107,14 +109,10 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(depl
 			now := time.Now()
 			t.Logf("live-timings stage %q starts at %.1fs (previous stage took %.1fs)", stage, now.Sub(began).Seconds(), now.Sub(stageBegan).Seconds())
 			stageBegan = now
-			// The emulation makes these two stages twice as slow as the live runs
-			// that already prove them, so a recovery passes them at once.
-			if testRecoverySource != nil && (stage == "host metric grant" || stage == "controller enrollment") {
-				providerLatencyNanos.Store(0)
-				liveEmulationLatencyNanos.Store(0)
-			} else if stage == liveFrom || (testRecoverySource != nil && stage == "initialization, protection and activation") {
-				providerLatencyNanos.Store(int64(liveCallLatency))
-				liveEmulationLatencyNanos.Store(int64(liveCallLatency))
+			if stage == liveFrom {
+				setLiveSpeed(true)
+			} else if testRecoverySource != nil {
+				setLiveSpeed(false)
 			}
 		}
 		t.Cleanup(func() { publicApplyStageHook = nil })
@@ -140,6 +138,16 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(depl
 		verifyApplyActivationRecords(t, f)
 		verifyApplyCompletion(t, f, result)
 	})
+}
+
+// setLiveSpeed makes every provider call take as long as a live one, or none.
+func setLiveSpeed(live bool) {
+	latency := int64(0)
+	if live {
+		latency = int64(liveCallLatency)
+	}
+	providerLatencyNanos.Store(latency)
+	liveEmulationLatencyNanos.Store(latency)
 }
 
 // logLiveJournalTimes logs when each durable record of the failed apply was

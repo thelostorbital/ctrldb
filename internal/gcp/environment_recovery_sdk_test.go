@@ -35,6 +35,9 @@ var testRecoverySource func(config.ProvisioningConfiguration, string, time.Time)
 // ownership after the restore command, as a real restore does.
 var testRecoveryRestoreTime time.Duration
 
+// testRecoveryProgress is told the host command that comes next.
+var testRecoveryProgress func(string)
+
 // recoveryStorageProvider is a lost environment's second-region bucket and the
 // new home bucket's objects, in front of the composite provider. The lost
 // bucket only answers reads.

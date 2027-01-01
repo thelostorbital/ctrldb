@@ -351,6 +351,9 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				} else {
 					completed++
 				}
+				if testRecoveryProgress != nil && completed < len(kinds) {
+					testRecoveryProgress(kinds[completed])
+				}
 				if frame.Kind == "backup" && next != nil {
 					var dispatch hostmongo.BackupDispatchReceipt
 					if json.Unmarshal(receipt, &dispatch) != nil {

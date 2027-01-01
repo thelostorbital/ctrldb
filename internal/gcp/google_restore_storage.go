@@ -21,6 +21,7 @@ import (
 const (
 	restoreMaxObjects      = 20000
 	restoreMaxRead         = 1 << 20
+	restoreMaxTableList    = 4 << 20 // a backup's metadata.json: about 540 bytes a collection
 	restoreMaxRewriteCalls = 64
 )
 
@@ -184,7 +185,11 @@ func (r *googleIdentityReader) restoreStorage(ctx context.Context, t restoreStor
 				return errRestoreStorage
 			}
 			size, err := strconv.ParseInt(meta["size"].(string), 10, 64)
-			if err != nil || size > restoreMaxRead {
+			limit := int64(restoreMaxRead)
+			if strings.HasSuffix(t.Name, "/metadata.json") {
+				limit = restoreMaxTableList
+			}
+			if err != nil || size > limit {
 				return errRestoreStorage
 			}
 			res, err := api.Objects.Get(t.Bucket, t.Name).Generation(generation).Context(ctx).Download()
@@ -192,7 +197,7 @@ func (r *googleIdentityReader) restoreStorage(ctx context.Context, t restoreStor
 				return errRestoreStorage
 			}
 			defer func() { _ = res.Body.Close() }()
-			data, err = io.ReadAll(io.LimitReader(res.Body, restoreMaxRead+1))
+			data, err = io.ReadAll(io.LimitReader(res.Body, limit+1))
 			if err != nil || int64(len(data)) != size {
 				return errRestoreStorage
 			}

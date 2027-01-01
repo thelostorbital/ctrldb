@@ -96,11 +96,13 @@ func restoredAccounts(t *testing.T) (*recoveredDatabase, Identity) {
 
 func TestRecoveredAccountsBecomeThisDeploymentsOwn(t *testing.T) {
 	d, id := restoredAccounts(t)
+	// A user who signs in with a certificate lives in $external.
+	d.users = append(d.users, recoveredPrincipal{"CN=client", "$external"})
 	result, err := takeOverRecoveredAccounts(t.Context(), id, "synthetic-root-password", "op-original", d, d.command)
-	if err != nil || result.RemovedUsers != 2 || result.RemovedRoles != 1 || result.RootVerified {
+	if err != nil || result.RemovedUsers != 3 || result.RemovedRoles != 1 || result.RootVerified {
 		t.Fatal(result, err)
 	}
-	if !slices.Equal(d.changes, []string{"updateUser admin.rootAdmin", "dropUser admin.example-a", "dropUser analytics.reports", "dropRole analytics.custom"}) {
+	if !slices.Equal(d.changes, []string{"updateUser admin.rootAdmin", "dropUser admin.example-a", "dropUser analytics.reports", "dropUser $external.CN=client", "dropRole analytics.custom"}) {
 		t.Fatal(d.changes)
 	}
 	// One custody check before each change, and one after the readback.

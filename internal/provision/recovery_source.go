@@ -70,6 +70,8 @@ var (
 	recoveryBucket     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 	recoveryVersion    = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)
 	recoveryChunk      = regexp.MustCompile(`^([0-9]{8})/([0-9]{14})-(0|[1-9][0-9]{0,9})\.([0-9]{14})-(0|[1-9][0-9]{0,9})\.oplog\.s2$`)
+	// A backup's own oplog pieces sit beside its data, without the day folder.
+	recoveryBackupOplog = regexp.MustCompile(`^([0-9]{14})-(0|[1-9][0-9]{0,9})\.([0-9]{14})-(0|[1-9][0-9]{0,9})\.s2$`)
 )
 
 // RecoveryPoint is the newest second the recovered database can hold.
@@ -271,17 +273,55 @@ func recoveryChunkRange(name string) (start, end recoveryPosition, ok bool) {
 	if match == nil {
 		return start, end, false
 	}
-	position := func(at, increment string) (recoveryPosition, bool) {
-		t, err := time.Parse("20060102150405", at)
-		i, otherErr := strconv.ParseUint(increment, 10, 32)
-		if err != nil || otherErr != nil || t.Unix() <= 0 || t.Unix() > int64(^uint32(0)) {
-			return recoveryPosition{}, false
-		}
-		return recoveryPosition{uint32(t.Unix()), uint32(i)}, true
-	}
-	start, startOK := position(match[2], match[3])
-	end, endOK := position(match[4], match[5])
+	start, startOK := parseRecoveryPosition(match[2], match[3])
+	end, endOK := parseRecoveryPosition(match[4], match[5])
 	return start, end, startOK && endOK && strings.HasPrefix(match[2], match[1]) && start.before(end)
+}
+
+func parseRecoveryPosition(at, increment string) (recoveryPosition, bool) {
+	t, err := time.Parse("20060102150405", at)
+	i, otherErr := strconv.ParseUint(increment, 10, 32)
+	if err != nil || otherErr != nil || t.Unix() <= 0 || t.Unix() > int64(^uint32(0)) {
+		return recoveryPosition{}, false
+	}
+	return recoveryPosition{uint32(t.Unix()), uint32(i)}, true
+}
+
+// RecoveryOplogJoins reports whether the oplog pieces among a backup's own
+// files (named relative to its replica set) cover it from its first write to
+// its last without a gap.
+func RecoveryOplogJoins(files map[string]bool, writes RecoveryWrites) bool {
+	type piece struct{ start, end recoveryPosition }
+	var pieces []piece
+	for name := range files {
+		name, ok := strings.CutPrefix(name, "oplog/")
+		if !ok {
+			continue
+		}
+		match := recoveryBackupOplog.FindStringSubmatch(name)
+		if match == nil {
+			return false
+		}
+		start, startOK := parseRecoveryPosition(match[1], match[2])
+		end, endOK := parseRecoveryPosition(match[3], match[4])
+		if !startOK || !endOK || end.before(start) {
+			return false
+		}
+		pieces = append(pieces, piece{start, end})
+	}
+	slices.SortFunc(pieces, func(a, b piece) int {
+		return cmp.Or(cmp.Compare(a.start.seconds, b.start.seconds), cmp.Compare(a.start.increment, b.start.increment))
+	})
+	covered, last := recoveryPosition{writes.FirstSeconds, writes.FirstIncrement}, recoveryPosition{writes.LastSeconds, writes.LastIncrement}
+	for _, p := range pieces {
+		if covered.before(p.start) {
+			return false
+		}
+		if covered.before(p.end) {
+			covered = p.end
+		}
+	}
+	return len(pieces) != 0 && !covered.before(last)
 }
 
 // RecoveryObjectsDigest binds the exact generations and contents of a copy.

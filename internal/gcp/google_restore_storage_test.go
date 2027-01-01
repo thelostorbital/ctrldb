@@ -142,3 +142,44 @@ func TestGoogleRestoreStorageMutationsDispatchOnce(t *testing.T) {
 		}
 	})
 }
+
+// PBM names data files after their collections, so a listing, a read and a
+// copy must carry any printable name to the provider unchanged.
+func TestGoogleRestoreStorageKeepsUnusualCollectionNames(t *testing.T) {
+	for _, file := range []string{"application.odd/name x.s2", "application.50% off? #1+é&%2F=.s2"} {
+		name := "backups/run-1/rs0/" + file
+		encoded, err := json.Marshal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		object := func(bucket string) string {
+			return `{"bucket":"` + bucket + `","name":` + string(encoded) + `,"size":"5","crc32c":"AAAA","generation":"1700000000000001","timeCreated":"2026-11-29T09:00:00Z"}`
+		}
+		listing := restoreTestTarget("objects")
+		reader, _, _ := drTransferReaderFixture(t, []drReply{{200, `{"items":[` + object("home-bucket") + `]}`}})
+		raw, err := reader.restoreStorage(t.Context(), listing)
+		var reply restoreStorageReply
+		if err != nil || decodeProviderJSON(raw, &reply, false) != nil || len(reply.Objects) != 1 || reply.Objects[0].Name != name || !reply.Objects[0].validIn("home-bucket", listing.Prefix) {
+			t.Fatalf("listing %q: %s %v", name, raw, err)
+		}
+		target := restoreTestTarget("object")
+		target.Name = name
+		reader, requests, _ := drTransferReaderFixture(t, []drReply{{200, object("home-bucket")}, {200, "hello"}})
+		if raw, err := reader.restoreStorage(t.Context(), target); err != nil || (*requests)[1].URL.Path != "/storage/v1/b/home-bucket/o/"+name {
+			t.Fatalf("read %q: %s %v", name, raw, err)
+		}
+		target = restoreTestTarget("copy")
+		target.Name = name
+		reader, requests, _ = drTransferReaderFixture(t, []drReply{{200, `{"done":true,"resource":` + object(target.Destination) + `}`}})
+		if raw, err := reader.restoreStorage(t.Context(), target); err != nil || (*requests)[0].URL.Path != "/storage/v1/b/home-bucket/o/"+name+"/rewriteTo/b/"+target.Destination+"/o/"+name {
+			t.Fatalf("copy %q: %s %v", name, raw, err)
+		}
+	}
+	for _, name := range []string{"backups/run-1/a\nb", "backups/run-1/a\x00b", "backups/run-1/../other", "backups/run-2/a"} {
+		target := restoreTestTarget("object")
+		target.Name = name
+		if target.valid() {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+}

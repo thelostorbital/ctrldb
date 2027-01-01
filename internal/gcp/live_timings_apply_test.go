@@ -107,7 +107,12 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(depl
 			now := time.Now()
 			t.Logf("live-timings stage %q starts at %.1fs (previous stage took %.1fs)", stage, now.Sub(began).Seconds(), now.Sub(stageBegan).Seconds())
 			stageBegan = now
-			if stage == liveFrom {
+			// The emulation makes these two stages twice as slow as the live runs
+			// that already prove them, so a recovery passes them at once.
+			if testRecoverySource != nil && (stage == "host metric grant" || stage == "controller enrollment") {
+				providerLatencyNanos.Store(0)
+				liveEmulationLatencyNanos.Store(0)
+			} else if stage == liveFrom || (testRecoverySource != nil && stage == "initialization, protection and activation") {
 				providerLatencyNanos.Store(int64(liveCallLatency))
 				liveEmulationLatencyNanos.Store(int64(liveCallLatency))
 			}

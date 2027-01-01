@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -154,7 +155,10 @@ func lostEnvironmentStorage(t *testing.T, cfg config.ProvisioningConfiguration, 
 	})
 	name := "ctrldb-" + oid.Hex()
 	add(name+".pbm.json", raw, last.Add(time.Minute))
-	add(name+"/"+m.MongoDB.ReplicaSet+"/application.orders.s2", bytes.Repeat([]byte("d"), 4096), last.Add(time.Minute))
+	files := recoveryBackupFixture(m.MongoDB.ReplicaSet, provision.RecoveryWrites{FirstSeconds: uint32(last.Unix()) - 10, FirstIncrement: 1, LastSeconds: uint32(last.Unix()), LastIncrement: 2})
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		add(name+"/"+file, files[file], last.Add(time.Minute))
+	}
 	from := last
 	for i := range 2 {
 		to := from.Add(15 * time.Minute)

@@ -55,7 +55,7 @@ func TestNativeRecoveredAccounts(t *testing.T) {
 		t.Fatal("took over with a wrong backup password")
 	}
 	result, err := TakeOverRecoveredAccounts(t.Context(), id, ca, pbm, root, "op-new", authority)
-	if err != nil || !result.RootVerified || result.RemovedUsers != 2 || result.RemovedRoles != 1 {
+	if err != nil || !result.RootVerified || result.RemovedUsers != 3 || result.RemovedRoles != 1 {
 		t.Fatal(result, err)
 	}
 	t.Logf("removed %d users and %d roles", result.RemovedUsers, result.RemovedRoles)

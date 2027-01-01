@@ -696,9 +696,10 @@ records are needed.
       --gcloud /abs/path/to/gcloud --output /abs/recovery-source.json
     ```
 
-    It chooses the newest completed CtrlDB backup and follows the copied oplog
-    for as long as it has no gap. The recovery point it prints is the newest
-    second the new database can hold; later writes are not in that storage.
+    It chooses the newest completed CtrlDB backup whose files have all reached
+    the second region, and follows the copied oplog for as long as it has no
+    gap. The recovery point it prints is the newest second the new database can
+    hold; later writes are not in that storage.
 2. Write the manifest of the new environment. It needs new names for the
     environment, network, VM, buckets and identities. The replica set, backup
     prefix, MongoDB line and PBM version must be the lost environment's, and

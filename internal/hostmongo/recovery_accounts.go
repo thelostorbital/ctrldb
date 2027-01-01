@@ -211,7 +211,7 @@ func recoveredPrincipals(ctx context.Context, command func(context.Context, stri
 			row, err := subdocument(v, "_id "+name+" db")
 			principal, nameOK := row[name].StringValueOK()
 			database, databaseOK := row["db"].StringValueOK()
-			if err != nil || !nameOK || !databaseOK || principal == "" || database == "" || strings.ContainsAny(database, "/\\. \"$\x00") || !textIs(row["_id"], database+"."+principal) {
+			if err != nil || !nameOK || !databaseOK || principal == "" || database == "" || (database != "$external" && strings.ContainsAny(database, "/\\. \"$\x00")) || !textIs(row["_id"], database+"."+principal) {
 				return nil, errRecoveredAccounts
 			}
 			out = append(out, recoveredPrincipal{principal, database})

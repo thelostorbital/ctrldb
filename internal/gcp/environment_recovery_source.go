@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -98,8 +99,10 @@ func (c *ReadClient) observeRecoverySource(ctx context.Context, o RecoverySource
 }
 
 // chooseRecoveryBackup returns the named backup, or the newest one a recovery
-// can restore, reading at most eight metadata objects. An unfinished, selective
-// or foreign backup is passed over; a malformed one refuses the review.
+// can restore, reading the metadata of at most eight. An unfinished, selective
+// or foreign backup is passed over, and so is one whose files had not all
+// reached this storage when the environment was lost; a malformed one refuses
+// the review.
 func chooseRecoveryBackup(objects []RestoreObject, prefix, replica, name string, read func(RestoreObject) ([]byte, error)) (provision.RestoreBackup, provision.RecoveryWrites, retentionPBMMember, error) {
 	type candidate struct {
 		object RestoreObject
@@ -134,11 +137,64 @@ func chooseRecoveryBackup(objects []RestoreObject, prefix, replica, name string,
 		if json.Unmarshal(raw, &m) != nil || m.Name != k.name || m.OPID != k.oid.Hex() {
 			return fail(2, nil)
 		}
-		if m.Status != "done" || m.Type != "logical" || m.Error != "" || len(m.Namespaces) != 0 || m.Selective || m.SrcBackup != "" || len(m.ShardRemap) != 0 || len(m.Replsets) != 1 || m.Replsets[0].Name != replica || m.Replsets[0].Status != "done" || m.Last.T == 0 || m.First.T == 0 || m.Last.before(m.First) {
+		if m.Status != "done" || m.Type != "logical" || m.Error != "" || len(m.Namespaces) != 0 || m.Selective || m.SrcBackup != "" || len(m.ShardRemap) != 0 || len(m.Replsets) != 1 || m.Replsets[0].Name != replica || m.Replsets[0].Status != "done" || m.Last.T == 0 || m.First.T == 0 || m.Last.before(m.First) || m.Compression != "s2" {
 			continue
 		}
 		writes := provision.RecoveryWrites{FirstSeconds: m.First.T, FirstIncrement: m.First.I, LastSeconds: m.Last.T, LastIncrement: m.Last.I}
+		if complete, err := recoveryBackupFiles(objects, prefix, replica, k.name, writes, read); err != nil {
+			return fail(4, err)
+		} else if !complete {
+			continue
+		}
 		return provision.RestoreBackup{Name: k.name, MetadataObject: k.object.Name, MetadataGeneration: k.object.Generation, LastWriteSeconds: m.Last.T, MetadataCreated: k.object.TimeCreated.UTC()}, writes, m.Replsets[0], nil
 	}
 	return fail(3, nil)
+}
+
+// recoveryBackupFiles reports whether every file of a finished backup reached
+// this storage. Objects are replicated one by one in no fixed order, so the
+// backup's own metadata does not prove that its data arrived. The dump's table
+// list names each data file, and the oplog pieces must join up from the
+// backup's first write to its last. (The size PBM records is no proof: it was
+// 3 MB larger than the files of every complete backup measured.)
+func recoveryBackupFiles(objects []RestoreObject, prefix, replica, name string, writes provision.RecoveryWrites, read func(RestoreObject) ([]byte, error)) (bool, error) {
+	root := prefix + "/" + name + "/" + replica + "/"
+	files := map[string]bool{}
+	var list *RestoreObject
+	for i, o := range objects {
+		if file, ok := strings.CutPrefix(o.Name, root); ok && o.Size != "0" {
+			files[file] = true
+			if file == "metadata.json" {
+				list = &objects[i]
+			}
+		}
+	}
+	if list == nil || !provision.RecoveryOplogJoins(files, writes) {
+		return false, nil
+	}
+	raw, err := read(*list)
+	if err != nil {
+		return false, err
+	}
+	var tables struct {
+		Namespaces []struct {
+			DB         string `bson:"db"`
+			Collection string `bson:"collection"`
+			Size       int64  `bson:"size"`
+		} `bson:"namespaces"`
+	}
+	if bson.UnmarshalExtJSON(raw, false, &tables) != nil || len(tables.Namespaces) == 0 {
+		return false, errRecoverySource
+	}
+	for _, t := range tables.Namespaces {
+		if t.DB == "" || t.Collection == "" || t.Size < 0 {
+			return false, errRecoverySource
+		}
+		// PBM writes no file for an empty collection, and names a time series
+		// after its view.
+		if t.Size != 0 && !files[t.DB+"."+strings.TrimPrefix(t.Collection, "system.buckets.")+".s2"] {
+			return false, nil
+		}
+	}
+	return true, nil
 }

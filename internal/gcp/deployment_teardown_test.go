@@ -238,7 +238,7 @@ func returnedPolicyVersion(bindings any) int {
 }
 
 func TestTeardownAcceptsThePolicyAfterItsLastCondition(t *testing.T) {
-	r := provision.TeardownResource{Kind: "project-binding", Name: "projects/p/roles/host", ID: "serviceAccount:host@p.iam.gserviceaccount.com"}
+	r := provision.TeardownResource{Kind: "project-binding", Name: "projects/example-project/roles/host", ID: "serviceAccount:host@example-project.iam.gserviceaccount.com"}
 	const owner = `{"role":"roles/owner","members":["user:operator@example.com"]}`
 	read := func(version, bindings string) (teardownCurrent, error) {
 		return teardownIdentify(r, teardownObservation{Exists: true, Resource: json.RawMessage(`{"etag":"BwX0",` + version + `"bindings":[` + bindings + `]}`)})
@@ -261,7 +261,7 @@ func TestTeardownAcceptsThePolicyAfterItsLastCondition(t *testing.T) {
 			t.Fatal(name, got.present, err)
 		}
 		if got.present {
-			target, err := teardownDeleteTarget(teardownTarget{Account: "operator@example.com", Project: "p", Kind: "project-policy", Name: "p"}, r, got)
+			target, err := teardownDeleteTarget(teardownTarget{Account: "operator@example.com", Project: "example-project", Kind: "project-policy", Name: "example-project"}, r, got)
 			if err != nil || !strings.Contains(string(target.Body), `"version":3`) {
 				t.Fatal(name, "a write must ask for version 3", string(target.Body), err)
 			}

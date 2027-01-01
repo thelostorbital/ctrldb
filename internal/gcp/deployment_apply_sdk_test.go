@@ -192,7 +192,8 @@ func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer d
 	}
 	select {
 	case err := <-served:
-		if err != nil {
+		// A refused recovery copy stops before the next host session.
+		if stopped := errors.Is(applyErr, errRecoveryCopy) && errors.Is(err, net.ErrClosed); err != nil && !stopped {
 			t.Fatal("host peer", err, "apply", applyErr)
 		}
 	case <-time.After(5 * time.Second):

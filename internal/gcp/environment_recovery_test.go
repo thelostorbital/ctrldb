@@ -53,10 +53,18 @@ func TestRecoveryCopyStopsAtTheFirstBadObject(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			var mu sync.Mutex
 			sent := 0
-			copied, err := copyRecoveryObjects(t.Context(), recoveryCopyObjects(200), func(_ context.Context, o provision.RecoveryObject) (RestoreObject, error) {
+			copied, err := copyRecoveryObjects(t.Context(), recoveryCopyObjects(200), func(ctx context.Context, o provision.RecoveryObject) (RestoreObject, error) {
 				mu.Lock()
 				defer mu.Unlock()
 				sent++
+				if sent > 20 {
+					// A live copy takes seconds. An instant one could finish the
+					// whole list before the bad result has been looked at.
+					mu.Unlock()
+					<-ctx.Done()
+					mu.Lock()
+					return RestoreObject{}, ctx.Err()
+				}
 				c := RestoreObject{Name: o.Name, Size: o.Size, CRC32C: o.CRC32C}
 				if sent == 20 {
 					switch fault {

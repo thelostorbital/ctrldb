@@ -258,6 +258,11 @@ func testRecoveryReceipt(frame hostoperation.ControllerFrame, public ed25519.Pub
 
 func TestApplyRecoversALostEnvironmentThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	// Three more host commands than an ordinary deployment: under the race
+	// detector they outlast the fixture host's four-minute connection.
+	savedSession := hostSessionFixtureLimit
+	hostSessionFixtureLimit = 20 * time.Minute
+	t.Cleanup(func() { hostSessionFixtureLimit = savedSession })
 	var provider *recoveryStorageProvider
 	testRecoverySource = recoverySourceOnce(t, &provider)
 	t.Cleanup(func() { testRecoverySource = nil })

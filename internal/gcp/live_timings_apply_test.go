@@ -48,11 +48,6 @@ func TestApplyApprovedDeploymentSessionStagesWithLiveTimingsThroughSDK(t *testin
 // what only a recovery does: the copy of the backup and the three recovery
 // commands. Its restore takes longer than any evidence stays valid, so every
 // later step must observe the world again.
-//
-// It uses half of liveCallLatency. At the full value a lock renewal takes
-// about 24 s and a session's re-approval more than 90 s; over live attempts
-// 181 to 187, some 2,300 renewals had medians of 9 to 13 s and the slowest of
-// 117 re-approvals took 49 s.
 func TestApplyRecoveryWithLiveTimingsThroughSDK(t *testing.T) {
 	var provider *recoveryStorageProvider
 	testRecoverySource, testRecoveryRestoreTime = recoverySourceOnce(t, &provider), 12*time.Minute
@@ -146,12 +141,12 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(depl
 	})
 }
 
-// setRecoverySpeed makes a recovery's own steps as slow as measured live ones
+// setRecoverySpeed makes a recovery's own steps as slow as live ones
 // and everything else instant.
 func setRecoverySpeed(live bool) {
 	latency := int64(0)
 	if live {
-		latency = int64(liveCallLatency / 2)
+		latency = int64(liveCallLatency)
 	}
 	providerLatencyNanos.Store(latency)
 	liveEmulationLatencyNanos.Store(latency)

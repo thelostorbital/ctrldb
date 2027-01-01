@@ -56,6 +56,18 @@ type recoveryStorageProvider struct {
 }
 
 func (p *recoveryStorageProvider) RoundTrip(r *http.Request) (*http.Response, error) {
+	// The composite provider takes its own time for what it answers, so only
+	// this provider's answers wait here, and neither waits under the mutex.
+	response, err := p.answer(r)
+	if response == nil && err == nil {
+		return p.next.RoundTrip(r)
+	}
+	time.Sleep(providerLatency())
+	return response, err
+}
+
+// answer returns nil for a request that the composite provider answers.
+func (p *recoveryStorageProvider) answer(r *http.Request) (*http.Response, error) {
 	lost, home := "/storage/v1/b/"+p.lost+"/o", "/storage/v1/b/"+p.home+"/o"
 	respond := func(status int, body any) (*http.Response, error) {
 		response := compositeJSON(status, body)
@@ -73,9 +85,8 @@ func (p *recoveryStorageProvider) RoundTrip(r *http.Request) (*http.Response, er
 		return respond(200, map[string]any{"kind": "storage#objects", "items": items})
 	}
 	if r.URL.Host != "storage.googleapis.com" {
-		return p.next.RoundTrip(r)
+		return nil, nil
 	}
-	time.Sleep(providerLatency())
 	q := r.URL.Query()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -122,7 +133,7 @@ func (p *recoveryStorageProvider) RoundTrip(r *http.Request) (*http.Response, er
 		p.lostWrites = append(p.lostWrites, r.Method+" "+r.URL.Path)
 		return respond(403, compositeGoogleError(403, "the lost environment is read-only"))
 	}
-	return p.next.RoundTrip(r)
+	return nil, nil
 }
 
 // lostEnvironmentStorage writes one backup and two following oplog chunks as

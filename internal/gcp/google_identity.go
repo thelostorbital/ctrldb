@@ -164,6 +164,11 @@ func (r *googleIdentityReader) identityCredentials(ctx context.Context, target g
 	}
 	creds, err := r.credentials(target)
 	if err != nil {
+		// Only this file's own fixed texts are kept; any other error is not.
+		var failure *ReadError
+		if errors.As(err, &failure) && failure.kind == ReadFailureIdentity {
+			return nil, failure
+		}
 		return nil, googleIdentityFailure(ReadFailureIdentity)
 	}
 	if ctx.Err() != nil {

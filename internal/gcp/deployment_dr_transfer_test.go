@@ -133,6 +133,9 @@ func TestDRTransferDelegatesThenSchedulesTheFirstRunAfterPropagation(t *testing.
 	}
 	order := strings.Join(m.log, ",")
 	delegate, wait, create := strings.Index(order, "mutate:dr-transfer-delegation"), strings.Index(order, "wait:"+drTransferDelegationWait.String()), strings.Index(order, "mutate:dr-transfer-job")
+	if settle := strings.Index(order, "wait:"+drTransferAgentWait.String()); settle < strings.Index(order, "read:agent") || settle > delegate {
+		t.Fatal("the agent was granted access as soon as it was read", m.log)
+	}
 	if delegate < 0 || wait < delegate || create < wait || strings.Count(order, "mutate:") != 2 || !strings.HasSuffix(order, "mutate:dr-transfer-job,read:job") {
 		t.Fatal("job not created once after the delegation and read back", m.log)
 	}

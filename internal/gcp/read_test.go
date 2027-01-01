@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 	acquisitionAccessRetryDelay = 20 * time.Millisecond
 	// Apply's DR delegation propagation wait (seven minutes in production).
 	drTransferDelegationWait = 10 * time.Millisecond
+	drTransferAgentWait = 20 * time.Millisecond
 	os.Exit(m.Run())
 }
 

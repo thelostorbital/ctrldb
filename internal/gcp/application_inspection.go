@@ -12,8 +12,12 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
+func applicationHistoryCurrent(h *ApplicationHistory) bool {
+	return h != nil && h.source != nil && h.grant != nil && h.source.unchanged() && backupHash(h.data) == h.digest
+}
+
 func applicationHistoryAccessMatches(h *ApplicationHistory, a hosttransport.Request, now time.Time) bool {
-	if h == nil || h.source == nil || h.grant == nil || !h.source.unchanged() || backupHash(h.data) != h.digest || a.HostKey == nil || a.Signer == nil || a.ControlRead == nil || !iamValidUTC(now) || !iamValidUTC(a.ExpiresAt) || !now.Before(a.ExpiresAt) || a.ExpiresAt.Sub(now) > 5*time.Minute {
+	if !applicationHistoryCurrent(h) || a.HostKey == nil || a.Signer == nil || a.ControlRead == nil || !iamValidUTC(now) || !iamValidUTC(a.ExpiresAt) || !now.Before(a.ExpiresAt) || a.ExpiresAt.Sub(now) > 5*time.Minute {
 		return false
 	}
 	c := h.grant.Configuration()

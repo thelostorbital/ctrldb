@@ -24,7 +24,10 @@ type OriginalApplicationRotationPreviewOptions struct {
 	Account, Project, ApplyOperationID, OperationID, Profile string
 	Lifecycle                                                hostoperation.ApplicationRotationLifecycle
 	ReviewValidity                                           time.Duration
-	HostAccess                                               hosttransport.Request
+	// HostAccess issues the short-lived host credential. The review calls it
+	// once, after its provider reads, so the credential's lifetime covers the
+	// host work and the release alone.
+	HostAccess func(context.Context) (hosttransport.Request, error)
 }
 
 // applicationRotationReviewWindow bounds one rotation review from its first
@@ -100,16 +103,14 @@ func observeOriginalApplicationRotationPreview(ctx context.Context, h *Applicati
 	fail := func() (OriginalApplicationRotationPreview, error) {
 		return OriginalApplicationRotationPreview{}, errApplicationRotationPreview
 	}
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > applicationRotationReviewWindow || !rotationPreviewOptionsValid(o) || reads.protection == nil || reads.secret == nil || reads.users == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > applicationRotationReviewWindow || o.HostAccess == nil || !rotationPreviewOptionsValid(o) || reads.protection == nil || reads.secret == nil || reads.users == nil {
 		return fail()
 	}
 	o.Lifecycle.HealthChecks = slices.Clone(o.Lifecycle.HealthChecks)
 	started := clock().UTC()
-	if !applicationHistoryAccessMatches(h, o.HostAccess, started) || h.source.inputs.Account != o.Account || h.source.inputs.Project != o.Project || h.source.approval.Scope().OperationID != o.ApplyOperationID {
+	if !iamValidUTC(started) || !applicationHistoryCurrent(h) || h.source.inputs.Account != o.Account || h.source.inputs.Project != o.Project || h.source.approval.Scope().OperationID != o.ApplyOperationID {
 		return fail()
 	}
-	target := *o.HostAccess.ControlRead
-	o.HostAccess.ControlRead = &target
 	desired, err := host.RenderProvisionedAccess(h.configuration)
 	if err != nil {
 		return fail()
@@ -141,15 +142,14 @@ func observeOriginalApplicationRotationPreview(ctx context.Context, h *Applicati
 	}
 	sourceSHA := backupHash(files)
 	until := started.Add(ttl)
-	if o.HostAccess.ExpiresAt.Before(until) {
-		until = o.HostAccess.ExpiresAt
-	}
+	var access hosttransport.Request
+	issued := false
 	ctx, cancel := context.WithDeadline(withFreshReads(ctx), until)
 	defer cancel()
 	last := started
 	current := func() bool {
 		now := clock().UTC()
-		ok := ctx.Err() == nil && iamValidUTC(now) && !now.Before(last) && now.Before(until) && applicationHistoryAccessMatches(h, o.HostAccess, now)
+		ok := ctx.Err() == nil && iamValidUTC(now) && !now.Before(last) && now.Before(until) && applicationHistoryCurrent(h) && (!issued || applicationHistoryAccessMatches(h, access, now))
 		last = now
 		return ok
 	}
@@ -178,9 +178,24 @@ func observeOriginalApplicationRotationPreview(ctx context.Context, h *Applicati
 			until = bound
 		}
 	}
+	accessContext, cancelAccess := context.WithDeadline(ctx, until)
+	access, err = o.HostAccess(accessContext)
+	cancelAccess()
+	if err != nil || access.ControlRead == nil {
+		return fail()
+	}
+	target := *access.ControlRead
+	access.ControlRead = &target
+	issued = true
+	if !current() || !protectionCurrent() || !rotationPreviewSecretOriginal(secret, original, h.source.number, last) {
+		return fail()
+	}
+	if access.ExpiresAt.Before(until) {
+		until = access.ExpiresAt
+	}
 	usersFloor := last
 	usersContext, cancelUsers := context.WithDeadline(ctx, until)
-	users, err := reads.users(usersContext, h, o.HostAccess)
+	users, err := reads.users(usersContext, h, access)
 	cancelUsers()
 	if err != nil || !current() || !protectionCurrent() || !rotationPreviewSecretOriginal(secret, original, h.source.number, last) || users.ObservedAt().Before(usersFloor) || !users.Matches(h.grant, desired, h.receipt, last) {
 		return fail()

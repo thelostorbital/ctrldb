@@ -18,6 +18,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"golang.org/x/crypto/ssh"
@@ -152,20 +153,33 @@ func runApplicationRotationInspectionSDK(t *testing.T, fault string) {
 	calls := 0
 	read := func(ctx context.Context, o OriginalApplicationRotationPreviewOptions) (OriginalApplicationRotationPreview, error) {
 		calls++
-		certificate, ok := o.HostAccess.Signer.PublicKey().(*ssh.Certificate)
-		if !ok {
-			t.Fatal("inspection lacks issued certificate")
-		}
-		ca, err := ssh.NewSignerFromKey(ed25519.PrivateKey(state.GrowthCredential.CA))
-		if err != nil {
-			t.Fatal(err)
-		}
-		checker := ssh.CertChecker{IsUserAuthority: func(key ssh.PublicKey) bool { return bytes.Equal(key.Marshal(), ca.PublicKey().Marshal()) }}
-		if !checker.IsUserAuthority(certificate.SignatureKey) || checker.CheckCert(o.HostAccess.User, certificate) != nil {
-			t.Fatal("unverified inspection certificate")
-		}
-		if fault == "review-error" {
-			return OriginalApplicationRotationPreview{}, errors.New("inspection unavailable")
+		issue := o.HostAccess
+		o.HostAccess = func(ctx context.Context) (hosttransport.Request, error) {
+			access, err := issue(ctx)
+			if err != nil {
+				return access, err
+			}
+			certificate, ok := access.Signer.PublicKey().(*ssh.Certificate)
+			if !ok {
+				t.Error("inspection lacks issued certificate")
+				return access, errors.New("certificate")
+			}
+			ca, err := ssh.NewSignerFromKey(ed25519.PrivateKey(state.GrowthCredential.CA))
+			if err != nil {
+				return access, err
+			}
+			checker := ssh.CertChecker{IsUserAuthority: func(key ssh.PublicKey) bool { return bytes.Equal(key.Marshal(), ca.PublicKey().Marshal()) }}
+			if !checker.IsUserAuthority(certificate.SignatureKey) || checker.CheckCert(access.User, certificate) != nil {
+				t.Error("unverified inspection certificate")
+				return access, errors.New("certificate")
+			}
+			if _, err := issue(ctx); err == nil {
+				t.Error("second credential issued")
+			}
+			if fault == "review-error" {
+				return access, errors.New("inspection unavailable")
+			}
+			return access, nil
 		}
 		original, err := ReadApplicationHistory(o.Directory, o.ApplyOperationID, c.clock().UTC())
 		if err != nil {
@@ -201,10 +215,8 @@ func runApplicationRotationInspectionSDK(t *testing.T, fault string) {
 	if fault == "inspection-release-uncertain" && len(result.Preview.JSON()) == 0 {
 		t.Fatal("uncertain release lost retained review")
 	}
+	// The credential is issued during the review, after its provider reads.
 	expectedCalls := 1
-	if fault == "growth-certificate-uncertain" {
-		expectedCalls = 0
-	}
 	if calls != expectedCalls {
 		t.Fatal("unexpected review dispatch", calls)
 	}

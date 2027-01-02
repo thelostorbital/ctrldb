@@ -36,7 +36,9 @@ type deploymentHostInstaller struct {
 	host         ssh.PublicKey
 	outcome      hosttransport.BootstrapOutcome
 	verification hosttransport.BootstrapVerification
-	dispatch     *hosttransport.BootstrapReview
+	// unreachable says why no tunnel reached the new VM, for the operator.
+	unreachable string
+	dispatch    *hosttransport.BootstrapReview
 	// signLast makes authorizeFor run the full revalidation itself, after the
 	// host key is present and immediately before signing, so nothing slow sits
 	// between the five-minute certificate and its connection. signedFresh

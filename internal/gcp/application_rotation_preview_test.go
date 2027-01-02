@@ -57,17 +57,30 @@ func rotationPreviewFixture(t *testing.T) (*ApplicationHistory, OriginalApplicat
 // actual pinned SSH reader; none of these tests claims live GCP acceptance.
 func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer, changes ...func(*hostoperation.ApplicationUsersObservation)) applicationRotationPreviewReads {
 	t.Helper()
+	growth, access, secretAccess := 40*time.Second, time.Minute, 30*time.Second
+	pause := func(time.Duration) {}
+	if liveEmulationLatencyNanos.Load() > 0 {
+		// At live speed each fixture takes as long as the real reads, counted
+		// from its first one. Live, 2 January 2027: protection was unfinished
+		// after 60 s, 23 of them waiting for the Troubleshooter's quota. The
+		// secret (two rounds of fresh policies, roles and lookups) and the host
+		// reads are estimates from that run's request times.
+		growth, access, secretAccess = applicationRotationReviewWindow, applicationRotationReviewWindow, applicationRotationReviewWindow
+		pause = time.Sleep
+	}
 	return applicationRotationPreviewReads{
 		protection: func(ctx context.Context, s *diskGrowthSource) (diskGrowthProtection, error) {
-			return observeGrowthProtection(ctx, s, time.Now, 40*time.Second, func(_ context.Context, account string, r BackupConfigurationRequest) (BackupAccessObservation, error) {
+			return observeGrowthProtection(ctx, s, time.Now, growth, func(_ context.Context, account string, r BackupConfigurationRequest) (BackupAccessObservation, error) {
 				binding, err := backupConfigurationRequestBinding(r)
 				at := time.Now().UTC()
+				pause(90 * time.Second)
 				raw := []byte(`{"fixture":"backup-access"}`)
-				return BackupAccessObservation{data: raw, hash: backupHash(raw), requestSHA256: binding, account: account, observedAt: at, validUntil: at.Add(time.Minute)}, err
+				return BackupAccessObservation{data: raw, hash: backupHash(raw), requestSHA256: binding, account: account, observedAt: at, validUntil: at.Add(access)}, err
 			})
 		},
 		secret: func(_ context.Context, h *ApplicationHistory, profile string) (ApplicationSecretAccessObservation, error) {
 			at := time.Now().UTC()
+			pause(90 * time.Second)
 			r, err := h.originalApplicationSecretRequest(profile)
 			if err != nil {
 				return ApplicationSecretAccessObservation{}, err
@@ -83,8 +96,8 @@ func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer
 			}
 			state := applicationSecretState{Sink: escrowSinkMetadata{Identity: r.Original}, LatestVersion: version, Enabled: []escrowVersionMetadata{{Key: claim.Key, Version: version, HostReportedSHA256: claim.HostReportedSHA256}}}
 			raw := growthSourceJSON(t, map[string]any{"schema": "ApplicationSecretStateV1", "account": h.source.inputs.Account, "projectNumber": h.source.number, "configurationSHA256": desired.SHA256(), "profile": profile, "state": state})
-			access := []byte(`{"fixture":"secret-access"}`)
-			return ApplicationSecretAccessObservation{data: access, digest: backupHash(access), observedAt: at, validUntil: at.Add(30 * time.Second), metadata: ApplicationSecretStateObservation{data: raw, digest: backupHash(raw), stateSHA: backupHash(growthSourceJSON(t, state)), observedAt: at, validUntil: at.Add(30 * time.Second)}}, nil
+			payload := []byte(`{"fixture":"secret-access"}`)
+			return ApplicationSecretAccessObservation{data: payload, digest: backupHash(payload), observedAt: at, validUntil: at.Add(secretAccess), metadata: ApplicationSecretStateObservation{data: raw, digest: backupHash(raw), stateSHA: backupHash(growthSourceJSON(t, state)), observedAt: at, validUntil: at.Add(secretAccess)}}, nil
 		},
 		users: func(ctx context.Context, h *ApplicationHistory, a hosttransport.Request) (hosttransport.ApplicationUsersInspection, error) {
 			return observeOriginalApplicationUsers(ctx, h, a, time.Now, growthGuestReads{
@@ -98,6 +111,7 @@ func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer
 					return BootstrapHostKeyObservation{target: target, public: signer.PublicKey().Marshal(), observedAt: at, validUntil: a.ExpiresAt}, nil
 				},
 				connect: func(context.Context) (net.Conn, error) {
+					pause(25 * time.Second)
 					return applicationInspectionSSH(t, signer, h, changes...), nil
 				},
 			})

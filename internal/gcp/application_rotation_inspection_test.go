@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,18 +67,27 @@ func runApplicationRotationInspectionSDK(t *testing.T, fault string) {
 		// Live timings use the live CLI's evidence lifetime.
 		c.evidenceTTL = observation.MaxEvidenceLifetime
 	}
-	// The host's observation lasts 30 seconds. At live speed the release
-	// after the review takes longer; only the approval and the inspection
-	// credential bound it.
-	late := map[string]time.Duration{"slow-release": 40 * time.Second, "release-after-credential": 6 * time.Minute}[fault]
-	if late != 0 {
+	// The review is written while the host's observation is fresh. At live speed
+	// the release afterwards outlasts that observation; only the approval and
+	// the inspection credential bound it.
+	late := fault == "slow-release" || fault == "release-after-credential"
+	observed := 30 * time.Second
+	if late {
 		completed := filepath.Join(options.Directory.Path(), "deployment-host-inspection-op-eeeeeeeeeeeeeeee-review.completed.json")
+		var expire sync.Once
+		if fault == "slow-release" {
+			observed = 10 * time.Second
+		}
 		c.clock = func() time.Time {
-			now := time.Now().UTC()
-			if _, err := os.Stat(completed); err == nil {
-				now = now.Add(late)
+			if _, err := os.Stat(completed); err != nil {
+				return time.Now().UTC()
 			}
-			return now
+			if fault == "release-after-credential" {
+				return time.Now().UTC().Add(6 * time.Minute)
+			}
+			// Really wait: a clock that jumps loses the lock's continuity.
+			expire.Do(func() { time.Sleep(observed) })
+			return time.Now().UTC()
 		}
 	}
 	growthControllerCapacitySDK(t, f, path)
@@ -93,7 +103,7 @@ func runApplicationRotationInspectionSDK(t *testing.T, fault string) {
 	state.RealClock = true
 	state.InspectionDirectory = options.Directory.Path()
 	state.Fault = fault
-	if late != 0 {
+	if late {
 		state.Fault = "none"
 	}
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
@@ -163,7 +173,7 @@ func runApplicationRotationInspectionSDK(t *testing.T, fault string) {
 		}
 		// Exercise the real review assembler and pinned SSH reader. Only provider
 		// observation values are substituted; credential and lock writes use SDK.
-		reads := rotationPreviewReads(t, original, hostKey, func(r *hostoperation.ApplicationUsersObservation) { r.ValidUntil = r.ObservedAt.Add(30 * time.Second) })
+		reads := rotationPreviewReads(t, original, hostKey, func(r *hostoperation.ApplicationUsersObservation) { r.ValidUntil = r.ObservedAt.Add(observed) })
 		result, err := observeOriginalApplicationRotationPreview(ctx, original, o, c.clock, min(c.evidenceTTL, applicationRotationReviewWindow), reads)
 		if fault == "completion-collision" {
 			if err := os.WriteFile(filepath.Join(o.Directory.Path(), "deployment-host-inspection-"+operation+"-review.completed.json"), []byte("sentinel"), 0600); err != nil {
@@ -184,6 +194,9 @@ func runApplicationRotationInspectionSDK(t *testing.T, fault string) {
 		}
 	} else if runErr == nil || result.Released {
 		t.Fatal("uncertain inspection succeeded", fault)
+	}
+	if fault == "release-after-credential" && !errors.Is(runErr, errHostInspectionPrepare) {
+		t.Fatal("expired credential refused for another reason", runErr)
 	}
 	if fault == "inspection-release-uncertain" && len(result.Preview.JSON()) == 0 {
 		t.Fatal("uncertain release lost retained review")

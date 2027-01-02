@@ -50,6 +50,31 @@ func unrelatedTagDeny(policy backupWriterPolicyWire, tags map[string]string) boo
 	return unknown != 0
 }
 
+// leavesOtherDenyOpen reports whether the explanation holds an undecided but
+// explained policy that is neither of the target's own. It admits nothing.
+func leavesOtherDenyOpen(raw []byte, target sdkBackupDenyAccessTarget) bool {
+	var w backupWriterAccessWire
+	if decodeProviderJSON(raw, &w, false) != nil {
+		return false
+	}
+	for _, resourceRaw := range w.Resources {
+		var resource backupWriterResourceWire
+		if decodeProviderJSON(resourceRaw, &resource, false) != nil {
+			return false
+		}
+		for _, policyRaw := range resource.Policies {
+			var policy backupWriterPolicyWire
+			if decodeProviderJSON(policyRaw, &policy, false) != nil {
+				return false
+			}
+			if policy.Name != target.PolicyName && policy.Name != target.OtherPolicyName && backupWriterUnknownDeny(policy.Deny) && len(policy.Rules) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // denyExplanationResource parses one evaluated ancestor and checks its name.
 func denyExplanationResource(raw []byte, projectResource string) (backupWriterResourceWire, bool) {
 	var resource backupWriterResourceWire

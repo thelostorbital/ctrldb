@@ -319,6 +319,10 @@ func (reader backupAccessReader) readBackupWriterDecision(ctx context.Context, p
 		return decision, proof, nil
 	}
 	// Other environments in this project may have deny policies of their own.
+	// Their tags are read only when the explanation leaves one of those open.
+	if !leavesOtherDenyOpen(raw.Stdout, target) {
+		return fail()
+	}
 	bucket, err := backupTarget(own)
 	if err != nil {
 		return fail()

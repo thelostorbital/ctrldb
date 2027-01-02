@@ -178,31 +178,37 @@ func (c *ReadClient) prepareOriginalApplicationRotationReview(ctx context.Contex
 		return result, err
 	}
 	var preview OriginalApplicationRotationPreview
+	// Every observation must be fresh when the review is written. Confirming
+	// ownership after that takes about 25 seconds at live speed, nearly the
+	// whole life of the host's 30-second observation.
+	var reviewed time.Time
 	evidence, err := control.DuringHostInspectionStage(ctx, owned.binding, a, credential.access.ExpiresAt, func(callCtx context.Context) error {
 		if !credential.matches(h, a, c.clock().UTC()) || !journal.unchanged() {
 			return errHostInspectionPrepare
 		}
 		var readErr error
 		preview, readErr = read(withFreshReads(callCtx), OriginalApplicationRotationPreviewOptions{Directory: o.Directory, Account: h.review.Account, Project: h.review.Project, ApplyOperationID: h.review.ApplyOperationID, OperationID: o.OperationID, Profile: o.Profile, Lifecycle: o.Lifecycle, ReviewValidity: o.ReviewValidity, HostAccess: credential.access})
+		reviewed = c.clock().UTC()
 		return readErr
 	})
 	now = c.clock().UTC()
-	if err != nil || ctx.Err() != nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() || !preparedApplicationRotationPreviewMatches(application, preview, now) {
+	if err != nil || ctx.Err() != nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() || reviewed.Before(checked) || now.Before(reviewed) || !preparedApplicationRotationPreviewMatches(application, preview, reviewed) {
 		return result, errHostInspectionPrepare
 	}
 	review, err := hostoperation.ParseApplicationRotationReview(preview.JSON(), now)
 	if err != nil || review.OperationID != o.OperationID || review.Profile != o.Profile || !sameGrowthRecord(review.Lifecycle, o.Lifecycle) || review.ValidUntil.Sub(review.CreatedAt) != o.ReviewValidity {
 		return result, errHostInspectionPrepare
 	}
-	until = maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
-	if until.IsZero() {
+	until = maintenanceEarliestDeadline(reviewed, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
+	releaseUntil := maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt)
+	if until.IsZero() || releaseUntil.IsZero() {
 		return result, errHostInspectionPrepare
 	}
-	document := preparedApplicationRotationReviewDocument{"ApplicationRotationInspectionCompletedV1", a.Scope().OperationID, a.Scope().EnvelopeSHA256, backupHash(journal.records["intent"].data), backupHash(credentialJournal.records["ready"].data), preview.JSON(), preview.EvidenceJSON(), evidence.JSON(), now, until}
+	document := preparedApplicationRotationReviewDocument{"ApplicationRotationInspectionCompletedV1", a.Scope().OperationID, a.Scope().EnvelopeSHA256, backupHash(journal.records["intent"].data), backupHash(credentialJournal.records["ready"].data), preview.JSON(), preview.EvidenceJSON(), evidence.JSON(), reviewed, until}
 	if err = journal.write("completed", document); err != nil {
 		return result, err
 	}
-	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, releaseUntil: maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt)}
+	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: reviewed, releaseUntil: releaseUntil}
 	return c.finishApplicationRotationInspection(ctx, storage, owned.binding, owned.manager, completion)
 }
 

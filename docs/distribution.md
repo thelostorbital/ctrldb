@@ -99,7 +99,9 @@ run `gcloud` at all: the installation need not exist and its version does not
 matter. A command that opens a tunnel runs `gcloud info` locally to pin that
 installation (the resolved executable, its installation root and the Python
 interpreter it reports) and accepts only Google Cloud CLI 560.0.0, 565.0.0
-and 586.0.0. It runs this check first, before it writes any record, takes the
+and 586.0.0, running on Python 3.10 or later. gcloud keeps its own Python
+inside `CLOUDSDK_CONFIG`, so a second configuration directory can fall back to
+an older system one. CtrlDB runs this check first, before it writes any record, takes the
 environment lock, signs an SSH certificate or changes anything in Google
 Cloud, and again immediately before each tunnel starts. A missing, changed or
 unsupported installation stops the command at the first check with nothing to

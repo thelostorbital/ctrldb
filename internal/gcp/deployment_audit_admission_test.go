@@ -57,7 +57,7 @@ func auditAdmissionFixture(t *testing.T, fault string) (*ReadClient, string, con
 	if err := os.WriteFile(python, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
-	info, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))}})
+	info, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "python_version": "3.13.5 (main)", "version": "586.0.0"}, "installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))}})
 	scriptResponse(t, sdk, "info", string(info), 0)
 	apis := `[{"config":{"name":"storage.googleapis.com"},"state":"ENABLED"},{"config":{"name":"policytroubleshooter.googleapis.com"},"state":"ENABLED"}]`
 	switch fault {

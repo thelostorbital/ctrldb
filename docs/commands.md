@@ -702,7 +702,9 @@ records are needed.
     gap. The recovery point it prints is the newest second the new database can
     hold; later writes are not in that storage.
 2. Write the manifest of the new environment. It needs new names for the
-    environment, network, VM, buckets and identities. The replica set, backup
+    environment, network, VM, buckets and identities, and new address ranges
+    for both its deployment and its restore subnet: the lost environment's
+    network usually still exists. The replica set, backup
     prefix, MongoDB line and PBM version must be the lost environment's, and
     point-in-time recovery must be enabled.
 3. Add `--recovery-source /abs/recovery-source.json` to `provision plan`, then

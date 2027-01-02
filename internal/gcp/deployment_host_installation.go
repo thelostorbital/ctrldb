@@ -103,6 +103,10 @@ func (r *approvedDeploymentPrerequisites) installHost(ctx context.Context, execu
 	})
 	response, _ = json.Marshal(s.outcome)
 	if workErr != nil {
+		// The owned work reports only that its callback failed.
+		if s.unreachable != "" {
+			return response, refusalError{workErr, s.unreachable}
+		}
 		return response, workErr
 	}
 	if s.journal == nil || s.outcome.Receipt == nil || !s.journal.unchanged() || ctx.Err() != nil || !owner.FreshAt(c.clock().UTC()) {
@@ -210,10 +214,10 @@ var (
 	bootstrapAnnouncementInterval = 15 * time.Second
 )
 
-// A project's first IAP tunnels can be accepted and then dropped before they
-// reach the VM. In the first deployment to a new project (1 January 2027) the
-// VM's own log showed no connection when the installation was dispatched, 21
-// minutes after apply had turned IAP on, and a tunnel 90 seconds later worked.
+// A tunnel can start and still never reach the VM. In two live deployments (1
+// and 2 January 2027) the operator's gcloud ran on an unsupported Python and
+// crashed when it opened the tunnel, and the first of them spent its only
+// installation attempt on it. IAP or a new firewall rule may also need time.
 // Tests shorten both.
 var (
 	hostConnectionWait     = 10 * time.Minute
@@ -226,15 +230,26 @@ var (
 // once.
 func (s *deploymentHostInstaller) awaitHostConnection(ctx context.Context) error {
 	until := time.Now().Add(hostConnectionWait)
+	var tunnel *iapStream
 	dial := func(ctx context.Context) (net.Conn, error) {
-		return s.env.stageClient().boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.inputs.Zone, s.inputs.Instance}, time.Now().UTC().Add(time.Minute))
+		stream, err := s.env.stageClient().boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.inputs.Zone, s.inputs.Instance}, time.Now().UTC().Add(time.Minute))
+		if err != nil {
+			return nil, err
+		}
+		tunnel = stream
+		return stream, nil
 	}
 	for {
 		if hosttransport.ProbeHost(ctx, dial) == nil {
 			return nil
 		}
 		if ctx.Err() != nil || !s.env.stageCurrent(ctx) || !time.Now().Add(hostConnectionInterval).Before(until) {
-			return refusalError{errDeploymentHostInstallation, "no tunnel reached the new VM's SSH server"}
+			last := "did not start"
+			if tunnel != nil {
+				last = tunnel.exitSummary()
+			}
+			s.unreachable = "no tunnel reached the new VM's SSH server; the last gcloud tunnel " + last + "; check that gcloud compute start-iap-tunnel works with this CLOUDSDK_CONFIG"
+			return refusalError{errDeploymentHostInstallation, s.unreachable}
 		}
 		select {
 		case <-ctx.Done():

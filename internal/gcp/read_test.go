@@ -509,7 +509,7 @@ func defaultSDKInfo() string { return fixtureSDKInfo("560.0.0") }
 
 // fixtureSDKInfo is the fixture `gcloud info` of the given SDK release.
 func fixtureSDKInfo(version string) string {
-	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "version": version}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
+	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "python_version": "3.13.5 (main)", "version": version}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
 	return string(raw)
 }
 

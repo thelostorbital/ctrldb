@@ -711,8 +711,8 @@ records are needed.
     (`roles/storage.objectCreator`) on the project for the time of the recovery.
     It copies the backup into the new home bucket with this account, and the
     project owner role does not include creating objects. `provision plan` and
-    `provision apply` check this before anything is created. Remove the role
-    when the recovery has finished.
+    `provision apply` check this before anything is created. A grant with an
+    expiry date works. Remove the role when the recovery has finished.
 4. Add `--recovery-source /abs/recovery-source.json` to `provision plan`, then
     follow [the deployment workflow](#review-a-deployment-plan) unchanged. The
     plan carries the reviewed source, so approving the plan approves it. A

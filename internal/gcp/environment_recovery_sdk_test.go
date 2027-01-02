@@ -99,7 +99,7 @@ func (p *recoveryStorageProvider) denyAnswer(r *http.Request) (*http.Response, e
 	if err != nil || json.Unmarshal(raw, &input) != nil {
 		return nil, err
 	}
-	if input.Tuple["permission"] == recoveryCopyPermission && strings.HasPrefix(fmt.Sprint(input.Tuple["fullResourceName"]), "//cloudresourcemanager.googleapis.com/projects/") {
+	if input.Tuple["permission"] == recoveryCopyPermission && input.Tuple["conditionContext"] != nil && strings.HasPrefix(fmt.Sprint(input.Tuple["fullResourceName"]), "//cloudresourcemanager.googleapis.com/projects/") {
 		p.mu.Lock()
 		p.writerChecks++
 		p.mu.Unlock()

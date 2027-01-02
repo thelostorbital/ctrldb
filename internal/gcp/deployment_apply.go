@@ -78,6 +78,19 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
 		return result, fmt.Errorf("%w: local gcloud check: %w", errDeploymentApply, err)
 	}
+	// A recovery's copy runs an hour into the deployment. Check its one extra
+	// permission again before anything exists: the plan may be hours old.
+	plan, err := o.Approval.ReviewedPlan()
+	if err != nil {
+		return result, fmt.Errorf("%w: approved plan: %w", errDeploymentApply, err)
+	}
+	if _, recovers, err := plan.RecoverySource(c.clock().UTC()); err != nil {
+		return result, fmt.Errorf("%w: recovery source: %w", errDeploymentApply, err)
+	} else if recovers {
+		if err := c.CheckRecoveryCopyAccess(ctx, o.Approval.Scope().Account, o.Approval.Scope().Project); err != nil {
+			return result, fmt.Errorf("%w: %w", errDeploymentApply, err)
+		}
+	}
 	progress := func(stage string) {
 		if o.Progress != nil {
 			o.Progress(stage)

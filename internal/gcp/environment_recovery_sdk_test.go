@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,10 @@ type recoveryStorageProvider struct {
 	homeListings   int
 	tagReads       int
 	objectsAtStart []RestoreObject
+	// notWriter withholds storage.objects.create from the operator, as a
+	// project owner without a storage role; writerChecks counts the question.
+	notWriter    bool
+	writerChecks int
 }
 
 func (p *recoveryStorageProvider) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -91,8 +96,21 @@ func (p *recoveryStorageProvider) denyAnswer(r *http.Request) (*http.Response, e
 	var input struct {
 		Tuple map[string]any `json:"accessTuple"`
 	}
-	if err != nil || json.Unmarshal(raw, &input) != nil || input.Tuple["permission"] != "storage.buckets.setIamPolicy" {
+	if err != nil || json.Unmarshal(raw, &input) != nil {
 		return nil, err
+	}
+	if input.Tuple["permission"] == recoveryCopyPermission && strings.HasPrefix(fmt.Sprint(input.Tuple["fullResourceName"]), "//cloudresourcemanager.googleapis.com/projects/") {
+		p.mu.Lock()
+		p.writerChecks++
+		p.mu.Unlock()
+		overall, allow := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED"
+		if p.notWriter {
+			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
+		return respond(map[string]any{"accessTuple": input.Tuple, "overallAccessState": overall, "allowPolicyExplanation": map[string]any{"allowAccessState": allow}, "denyPolicyExplanation": map[string]any{"denyAccessState": "DENY_ACCESS_STATE_NOT_DENIED"}, "pabPolicyExplanation": map[string]any{"principalAccessBoundaryAccessState": "PAB_ACCESS_STATE_NOT_ENFORCED"}})
+	}
+	if input.Tuple["permission"] != "storage.buckets.setIamPolicy" {
+		return nil, nil
 	}
 	recorded, err := os.ReadFile("testdata/unrelated-deny-policies.json")
 	var answer map[string]any
@@ -154,6 +172,9 @@ func (p *recoveryStorageProvider) answer(r *http.Request) (*http.Response, error
 		}
 		return respond(404, compositeGoogleError(404, "no such object generation"))
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, lost+"/") && strings.Contains(r.URL.Path, "/rewriteTo/b/"+p.home+"/o/"):
+		if p.notWriter {
+			return respond(403, compositeGoogleError(403, "storage.objects.create is not granted"))
+		}
 		source, destination, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, lost+"/"), "/rewriteTo/b/"+p.home+"/o/")
 		if source != destination || q.Get("ifGenerationMatch") != "0" || slices.ContainsFunc(p.copied, func(o RestoreObject) bool { return o.Name == destination }) {
 			return respond(412, compositeGoogleError(412, "copy precondition"))
@@ -319,6 +340,9 @@ func TestApplyRecoversALostEnvironmentThroughSDK(t *testing.T) {
 		if at := slices.Index(reached, "recovery copy"); at < 1 || reached[at-1] != "protected backup storage" || !slices.Contains(result.Completed, "recovery copy") {
 			t.Fatal("recovery copy stage", reached)
 		}
+		if provider.writerChecks == 0 {
+			t.Fatal("the copy permission was not checked first")
+		}
 		// Both new buckets got their IAM policy beside the lost ones' rules.
 		if provider.tagReads < 2 {
 			t.Fatal("the lost environment's deny policies were not met", provider.tagReads)
@@ -334,6 +358,26 @@ func TestApplyRecoversALostEnvironmentThroughSDK(t *testing.T) {
 			if _, err := os.Stat(f.Options.Directory.Path() + "/host-admission-" + result.Completion.OperationID + ".protection." + kind + ".verified.json"); err != nil {
 				t.Fatal("recovery command record", kind, err)
 			}
+		}
+	})
+}
+
+// A project owner cannot write to the new home bucket. Apply must say so before
+// it creates anything, not when the copy fails an hour later.
+func TestApplyRecoveryNeedsObjectCreationFirstThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	var provider *recoveryStorageProvider
+	testRecoverySource = recoverySourceOnce(t, &provider)
+	t.Cleanup(func() { testRecoverySource = nil })
+	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
+		provider.notWriter = true
+		provider.next = f.Client.googleIdentity.base
+		f.Client.googleIdentity.base = provider
+		var reached []string
+		f.Options.Progress = func(stage string) { reached = append(reached, stage) }
+		result, err := f.Client.ApplyApprovedDeployment(context.Background(), f.Options)
+		if !errors.Is(err, errRecoveryCopyAccess) || !errors.Is(err, errDeploymentApply) || len(reached) != 0 || len(result.Completed) != 0 || provider.writerChecks == 0 || len(provider.copied) != 0 || len(provider.lostWrites) != 0 {
+			t.Fatal(err, reached, result.Completed, provider.writerChecks, provider.lostWrites)
 		}
 	})
 }

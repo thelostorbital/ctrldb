@@ -707,7 +707,13 @@ records are needed.
     network usually still exists. The replica set, backup
     prefix, MongoDB line and PBM version must be the lost environment's, and
     point-in-time recovery must be enabled.
-3. Add `--recovery-source /abs/recovery-source.json` to `provision plan`, then
+3. Give the account the Storage Object Creator role
+    (`roles/storage.objectCreator`) on the project for the time of the recovery.
+    It copies the backup into the new home bucket with this account, and the
+    project owner role does not include creating objects. `provision plan` and
+    `provision apply` check this before anything is created. Remove the role
+    when the recovery has finished.
+4. Add `--recovery-source /abs/recovery-source.json` to `provision plan`, then
     follow [the deployment workflow](#review-a-deployment-plan) unchanged. The
     plan carries the reviewed source, so approving the plan approves it. A
     source is valid for two hours; review it again after that.
@@ -1535,11 +1541,12 @@ users, secret access and backup protection, records a durable completion and
 verifies ownership release. Only then does the CLI write the private, create-only
 `$ROTATION_REVIEW.evidence.json` sidecar followed by `$ROTATION_REVIEW`.
 
-The whole command, from issuing the certificate to releasing ownership, is
-limited to the certificate's five minutes. Backup-protection and secret-access
-facts in the review can therefore be up to five minutes old when it is written.
-The review changes nothing; executing a rotation repeats these checks with its
-own one-minute limit.
+The review has five minutes from its first read to its last, so the
+backup-protection and secret-access facts in it can be up to five minutes old.
+The certificate is issued only when the review is ready to read the server, and
+its own five minutes also cover the ownership release that follows. The review
+changes nothing; executing a rotation repeats these checks with its own
+one-minute limit.
 
 An uncertain credential response, incomplete inspection or uncertain release
 returns failure and preserves journals for investigation. Do not retry that

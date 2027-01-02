@@ -19,6 +19,12 @@ type ProvisioningObserver interface {
 	ObserveProvisioning(context.Context, gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error)
 }
 
+// recoveryAccessChecker asks whether the account may copy a lost environment's
+// backup into the new deployment's storage.
+type recoveryAccessChecker interface {
+	CheckRecoveryCopyAccess(ctx context.Context, account, project string) error
+}
+
 func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
@@ -159,6 +165,17 @@ func (run *invocation) provisioning(args []string) int {
 		if off := disabledServices(observed); len(off) != 0 {
 			run.errorf("these Google services are off in the project and apply needs them from its first step; run: gcloud services enable %s --project=%s", strings.Join(off, " "), target.Project())
 			return ExitPreconditionFailed
+		}
+		if len(recovery) != 0 {
+			access, ok := reader.(recoveryAccessChecker)
+			if !ok {
+				run.errorf("the recovery's copy permission cannot be checked")
+				return ExitPreconditionFailed
+			}
+			if err := access.CheckRecoveryCopyAccess(ctx, *account, target.Project()); err != nil {
+				run.errorf("recovery plan refused: %v", err)
+				return ExitPreconditionFailed
+			}
 		}
 		imageRequest, err := provision.BootImageRequest(target, *account)
 		if err != nil {

@@ -43,21 +43,26 @@ type preparedApplicationRotationReviewDocument struct {
 // Only this process's continuously owned preparation constructs the release
 // capability. A saved review or completion record cannot reconstruct it.
 type applicationRotationInspectionCompletion struct {
-	history            *hostInspectionHistory
-	application        *ApplicationHistory
-	approval           control.DeploymentApproval
-	owner              *control.DeploymentOwnership
-	credential         hostInspectionCredential
-	journal            *deploymentWriteJournalFiles
-	preview            OriginalApplicationRotationPreview
-	data               []byte
-	completedAt, until time.Time
-	consumed           bool
+	history     *hostInspectionHistory
+	application *ApplicationHistory
+	approval    control.DeploymentApproval
+	owner       *control.DeploymentOwnership
+	credential  hostInspectionCredential
+	journal     *deploymentWriteJournalFiles
+	preview     OriginalApplicationRotationPreview
+	data        []byte
+	completedAt time.Time
+	// releaseUntil bounds the terminal record and the lock release by the
+	// approval and the inspection credential, as for the maintenance review
+	// (hostInspectionPreparationCompletion). The review itself was written
+	// while every observation was fresh.
+	releaseUntil time.Time
+	consumed     bool
 }
 
-func (v *applicationRotationInspectionCompletion) deadline() time.Time { return v.until }
+func (v *applicationRotationInspectionCompletion) deadline() time.Time { return v.releaseUntil }
 func (v *applicationRotationInspectionCompletion) result(now time.Time) ([]byte, error) {
-	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.until) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.history.review.Purpose != provision.HostInspectionApplicationRotationPurpose || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || len(v.data) == 0 || !bytes.Equal(v.data, v.journal.records["completed"].data) || !preparedApplicationRotationPreviewMatches(v.application, v.preview, now) {
+	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.releaseUntil) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.history.review.Purpose != provision.HostInspectionApplicationRotationPurpose || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || len(v.data) == 0 || !bytes.Equal(v.data, v.journal.records["completed"].data) || !preparedApplicationRotationPreviewMatches(v.application, v.preview, v.completedAt) {
 		return nil, errHostInspectionPrepare
 	}
 	return bytes.Clone(v.data), nil
@@ -197,7 +202,7 @@ func (c *ReadClient) prepareOriginalApplicationRotationReview(ctx context.Contex
 	if err = journal.write("completed", document); err != nil {
 		return result, err
 	}
-	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, until: until}
+	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, releaseUntil: maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt)}
 	return c.finishApplicationRotationInspection(ctx, storage, owned.binding, owned.manager, completion)
 }
 

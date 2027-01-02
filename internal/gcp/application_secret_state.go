@@ -228,6 +228,10 @@ func parseApplicationSecretState(metadata, policy, versions, latest []byte, desi
 // Every read bypasses operation read reuse. No filter or limit hides versions;
 // the pinned SDK exhausts pagination. Any drift fails the complete observation.
 func (c *ReadClient) ObserveApplicationSecretState(ctx context.Context, account string, r ApplicationSecretStateRequest) (ApplicationSecretStateObservation, error) {
+	return c.observeApplicationSecretState(ctx, account, r, time.Minute)
+}
+
+func (c *ReadClient) observeApplicationSecretState(ctx context.Context, account string, r ApplicationSecretStateRequest, window time.Duration) (ApplicationSecretStateObservation, error) {
 	fail := func() (ApplicationSecretStateObservation, error) {
 		return ApplicationSecretStateObservation{}, errApplicationSecretState
 	}
@@ -244,7 +248,7 @@ func (c *ReadClient) ObserveApplicationSecretState(ctx context.Context, account 
 	if err != nil || definition.ID != desired.RoleID() {
 		return fail()
 	}
-	ttl := min(c.evidenceTTL, time.Minute)
+	ttl := min(c.evidenceTTL, window)
 	until, last := started.Add(ttl), started
 	ctx, cancel := context.WithTimeout(withFreshReads(ctx), ttl)
 	defer cancel()

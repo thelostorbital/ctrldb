@@ -1535,6 +1535,12 @@ users, secret access and backup protection, records a durable completion and
 verifies ownership release. Only then does the CLI write the private, create-only
 `$ROTATION_REVIEW.evidence.json` sidecar followed by `$ROTATION_REVIEW`.
 
+The whole command, from issuing the certificate to releasing ownership, is
+limited to the certificate's five minutes. Backup-protection and secret-access
+facts in the review can therefore be up to five minutes old when it is written.
+The review changes nothing; executing a rotation repeats these checks with its
+own one-minute limit.
+
 An uncertain credential response, incomplete inspection or uncertain release
 returns failure and preserves journals for investigation. Do not retry that
 inspection operation. A partial output bundle is also preserved; use a new output

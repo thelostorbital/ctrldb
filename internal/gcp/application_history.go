@@ -220,7 +220,7 @@ func (c *ReadClient) ObserveOriginalApplicationSecretAccess(ctx context.Context,
 	if err != nil {
 		return ApplicationSecretAccessObservation{}, errApplicationHistory
 	}
-	observed, err := c.ObserveApplicationSecretAccess(ctx, h.source.inputs.Account, request)
+	observed, err := c.observeApplicationSecretAccess(ctx, h.source.inputs.Account, request, applicationRotationReviewWindow)
 	if err != nil || !h.source.unchanged() {
 		return ApplicationSecretAccessObservation{}, errApplicationHistory
 	}

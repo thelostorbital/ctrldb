@@ -24,7 +24,7 @@ import (
 func checkApplicationRotationInspectionRelease(t *testing.T, s *storageFactorySDKState, held control.LockRecordV2, raw []byte) {
 	t.Helper()
 	var document preparedApplicationRotationReviewDocument
-	if !canonicalGrowthRecord(raw, &document) || document.InspectionOperationID != held.OperationID || document.InspectionApprovalSHA256 != held.EnvelopeSHA256 || !s.now().Before(document.ValidUntil) {
+	if !canonicalGrowthRecord(raw, &document) || document.InspectionOperationID != held.OperationID || document.InspectionApprovalSHA256 != held.EnvelopeSHA256 || s.now().Before(document.CompletedAt) || !document.CompletedAt.Before(document.ValidUntil) {
 		t.Fatal("rotation release lacks fresh completion")
 	}
 	review, err := hostoperation.ParseApplicationRotationReview(document.Review, s.now())
@@ -32,7 +32,7 @@ func checkApplicationRotationInspectionRelease(t *testing.T, s *storageFactorySD
 		t.Fatal("unverified rotation review", err)
 	}
 	var evidence applicationRotationPreviewEvidence
-	if !canonicalGrowthRecord(document.Evidence, &evidence) || evidence.ReviewSHA256 != backupHash(document.Review) || !s.now().Before(evidence.ValidUntil) {
+	if !canonicalGrowthRecord(document.Evidence, &evidence) || evidence.ReviewSHA256 != backupHash(document.Review) || !document.CompletedAt.Before(evidence.ValidUntil) {
 		t.Fatal("rotation release lacks evidence")
 	}
 	credential, err := os.ReadFile(filepath.Join(s.InspectionDirectory, "deployment-host-inspection-"+held.OperationID+"-credential.ready.json"))
@@ -42,13 +42,27 @@ func checkApplicationRotationInspectionRelease(t *testing.T, s *storageFactorySD
 }
 
 func TestApplicationRotationInspectionPreparationThroughSDK(t *testing.T) {
-	for _, fault := range []string{"none", "growth-certificate-uncertain", "review-error", "inspection-release-uncertain", "premature-release", "completion-collision"} {
+	for _, fault := range []string{"none", "growth-certificate-uncertain", "review-error", "inspection-release-uncertain", "premature-release", "completion-collision", "slow-release", "release-after-credential"} {
 		t.Run(fault, func(t *testing.T) {
 			h, options, _ := rotationPreviewFixture(t)
 			f := growthReviewFixtureInputs{basis: &diskGrowthBasis{source: h.source}, now: time.Now().UTC()}
 			c, path := growthControllerStorageSDK(t, f)
 			c.clock = func() time.Time { return time.Now().UTC() }
 			c.evidenceTTL = time.Minute
+			// The host's observation lasts 30 seconds. At live speed the release
+			// after the review takes longer; only the approval and the inspection
+			// credential bound it.
+			late := map[string]time.Duration{"slow-release": 40 * time.Second, "release-after-credential": 6 * time.Minute}[fault]
+			if late != 0 {
+				completed := filepath.Join(options.Directory.Path(), "deployment-host-inspection-op-eeeeeeeeeeeeeeee-review.completed.json")
+				c.clock = func() time.Time {
+					now := time.Now().UTC()
+					if _, err := os.Stat(completed); err == nil {
+						now = now.Add(late)
+					}
+					return now
+				}
+			}
 			growthControllerCapacitySDK(t, f, path)
 			hostKey := growthControllerCredentialSDK(t, f, path)
 			raw, err := os.ReadFile(path)
@@ -62,6 +76,9 @@ func TestApplicationRotationInspectionPreparationThroughSDK(t *testing.T) {
 			state.RealClock = true
 			state.InspectionDirectory = options.Directory.Path()
 			state.Fault = fault
+			if late != 0 {
+				state.Fault = "none"
+			}
 			if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +157,7 @@ func TestApplicationRotationInspectionPreparationThroughSDK(t *testing.T) {
 			}
 			preparation := OriginalApplicationRotationPreparationOptions{Directory: options.Directory, InspectionApproval: a, OperationID: options.OperationID, Profile: options.Profile, Lifecycle: options.Lifecycle, ReviewValidity: options.ReviewValidity, Holder: holder, Version: "test"}
 			result, runErr := c.prepareOriginalApplicationRotationReview(context.Background(), preparation, read)
-			if fault == "none" {
+			if fault == "none" || fault == "slow-release" {
 				if runErr != nil || !result.Released || result.InspectionOperationID != operation {
 					t.Fatal("rotation preparation", runErr)
 				}
@@ -178,7 +195,7 @@ func TestApplicationRotationInspectionPreparationThroughSDK(t *testing.T) {
 				}
 			}
 			expectedReleases := 0
-			if fault == "none" || fault == "inspection-release-uncertain" {
+			if fault == "none" || fault == "slow-release" || fault == "inspection-release-uncertain" {
 				expectedReleases = 1
 			}
 			if certificates != 1 || releases != expectedReleases {

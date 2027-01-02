@@ -14,6 +14,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 var errApplicationRotationPreview = errors.New("rotation review requires unchanged original history and fresh authenticated user, secret-access and backup-protection observations")
@@ -25,6 +26,14 @@ type OriginalApplicationRotationPreviewOptions struct {
 	ReviewValidity                                           time.Duration
 	HostAccess                                               hosttransport.Request
 }
+
+// applicationRotationReviewWindow bounds one rotation review from its first
+// read to its last. At live speed the protection reads alone take 40 seconds
+// and use up the Troubleshooter's quota of 15 lookups a minute, so one minute
+// never sufficed (live, 2 January 2027). It equals the lifetime of the
+// inspection credential (owner decision, 2 January 2027). Executing a rotation
+// keeps its own one-minute observations.
+const applicationRotationReviewWindow = provision.HostInspectionCredentialLifetime
 
 // OriginalApplicationRotationPreview holds consent material, not an approval
 // or execution capability. The observation deadline is separate from consent
@@ -78,7 +87,7 @@ func (c *ReadClient) ReviewOriginalApplicationRotation(ctx context.Context, o Or
 	if now.Before(started) || ctx.Err() != nil {
 		return OriginalApplicationRotationPreview{}, errApplicationRotationPreview
 	}
-	return observeOriginalApplicationRotationPreview(ctx, h, o, c.clock, min(c.evidenceTTL, time.Minute), applicationRotationPreviewReads{
+	return observeOriginalApplicationRotationPreview(ctx, h, o, c.clock, min(c.evidenceTTL, applicationRotationReviewWindow), applicationRotationPreviewReads{
 		protection: c.readDiskGrowthProtection, secret: c.ObserveOriginalApplicationSecretAccess, users: c.ObserveOriginalApplicationUsers,
 	})
 }
@@ -91,7 +100,7 @@ func observeOriginalApplicationRotationPreview(ctx context.Context, h *Applicati
 	fail := func() (OriginalApplicationRotationPreview, error) {
 		return OriginalApplicationRotationPreview{}, errApplicationRotationPreview
 	}
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > time.Minute || !rotationPreviewOptionsValid(o) || reads.protection == nil || reads.secret == nil || reads.users == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > applicationRotationReviewWindow || !rotationPreviewOptionsValid(o) || reads.protection == nil || reads.secret == nil || reads.users == nil {
 		return fail()
 	}
 	o.Lifecycle.HealthChecks = slices.Clone(o.Lifecycle.HealthChecks)

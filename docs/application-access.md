@@ -256,7 +256,8 @@ must agree, including full role definitions, and ancestry is checked around the
 reads. Every read uses the official Go clients afresh, and at most three role
 reads run concurrently. Changed state,
 unknown required decisions, expired evidence or replaced local history fails the
-result; later reads do not renew its original expiry of at most one minute.
+result; later reads do not renew its original expiry of at most one minute, or
+five minutes for the read-only rotation review.
 This checks the named principals only. It does not exclude all other principals,
 verify service-account incarnations, exercise live token access, or grant
 rotation authority. The retained controller collector consumes this evidence;

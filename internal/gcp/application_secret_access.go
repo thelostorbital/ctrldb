@@ -91,10 +91,14 @@ func applicationSecretAccessProbes(r ApplicationSecretStateRequest, number strin
 // evaluations with fresh full secret/role/version observations. All reads bypass
 // operation caches, and later observations cannot extend the original deadline.
 func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account string, r ApplicationSecretStateRequest) (ApplicationSecretAccessObservation, error) {
+	return c.observeApplicationSecretAccess(ctx, account, r, time.Minute)
+}
+
+func (c *ReadClient) observeApplicationSecretAccess(ctx context.Context, account string, r ApplicationSecretStateRequest, window time.Duration) (ApplicationSecretAccessObservation, error) {
 	fail := func() (ApplicationSecretAccessObservation, error) {
 		return ApplicationSecretAccessObservation{}, errApplicationSecretState
 	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !iamHumanAccountPattern.MatchString(account) {
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || window <= 0 || ctx == nil || ctx.Err() != nil || !iamHumanAccountPattern.MatchString(account) {
 		return fail()
 	}
 	r.EnabledVersions = slices.Clone(r.EnabledVersions)
@@ -102,7 +106,7 @@ func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account
 	if _, _, err := applicationSecretTarget(r, started); err != nil {
 		return fail()
 	}
-	until, previous := started.Add(min(c.evidenceTTL, time.Minute)), started
+	until, previous := started.Add(min(c.evidenceTTL, window)), started
 	ctx, cancel := context.WithTimeout(withFreshReads(ctx), until.Sub(started))
 	defer cancel()
 	current := func() bool {
@@ -111,7 +115,7 @@ func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account
 		previous = now
 		return ok
 	}
-	before, err := c.ObserveApplicationSecretState(ctx, account, r)
+	before, err := c.observeApplicationSecretState(ctx, account, r, window)
 	if err != nil || !current() || before.observedAt.Before(started) {
 		return fail()
 	}
@@ -203,7 +207,7 @@ func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account
 		decisionSnapshot = nextJSON
 	}
 	afterFloor := previous
-	after, err := c.ObserveApplicationSecretState(ctx, account, r)
+	after, err := c.observeApplicationSecretState(ctx, account, r, window)
 	if err != nil || !current() || after.observedAt.Before(afterFloor) || before.StateSHA256() != after.StateSHA256() || !before.FreshAt(previous) || !after.FreshAt(previous) {
 		return fail()
 	}

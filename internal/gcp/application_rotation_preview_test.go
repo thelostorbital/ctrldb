@@ -139,7 +139,10 @@ func TestOriginalApplicationRotationPreviewProducesExactConsent(t *testing.T) {
 			}
 			return users(ctx, history, access)
 		}
-		p, err := observeOriginalApplicationRotationPreview(context.Background(), h, o, time.Now, time.Minute, reads)
+		if _, err := observeOriginalApplicationRotationPreview(context.Background(), h, o, time.Now, applicationRotationReviewWindow+time.Nanosecond, reads); err == nil || applicationRotationReviewWindow != 5*time.Minute {
+			t.Fatal("a review longer than its approved window")
+		}
+		p, err := observeOriginalApplicationRotationPreview(context.Background(), h, o, time.Now, applicationRotationReviewWindow, reads)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -18,7 +18,7 @@ import (
 )
 
 func tagBindingsTarget() googleTagBindingsTarget {
-	return googleTagBindingsTarget{ancestryIdentity(), "example-backup", "us-central1"}
+	return googleTagBindingsTarget{Identity: ancestryIdentity(), Bucket: "example-backup", Location: "us-central1"}
 }
 func tagBindingItem(target googleTagBindingsTarget, id string) string {
 	raw, _ := json.Marshal(map[string]string{"name": "tagBindings/" + url.PathEscape(target.parent()) + "/" + id, "parent": target.parent(), "tagValue": id})
@@ -244,7 +244,7 @@ func TestGoogleTagBindingsInstalled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	r := newGoogleIdentityReader(filename)
-	raw, e := r.tagBindings(ctx, googleTagBindingsTarget{identity, bucket, region})
+	raw, e := r.tagBindings(ctx, googleTagBindingsTarget{Identity: identity, Bucket: bucket, Location: region})
 	if e != nil {
 		t.Fatal("live binding read failed")
 	}

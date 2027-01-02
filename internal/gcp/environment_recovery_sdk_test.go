@@ -52,6 +52,7 @@ type recoveryStorageProvider struct {
 	lostWrites     []string
 	corruptCopy    bool
 	homeListings   int
+	tagReads       int
 	objectsAtStart []RestoreObject
 }
 
@@ -66,8 +67,50 @@ func (p *recoveryStorageProvider) RoundTrip(r *http.Request) (*http.Response, er
 	return response, err
 }
 
+// denyAnswer plays the lost environment's two deny policies, which stay on the
+// project after its server is gone: for a new bucket the Troubleshooter cannot
+// evaluate their tag conditions (see testdata/unrelated-deny-policies.json),
+// and the bucket's effective tags are only its own.
+func (p *recoveryStorageProvider) denyAnswer(r *http.Request) (*http.Response, error) {
+	respond := func(body any) (*http.Response, error) {
+		response := compositeJSON(200, body)
+		response.Request = r
+		return response, nil
+	}
+	if strings.HasSuffix(r.URL.Host, "-cloudresourcemanager.googleapis.com") && r.URL.Path == "/v3/effectiveTags" {
+		p.mu.Lock()
+		p.tagReads++
+		p.mu.Unlock()
+		return respond(map[string]any{})
+	}
+	if r.URL.Host != "policytroubleshooter.googleapis.com" || r.Body == nil {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var input struct {
+		Tuple map[string]any `json:"accessTuple"`
+	}
+	if err != nil || json.Unmarshal(raw, &input) != nil || input.Tuple["permission"] != "storage.buckets.setIamPolicy" {
+		return nil, err
+	}
+	recorded, err := os.ReadFile("testdata/unrelated-deny-policies.json")
+	var answer map[string]any
+	if err != nil || json.Unmarshal(recorded, &answer) != nil {
+		return nil, errors.New("recorded deny policies")
+	}
+	answer["accessTuple"] = input.Tuple
+	if r.URL.Query().Get("fields") != googleBackupDenyAccessProjection {
+		answer["denyPolicyExplanation"] = map[string]any{"denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO"}
+	}
+	return respond(answer)
+}
+
 // answer returns nil for a request that the composite provider answers.
 func (p *recoveryStorageProvider) answer(r *http.Request) (*http.Response, error) {
+	if response, err := p.denyAnswer(r); response != nil || err != nil {
+		return response, err
+	}
 	lost, home := "/storage/v1/b/"+p.lost+"/o", "/storage/v1/b/"+p.home+"/o"
 	respond := func(status int, body any) (*http.Response, error) {
 		response := compositeJSON(status, body)
@@ -275,6 +318,10 @@ func TestApplyRecoversALostEnvironmentThroughSDK(t *testing.T) {
 		}
 		if at := slices.Index(reached, "recovery copy"); at < 1 || reached[at-1] != "protected backup storage" || !slices.Contains(result.Completed, "recovery copy") {
 			t.Fatal("recovery copy stage", reached)
+		}
+		// Both new buckets got their IAM policy beside the lost ones' rules.
+		if provider.tagReads < 2 {
+			t.Fatal("the lost environment's deny policies were not met", provider.tagReads)
 		}
 		if len(provider.copied) != len(provider.objects) || len(provider.lostWrites) != 0 {
 			t.Fatal("copies and the lost environment", len(provider.copied), provider.lostWrites)

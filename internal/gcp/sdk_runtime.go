@@ -5,9 +5,11 @@ package gcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/observation"
@@ -25,6 +27,15 @@ type sdkRuntime struct {
 	pythonInfo   os.FileInfo
 }
 
+// tunnelPythonVersion captures the minor version of Python 3, which gcloud
+// reports with build details after it. gcloud supports 3.10 and later. On an
+// older one, such as the 3.9 that macOS supplies, `gcloud info` still works but
+// the IAP tunnel crashes (live, 1 and 2 January 2027). Which Python runs
+// depends on CLOUDSDK_CONFIG, because gcloud keeps its own there.
+var tunnelPythonVersion = regexp.MustCompile(`^3\.([1-9][0-9]?)\.[0-9]`)
+
+var errTunnelPython = errors.New("gcloud runs on a Python older than 3.10, which cannot open the IAP tunnel; check basic.python_version in gcloud info for this CLOUDSDK_CONFIG, or reinstall gcloud")
+
 func (runtime sdkRuntime) matches(boundary *processBoundary) bool {
 	if boundary == nil || !boundary.executableIdentityMatches() || runtime.root != filepath.Dir(filepath.Dir(boundary.resolvedExecutable)) {
 		return false
@@ -39,15 +50,16 @@ func discoverSDKRuntime(ctx context.Context, boundary *processBoundary, request 
 	if ctx == nil || ctx.Err() != nil || boundary == nil {
 		return fail()
 	}
-	request.Arguments = []string{"info", "--format=json(basic.python_location,basic.version,installation.sdk_root)", "--quiet", "--verbosity=error"}
+	request.Arguments = []string{"info", "--format=json(basic.python_location,basic.python_version,basic.version,installation.sdk_root)", "--quiet", "--verbosity=error"}
 	result, err := boundary.Run(ctx, request)
 	if err != nil {
 		return sdkRuntime{}, err
 	}
 	var wire struct {
 		Basic struct {
-			Python  string `json:"python_location"`
-			Version string `json:"version"`
+			Python        string `json:"python_location"`
+			PythonVersion string `json:"python_version"`
+			Version       string `json:"version"`
 		} `json:"basic"`
 		Installation struct {
 			Root string `json:"sdk_root"`
@@ -55,6 +67,9 @@ func discoverSDKRuntime(ctx context.Context, boundary *processBoundary, request 
 	}
 	if decodeVersionJSON(result.Stdout, &wire) != nil || !observation.IsSupportedGcloudVersion(wire.Basic.Version) || !filepath.IsAbs(wire.Basic.Python) || !filepath.IsAbs(wire.Installation.Root) {
 		return fail()
+	}
+	if python := tunnelPythonVersion.FindStringSubmatch(wire.Basic.PythonVersion); python == nil || len(python[1]) < 2 {
+		return sdkRuntime{}, errTunnelPython
 	}
 	root, err := filepath.EvalSymlinks(wire.Installation.Root)
 	if err != nil {

@@ -89,7 +89,7 @@ func TestBackupWriterNoDenyRequiresCompleteBoundOppositeTagProof(t *testing.T) {
 	for _, class := range []string{BackupHome, BackupDR} {
 		t.Run(class, func(t *testing.T) {
 			target, r, configuration, raw, now := backupWriterFixture(t, class)
-			d, p, err := parseBackupWriterNoDeny(raw, target, r, configuration, now)
+			d, p, err := parseBackupWriterNoDeny(raw, target, r, configuration, now, nil)
 			if err != nil || p == nil || p.Source != "original-cross-class-policy-and-regional-tag-v1" || p.OtherConditionValue || d.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || backupAccessMatches(d.Evaluation.Decision, backupAccessGranted) {
 				t.Fatal("separate bound proof missing or raw unknown relabeled", err)
 			}
@@ -248,7 +248,7 @@ func TestBackupWriterNoDenyRejectsIncompleteContradictoryOrChangedEvidence(t *te
 			case "oversize":
 				raw = append(raw, []byte(strings.Repeat(" ", 128<<10))...)
 			}
-			d, p, err := parseBackupWriterNoDeny(raw, target, r, configuration, now)
+			d, p, err := parseBackupWriterNoDeny(raw, target, r, configuration, now, nil)
 			if err == nil || p != nil || d != (backupAccessDecision{}) {
 				t.Fatal("incomplete writer proof accepted", fault)
 			}
@@ -264,7 +264,7 @@ func TestBackupWriterNoDenyRetainsKnownUnrelatedPolicies(t *testing.T) {
 	w["resources"] = append(resources, map[string]any{"resource": "//cloudresourcemanager.googleapis.com/organizations/987654321", "deny": "DENY_ACCESS_STATE_NOT_DENIED", "policies": []any{
 		map[string]any{"name": "policies/cloudresourcemanager.googleapis.com%2Forganizations%2F987654321/denypolicies/unrelated", "deny": "DENY_ACCESS_STATE_NOT_DENIED", "policy": nil, "rules": []any{}},
 	}})
-	_, proof, err := parseBackupWriterNoDeny(backupBucketJSON(t, w), target, r, configuration, now)
+	_, proof, err := parseBackupWriterNoDeny(backupBucketJSON(t, w), target, r, configuration, now, nil)
 	if err != nil || proof == nil || len(proof.Explanation.Resources) != 2 {
 		t.Fatal("known ancestor decision lost", err)
 	}
@@ -330,7 +330,7 @@ func TestBackupWriterNoDenyCanProveOriginalMatchedWriterException(t *testing.T) 
 	own := w["resources"].([]any)[0].(map[string]any)["policies"].([]any)[0].(map[string]any)
 	own["deny"] = "DENY_ACCESS_STATE_UNKNOWN_INFO"
 	own["rules"].([]any)[1].(map[string]any)["deny"] = "DENY_ACCESS_STATE_UNKNOWN_INFO"
-	_, proof, err := parseBackupWriterNoDeny(backupBucketJSON(t, w), target, r, configuration, now)
+	_, proof, err := parseBackupWriterNoDeny(backupBucketJSON(t, w), target, r, configuration, now, nil)
 	if err != nil || proof == nil || !proof.OwnWriterExceptionMatched || proof.OtherConditionValue {
 		t.Fatal("original matched exception proof missing", err)
 	}
@@ -358,7 +358,7 @@ func TestBackupWriterNoDenyRejectsContradictoryOtherRuleCondition(t *testing.T) 
 			expression := "resource.matchTagId('" + request.TagKeyID + "', '" + request.TagValueID + "')"
 			x["condition"] = expression
 			x["conditionExplanation"] = map[string]any{"value": value, "evaluationStates": []any{map[string]any{"end": len(expression), "value": value}}}
-			d, proof, err := parseBackupWriterNoDeny(backupBucketJSON(t, w), target, r, configuration, now)
+			d, proof, err := parseBackupWriterNoDeny(backupBucketJSON(t, w), target, r, configuration, now, nil)
 			if err == nil || proof != nil || d != (backupAccessDecision{}) {
 				t.Fatal("contradictory tag evidence accepted")
 			}

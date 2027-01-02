@@ -38,9 +38,16 @@ type zonalBootWire struct {
 	} `json:"metadata,omitempty"`
 }
 
+// zonalBootZone reports whether the provider's zone field names the zone the
+// request addressed. A zone whose settings were never written answers with the
+// bare zone name instead of its URL, as in every new project (1 January 2027).
+func zonalBootZone(value, project, zone string) bool {
+	return value == zone || computeSelfLinkMatches(value, "projects/"+project+"/zones/"+zone)
+}
+
 func parseZonalBootProjection(raw []byte, project, zone string) (zonalBootWire, error) {
 	var w zonalBootWire
-	if len(raw) > 65536 || decodeNetworkProviderJSON(raw, &w) != nil || !metadataFingerprintPattern.MatchString(w.Fingerprint) || !computeSelfLinkMatches(w.Zone, "projects/"+project+"/zones/"+zone) {
+	if len(raw) > 65536 || decodeNetworkProviderJSON(raw, &w) != nil || !metadataFingerprintPattern.MatchString(w.Fingerprint) || !zonalBootZone(w.Zone, project, zone) {
 		return w, errInvalidJSON
 	}
 	var fields map[string]json.RawMessage

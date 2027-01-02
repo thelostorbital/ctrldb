@@ -164,6 +164,11 @@ func (r *googleIdentityReader) identityCredentials(ctx context.Context, target g
 	}
 	creds, err := r.credentials(target)
 	if err != nil {
+		// Only this file's own fixed texts are kept; any other error is not.
+		var failure *ReadError
+		if errors.As(err, &failure) && failure.kind == ReadFailureIdentity {
+			return nil, failure
+		}
 		return nil, googleIdentityFailure(ReadFailureIdentity)
 	}
 	if ctx.Err() != nil {
@@ -244,6 +249,9 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 	return verified, nil
 }
 
+// quotaProjectMismatch is fixed text: it names neither project.
+const quotaProjectMismatch = "the quota project in Application Default Credentials is not the selected project; run: gcloud auth application-default set-quota-project PROJECT_ID"
+
 func noGoogleIdentityRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func (r *googleIdentityReader) credentials(target googleIdentityTarget) (*auth.Credentials, error) {
@@ -279,10 +287,12 @@ func (r *googleIdentityReader) credentials(target googleIdentityTarget) (*auth.C
 		Universe     string `json:"universe_domain"`
 	}
 	if decodeVersionJSON(raw, &config) != nil || config.Type != "authorized_user" ||
-		config.ClientID == "" || config.ClientSecret == "" || config.RefreshToken == "" ||
-		config.QuotaProject != target.Project || (config.Account != "" && config.Account != target.Account) ||
+		config.ClientID == "" || config.ClientSecret == "" || config.RefreshToken == "" || (config.Account != "" && config.Account != target.Account) ||
 		(config.Universe != "" && config.Universe != "googleapis.com") {
 		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	if config.QuotaProject != target.Project {
+		return nil, &ReadError{kind: ReadFailureIdentity, source: "GoogleProjectIdentityV1", processReason: quotaProjectMismatch}
 	}
 	// Validate exact field names before the official credential decoder can
 	// accept aliases that conceal conflicting principal or quota evidence.

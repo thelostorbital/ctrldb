@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"net/http"
 	"net/url"
@@ -64,6 +65,10 @@ type hostLockSnapshot struct {
 	observedAt, validUntil time.Time
 }
 
+// errHostLockReplaced reports only that a new object generation replaced the
+// lock between the reads of one snapshot. It proves nothing about the owner.
+var errHostLockReplaced = fmt.Errorf("lock replaced during its read: %w", hostlock.ErrUnavailable)
+
 // State classification occurs only after both original bucket identity and
 // exact object generation/metadata have bracketed the integrity-checked bytes.
 // This shared read cannot authorize either maintenance or ordinary automation.
@@ -93,8 +98,16 @@ func readHostLockSnapshot(ctx context.Context, target hostlock.Target, resources
 	if err != nil {
 		return fail()
 	}
+	replaced := func(now automationLockObject) bool { return now.Generation != before.Generation }
 	raw, err := googleHostLockMedia(ctx, api, token, objectPath, target, before.Generation.String(), before.Metageneration.String())
-	if err != nil || int64(len(raw)) != beforeSize(before) {
+	if err != nil {
+		// The pinned generation is gone once a renewal replaces the object.
+		if current, readErr := readAutomationLockObject(ctx, api, token, objectPath, target); readErr == nil && replaced(current) {
+			return hostLockSnapshot{}, errHostLockReplaced
+		}
+		return fail()
+	}
+	if int64(len(raw)) != beforeSize(before) {
 		return fail()
 	}
 	checksum, err := base64.StdEncoding.Strict().DecodeString(before.CRC32C)
@@ -102,6 +115,9 @@ func readHostLockSnapshot(ctx context.Context, target hostlock.Target, resources
 		return fail()
 	}
 	after, err := readAutomationLockObject(ctx, api, token, objectPath, target)
+	if err == nil && replaced(after) {
+		return hostLockSnapshot{}, errHostLockReplaced
+	}
 	if err != nil || before != after || readAutomationBucket(ctx, api, token, bucketPath, target) != nil || verifyHostIdentity(ctx, metadata, resources.request()) != nil {
 		return fail()
 	}

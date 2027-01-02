@@ -90,7 +90,11 @@ func plannedCostFixtureWithExecutor(t *testing.T, withMetadata bool, executor *p
 		}
 		metadata = observed.JSON()
 	}
-	plan, err := provision.Compile(provision.Request{HostExecutor: executor, BootMetadata: metadata, Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
+	var recovery json.RawMessage
+	if testRecoverySource != nil {
+		recovery = testRecoverySource(cfg, request.Account, fixedClock())
+	}
+	plan, err := provision.Compile(provision.Request{RecoverySource: recovery, HostExecutor: executor, BootMetadata: metadata, Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
 	if err != nil {
 		t.Fatal(err)
 	}

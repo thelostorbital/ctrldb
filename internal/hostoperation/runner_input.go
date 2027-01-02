@@ -34,6 +34,11 @@ type RunnerInput struct {
 // escrows, grants access, backs up or activates.
 const RestoreRehearsalMode = "restore-rehearsal"
 
+// RecoveryMode initializes a deployment that replaces a lost environment. It
+// serves everything a deployment does, and between its storage and access
+// steps restores the copied backup of the lost environment into itself.
+const RecoveryMode = "recovery"
+
 // ValidatedRunnerInput is immutable review data, not execution authority.
 type ValidatedRunnerInput struct {
 	input          RunnerInput
@@ -54,7 +59,7 @@ func ParseRunnerInput(raw []byte, now time.Time) (ValidatedRunnerInput, error) {
 		return fail()
 	}
 	canonical, err := json.Marshal(input)
-	if err != nil || !bytes.Equal(raw, canonical) || input.Schema != "HostRunnerInputV1" || (input.Mode != "" && input.Mode != RestoreRehearsalMode) || input.Request.CASHA256 != "" || input.Request.ExpiresAt.Location() != time.UTC || !filepath.IsAbs(input.RuntimeDirectory) || filepath.Clean(input.RuntimeDirectory) != input.RuntimeDirectory {
+	if err != nil || !bytes.Equal(raw, canonical) || input.Schema != "HostRunnerInputV1" || (input.Mode != "" && input.Mode != RestoreRehearsalMode && input.Mode != RecoveryMode) || input.Request.CASHA256 != "" || input.Request.ExpiresAt.Location() != time.UTC || !filepath.IsAbs(input.RuntimeDirectory) || filepath.Clean(input.RuntimeDirectory) != input.RuntimeDirectory {
 		return fail()
 	}
 	check := input.Request
@@ -109,27 +114,56 @@ func ParseRunnerInput(raw []byte, now time.Time) (ValidatedRunnerInput, error) {
 	if err != nil {
 		return fail()
 	}
+	if input.Mode == RecoveryMode {
+		// Recovery holds PITR off while it restores and then turns it on again,
+		// so the approved configuration must have it on.
+		storage, err := host.RenderProvisionedPBMStorage(configuration)
+		if err != nil || !pbmStoragePITR(storage) {
+			return fail()
+		}
+	}
 	if input.Mode == RestoreRehearsalMode {
 		// A target's own oplog slicer must never write chunks for the same
 		// replica set into the copied backup prefix it restores from.
 		storage, err := host.RenderProvisionedPBMStorage(configuration)
-		var pitr struct {
-			PITR struct {
-				Enabled bool `json:"enabled"`
-			} `json:"pitr"`
-		}
-		if err != nil || json.Unmarshal(storage.JSON(), &pitr) != nil || pitr.PITR.Enabled {
+		if err != nil || pbmStoragePITR(storage) {
 			return fail()
 		}
 	}
 	return ValidatedRunnerInput{input, bytes.Clone(raw), configuration, engine, address, time.Duration(projection.Spec.MongoDB.TLS.ServerCertDays) * 24 * time.Hour}, nil
 }
+
+// pbmStoragePITR reports whether a rendered PBM configuration copies the
+// oplog. One that cannot be read counts as copying.
+func pbmStoragePITR(storage host.PBMStorageConfiguration) bool {
+	var pitr struct {
+		PITR struct {
+			Enabled bool `json:"enabled"`
+		} `json:"pitr"`
+	}
+	return json.Unmarshal(storage.JSON(), &pitr) != nil || pitr.PITR.Enabled
+}
+
 func (v ValidatedRunnerInput) StackDirectory() string { return v.engine.StackDirectory() }
 func (v ValidatedRunnerInput) DataMount() string      { return v.engine.DataMount() }
 func (v ValidatedRunnerInput) BundleSHA256() string   { return v.input.Request.BundleSHA256 }
 
 // RestoreRehearsal reports whether this enrolled input is a restore target.
 func (v ValidatedRunnerInput) RestoreRehearsal() bool { return v.input.Mode == RestoreRehearsalMode }
+
+// Recovery reports whether this enrolled input replaces a lost environment.
+func (v ValidatedRunnerInput) Recovery() bool { return v.input.Mode == RecoveryMode }
+
+// CommandKinds is the only command order this enrolled input is served.
+func (v ValidatedRunnerInput) CommandKinds() []string {
+	switch v.input.Mode {
+	case RestoreRehearsalMode:
+		return RestoreKinds()
+	case RecoveryMode:
+		return RecoveryKinds()
+	}
+	return ProtectionKinds()
+}
 func (v ValidatedRunnerInput) Configuration() config.ProvisioningConfiguration {
 	return v.configuration
 }

@@ -22,6 +22,7 @@ import (
 type resizeAdmissionFixture struct {
 	now    time.Time
 	denied bool
+	size   int // pads the receipt to a live or an excessive size
 }
 
 func (g *resizeAdmissionFixture) RevalidateDeploymentOwnership(context.Context, control.DeploymentApproval) ([]byte, time.Time, error) {
@@ -31,7 +32,7 @@ func (g *resizeAdmissionFixture) revalidateDiskGrowth(context.Context, control.D
 	if g.denied {
 		return nil, time.Time{}, errors.New("synthetic refusal")
 	}
-	return []byte(`{"schema":"SyntheticGrowthAdmission"}`), g.now.Add(time.Minute), nil
+	return []byte(`{"schema":"SyntheticGrowthAdmission","cost":"` + strings.Repeat("x", g.size) + `"}`), g.now.Add(time.Minute), nil
 }
 
 func resizeJournalFixture(t *testing.T) (*ReadClient, *diskResizeJournal, *control.DeploymentOwnership, *resizeAdmissionFixture, string, string) {
@@ -129,13 +130,13 @@ func resizeJournalFixture(t *testing.T) (*ReadClient, *diskResizeJournal, *contr
 		t.Fatal(err)
 	}
 	// The official client path reaches the same program through the emulation.
-	sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))}})
+	sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "python_version": "3.13.5 (main)", "version": "560.0.0"}, "installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))}})
 	scriptResponse(t, sdk, "info", string(sdkInfo), 0)
 	return c, j, owner, gate, calls, sdk
 }
 
 func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "no owner", "canceled", "intent tampered", "capacity changed", "response collision", "transport ambiguous"} {
+	for _, fault := range []string{"none", "live size", "oversize", "denied", "no owner", "canceled", "intent tampered", "capacity changed", "response collision", "transport ambiguous"} {
 		t.Run(fault, func(t *testing.T) {
 			c, j, owner, gate, calls, sdk := resizeJournalFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -144,6 +145,10 @@ func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
 			switch fault {
 			case "none":
 				wantCalls = "x"
+			case "live size": // the cost evidence of live attempt 186
+				gate.size, wantCalls = 200<<10, "x"
+			case "oversize":
+				gate.size = maxDiskGrowthAdmissionBytes
 			case "denied":
 				gate.denied = true
 			case "no owner":
@@ -173,7 +178,7 @@ func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
 				}
 			}
 			raw, submission, err := j.execute(ctx, c, owner, gate)
-			if fault == "none" {
+			if fault == "none" || fault == "live size" {
 				if err != nil || submission.operationID != "3001" || len(raw) == 0 {
 					t.Fatal("valid resize dispatch", err)
 				}

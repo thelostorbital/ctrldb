@@ -47,8 +47,11 @@ func rotationPreviewFixture(t *testing.T) (*ApplicationHistory, OriginalApplicat
 	c := h.grant.Configuration()
 	target := hosttransport.ControlReadTarget{Control: c.Control, InstanceID: c.Resources.InstanceID, Instance: c.Resources.InstanceName, Zone: c.Resources.Zone, ServiceAccount: c.Resources.ServiceAccount}
 	o := OriginalApplicationRotationPreviewOptions{Directory: dir, Account: h.source.inputs.Account, Project: h.source.inputs.Project, ApplyOperationID: op, OperationID: "op-aaaaaaaaaaaaaaaa", Profile: h.receipt.Profiles[0].Profile, ReviewValidity: 2 * time.Hour,
-		Lifecycle:  hostoperation.ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 1800, RetirementMode: "after-grace", GraceHours: 24, HealthTimeoutSeconds: 300, HealthChecks: []hostoperation.ApplicationRotationHealthCheck{{Name: "application", URL: "https://app.example.invalid/health", Expect: 200}}},
-		HostAccess: hosttransport.Request{User: "operator", Stack: c.StackDirectory, ReleaseSHA256: c.BundleSHA256, SessionKeySHA256: h.grant.SessionKeySHA256(), HostKey: signer.PublicKey(), Signer: signer, ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second), ControlRead: &target},
+		Lifecycle: hostoperation.ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 1800, RetirementMode: "after-grace", GraceHours: 24, HealthTimeoutSeconds: 300, HealthChecks: []hostoperation.ApplicationRotationHealthCheck{{Name: "application", URL: "https://app.example.invalid/health", Expect: 200}}},
+		HostAccess: func(context.Context) (hosttransport.Request, error) {
+			control := target
+			return hosttransport.Request{User: "operator", Stack: c.StackDirectory, ReleaseSHA256: c.BundleSHA256, SessionKeySHA256: h.grant.SessionKeySHA256(), HostKey: signer.PublicKey(), Signer: signer, ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second), ControlRead: &control}, nil
+		},
 	}
 	return h, o, signer
 }
@@ -57,17 +60,30 @@ func rotationPreviewFixture(t *testing.T) (*ApplicationHistory, OriginalApplicat
 // actual pinned SSH reader; none of these tests claims live GCP acceptance.
 func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer, changes ...func(*hostoperation.ApplicationUsersObservation)) applicationRotationPreviewReads {
 	t.Helper()
+	growth, access, secretAccess := 40*time.Second, time.Minute, 30*time.Second
+	pause := func(time.Duration) {}
+	if liveEmulationLatencyNanos.Load() > 0 {
+		// At live speed each fixture takes as long as the real reads, counted
+		// from its first one. Live, 2 January 2027: protection was unfinished
+		// after 60 s, 23 of them waiting for the Troubleshooter's quota. The
+		// secret (two rounds of fresh policies, roles and lookups) and the host
+		// reads are estimates from that run's request times.
+		growth, access, secretAccess = applicationRotationReviewWindow, applicationRotationReviewWindow, applicationRotationReviewWindow
+		pause = time.Sleep
+	}
 	return applicationRotationPreviewReads{
 		protection: func(ctx context.Context, s *diskGrowthSource) (diskGrowthProtection, error) {
-			return observeGrowthProtection(ctx, s, time.Now, 40*time.Second, func(_ context.Context, account string, r BackupConfigurationRequest) (BackupAccessObservation, error) {
+			return observeGrowthProtection(ctx, s, time.Now, growth, func(_ context.Context, account string, r BackupConfigurationRequest) (BackupAccessObservation, error) {
 				binding, err := backupConfigurationRequestBinding(r)
 				at := time.Now().UTC()
+				pause(90 * time.Second)
 				raw := []byte(`{"fixture":"backup-access"}`)
-				return BackupAccessObservation{data: raw, hash: backupHash(raw), requestSHA256: binding, account: account, observedAt: at, validUntil: at.Add(time.Minute)}, err
+				return BackupAccessObservation{data: raw, hash: backupHash(raw), requestSHA256: binding, account: account, observedAt: at, validUntil: at.Add(access)}, err
 			})
 		},
 		secret: func(_ context.Context, h *ApplicationHistory, profile string) (ApplicationSecretAccessObservation, error) {
 			at := time.Now().UTC()
+			pause(90 * time.Second)
 			r, err := h.originalApplicationSecretRequest(profile)
 			if err != nil {
 				return ApplicationSecretAccessObservation{}, err
@@ -83,8 +99,8 @@ func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer
 			}
 			state := applicationSecretState{Sink: escrowSinkMetadata{Identity: r.Original}, LatestVersion: version, Enabled: []escrowVersionMetadata{{Key: claim.Key, Version: version, HostReportedSHA256: claim.HostReportedSHA256}}}
 			raw := growthSourceJSON(t, map[string]any{"schema": "ApplicationSecretStateV1", "account": h.source.inputs.Account, "projectNumber": h.source.number, "configurationSHA256": desired.SHA256(), "profile": profile, "state": state})
-			access := []byte(`{"fixture":"secret-access"}`)
-			return ApplicationSecretAccessObservation{data: access, digest: backupHash(access), observedAt: at, validUntil: at.Add(30 * time.Second), metadata: ApplicationSecretStateObservation{data: raw, digest: backupHash(raw), stateSHA: backupHash(growthSourceJSON(t, state)), observedAt: at, validUntil: at.Add(30 * time.Second)}}, nil
+			payload := []byte(`{"fixture":"secret-access"}`)
+			return ApplicationSecretAccessObservation{data: payload, digest: backupHash(payload), observedAt: at, validUntil: at.Add(secretAccess), metadata: ApplicationSecretStateObservation{data: raw, digest: backupHash(raw), stateSHA: backupHash(growthSourceJSON(t, state)), observedAt: at, validUntil: at.Add(secretAccess)}}, nil
 		},
 		users: func(ctx context.Context, h *ApplicationHistory, a hosttransport.Request) (hosttransport.ApplicationUsersInspection, error) {
 			return observeOriginalApplicationUsers(ctx, h, a, time.Now, growthGuestReads{
@@ -98,6 +114,7 @@ func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer
 					return BootstrapHostKeyObservation{target: target, public: signer.PublicKey().Marshal(), observedAt: at, validUntil: a.ExpiresAt}, nil
 				},
 				connect: func(context.Context) (net.Conn, error) {
+					pause(25 * time.Second)
 					return applicationInspectionSSH(t, signer, h, changes...), nil
 				},
 			})
@@ -108,7 +125,6 @@ func rotationPreviewReads(t *testing.T, h *ApplicationHistory, signer ssh.Signer
 func TestOriginalApplicationRotationPreviewProducesExactConsent(t *testing.T) {
 	h, o, signer := rotationPreviewFixture(t)
 	for _, immediate := range []bool{false, true} {
-		o.HostAccess.ExpiresAt = time.Now().UTC().Add(time.Minute).Truncate(time.Second)
 		if immediate {
 			o.Lifecycle.RetirementMode = "lock-now"
 			o.Lifecycle.GraceHours = 0
@@ -139,7 +155,10 @@ func TestOriginalApplicationRotationPreviewProducesExactConsent(t *testing.T) {
 			}
 			return users(ctx, history, access)
 		}
-		p, err := observeOriginalApplicationRotationPreview(context.Background(), h, o, time.Now, time.Minute, reads)
+		if _, err := observeOriginalApplicationRotationPreview(context.Background(), h, o, time.Now, applicationRotationReviewWindow+time.Nanosecond, reads); err == nil || applicationRotationReviewWindow != 5*time.Minute {
+			t.Fatal("a review longer than its approved window")
+		}
+		p, err := observeOriginalApplicationRotationPreview(context.Background(), h, o, time.Now, applicationRotationReviewWindow, reads)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,10 +193,9 @@ func TestOriginalApplicationRotationPreviewProducesExactConsent(t *testing.T) {
 
 func TestOriginalApplicationRotationPreviewRejectsIncompleteEvidence(t *testing.T) {
 	h, base, signer := rotationPreviewFixture(t)
-	for _, fault := range []string{"account", "project", "operation", "profile", "policy", "duration", "access", "canceled", "protection-error", "protection-source", "protection-request", "protection-expired", "protection-future", "protection-hash", "secret-error", "secret-expired", "secret-before", "secret-digest", "secret-state-digest", "secret-version", "users-error", "clock-reversal", "expired-during", "canceled-during", "history-drift", "freeze-policy"} {
+	for _, fault := range []string{"account", "project", "operation", "profile", "policy", "duration", "access", "access-refused", "access-foreign", "access-without-target", "canceled", "protection-error", "protection-source", "protection-request", "protection-expired", "protection-future", "protection-hash", "secret-error", "secret-expired", "secret-before", "secret-digest", "secret-state-digest", "secret-version", "users-error", "clock-reversal", "expired-during", "canceled-during", "history-drift", "freeze-policy"} {
 		t.Run(fault, func(t *testing.T) {
 			o := base
-			o.HostAccess.ExpiresAt = time.Now().UTC().Add(time.Minute).Truncate(time.Second)
 			o.Lifecycle.HealthChecks = append([]hostoperation.ApplicationRotationHealthCheck(nil), base.Lifecycle.HealthChecks...)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -276,11 +294,26 @@ func TestOriginalApplicationRotationPreviewRejectsIncompleteEvidence(t *testing.
 			case "duration":
 				o.ReviewValidity = time.Minute
 			case "access":
-				o.HostAccess.ControlRead = nil
+				o.HostAccess = nil
 			case "canceled":
 				cancel()
 			default:
 				invalid = false
+			}
+			issue := o.HostAccess
+			if strings.HasPrefix(fault, "access-") {
+				o.HostAccess = func(ctx context.Context) (hosttransport.Request, error) {
+					a, err := issue(ctx)
+					switch fault {
+					case "access-refused":
+						err = errors.New("unavailable")
+					case "access-foreign":
+						a.SessionKeySHA256 = ""
+					case "access-without-target":
+						a.ControlRead = nil
+					}
+					return a, err
+				}
 			}
 			p, err := observeOriginalApplicationRotationPreview(ctx, h, o, clock, time.Minute, reads)
 			if fault == "freeze-policy" {
@@ -295,6 +328,9 @@ func TestOriginalApplicationRotationPreviewRejectsIncompleteEvidence(t *testing.
 			}
 			if err == nil || len(p.JSON()) != 0 || len(p.EvidenceJSON()) != 0 || !p.EvidenceValidUntil().IsZero() {
 				t.Fatal("unsafe review produced", fault, err)
+			}
+			if strings.HasPrefix(fault, "access-") && calls != 2 {
+				t.Fatal("the host was read without its credential, or the credential came first", calls)
 			}
 			if invalid && calls != 0 {
 				t.Fatal("invalid input caused I/O", calls)
@@ -326,7 +362,6 @@ func TestOriginalApplicationRotationPreviewRefusesOccupiedOrSwitchedStandby(t *t
 	h, o, signer := rotationPreviewFixture(t)
 	for _, fault := range []string{"active-standby", "idle-standby", "switched-slots"} {
 		t.Run(fault, func(t *testing.T) {
-			o.HostAccess.ExpiresAt = time.Now().UTC().Add(time.Minute).Truncate(time.Second)
 			reads := rotationPreviewReads(t, h, signer, func(report *hostoperation.ApplicationUsersObservation) {
 				pair := &report.Pairs[0]
 				switch fault {

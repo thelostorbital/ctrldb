@@ -78,6 +78,9 @@ func (r *googleIdentityReader) secrets(ctx context.Context, target googleIdentit
 			break
 		}
 		if err != nil || item == nil || ctx.Err() != nil {
+			if transport.disabled && ctx.Err() == nil {
+				return nil, &ReadError{kind: ReadFailureSchema, source: schemaSecrets, processReason: secretManagerDisabled}
+			}
 			return nil, googleSecretsFailure()
 		}
 		value := secretWire{Name: item.GetName()}
@@ -102,7 +105,11 @@ type googleSecretsHTTP struct {
 	token      string
 	bytes      int64
 	seenTokens map[string]bool
+	disabled   bool
 }
+
+// Planning reads existing secrets before apply can enable any service.
+const secretManagerDisabled = "the Secret Manager API is off in this project; run: gcloud services enable secretmanager.googleapis.com --project=PROJECT_ID"
 
 func (t *googleSecretsHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google secret list transport rejected")
@@ -138,6 +145,7 @@ func (t *googleSecretsHTTP) RoundTrip(req *http.Request) (*http.Response, error)
 	if err != nil || t.bytes > readStdoutLimit || req.Context().Err() != nil {
 		return nil, invalid
 	}
+	t.disabled = response.StatusCode == http.StatusForbidden && bytes.Contains(raw, []byte(`"SERVICE_DISABLED"`))
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		var page struct {
 			Secrets       []json.RawMessage `json:"secrets"`

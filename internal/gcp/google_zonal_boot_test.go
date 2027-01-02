@@ -56,7 +56,7 @@ func TestGoogleZonalBootProjectionMatchesSDK(t *testing.T) {
 }
 
 func TestGoogleZonalBootMetadata(t *testing.T) {
-	for _, fault := range []string{"none", "empty", "absent metadata", "fingerprint", "zone", "unknown key", "comma key", "malformed", "duplicate", "unknown field", "bad value", "first denied", "denied", "absent", "quota", "unavailable", "oversized", "cancel", "expiry"} {
+	for _, fault := range []string{"none", "empty", "absent metadata", "new zone", "fingerprint", "zone", "unknown key", "comma key", "malformed", "duplicate", "unknown field", "bad value", "first denied", "denied", "absent", "quota", "unavailable", "oversized", "cancel", "expiry"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := googleBootFixture(t)
 			body := googleZonalBootFixture
@@ -70,7 +70,14 @@ func TestGoogleZonalBootMetadata(t *testing.T) {
 				body = googleZonalBootEmpty
 				keys, count = googleZonalBootEmpty, googleZonalBootEmpty
 			}
-			success := fault == "none" || fault == "empty" || fault == "absent metadata"
+			if fault == "new zone" {
+				// Google's answer for a zone whose settings were never written, with
+				// a fingerprint that needs the URL-safe alphabet.
+				body = `{"fingerprint":"_If9oPbmZzM=","zone":"us-central1-a"}`
+				keys = `{"fingerprint":"/If9oPbmZzM=","zone":"us-central1-a"}`
+				count = keys
+			}
+			success := fault == "new zone" || fault == "none" || fault == "empty" || fault == "absent metadata"
 			var legacy any
 			if success {
 				old, oldSDK := googleBootFixture(t)

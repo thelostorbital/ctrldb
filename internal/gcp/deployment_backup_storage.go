@@ -188,11 +188,17 @@ func (p *approvedPrivateNetwork) PrepareBackupStorage(ctx context.Context, scope
 	}
 	var decisions []byte
 	for pass := 0; pass < 2; pass++ {
-		d, readErr := reader.readDecision(ctx, backupAccessProbe{Probe: probe, Expectation: backupAccessGranted})
+		d, beside, readErr := reader.readBucketGrant(ctx, backupAccessProbe{Probe: probe, Expectation: backupAccessGranted}, s.buckets[class].Identity.Name, s.buckets[class].Identity.Location)
 		if readErr != nil {
 			return nil, time.Time{}, readErr
 		}
 		encoded, _ := json.Marshal(d)
+		if beside != nil {
+			encoded, _ = json.Marshal(struct {
+				Decision backupAccessDecision
+				Beside   *bucketGrantBesideOthers
+			}{d, beside})
+		}
 		if pass > 0 && !bytes.Equal(decisions, encoded) {
 			return nil, time.Time{}, errDeploymentBackupStorage
 		}

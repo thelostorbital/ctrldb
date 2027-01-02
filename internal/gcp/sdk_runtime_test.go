@@ -27,7 +27,7 @@ func TestSDKRuntimeDiscoveryRejectsUnboundRuntime(t *testing.T) {
 			if err := os.WriteFile(python, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			basic := map[string]string{"version": observation.SupportedGcloudVersion, "python_location": python}
+			basic := map[string]string{"version": observation.SupportedGcloudVersion, "python_location": python, "python_version": "3.13.5 (main)"}
 			install := map[string]string{"sdk_root": root}
 			switch mode {
 			case "stable version":

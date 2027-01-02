@@ -74,8 +74,8 @@ func TestGoogleSecretsRejectIncompleteOrAmbiguousLists(t *testing.T) {
 		statuses []int
 	}{
 		{"denied", []string{`{"error":{"message":"sensitive text"}}`}, []int{403}},
+		{"service off", []string{`{"error":{"message":"sensitive text","details":[{"reason":"SERVICE_DISABLED"}]}}`}, []int{403}},
 		{"absent", []string{`{}`}, []int{404}},
-
 		{"quota", []string{`{}`}, []int{429}},
 		{"transient", []string{`{}`}, []int{503}},
 		{"partial denied", []string{`{"secrets":[` + item + `],"nextPageToken":"next"}`, `{}`}, []int{200, 403}},
@@ -110,6 +110,9 @@ func TestGoogleSecretsRejectIncompleteOrAmbiguousLists(t *testing.T) {
 			raw, err := reader.secrets(ctx, googleIdentityTarget{Account: "operator@example.com", Project: "example-project", ProjectNumber: "123456789"})
 			if err == nil || len(raw) != 0 || strings.Contains(err.Error(), "sensitive") || *calls != len(test.pages) {
 				t.Fatalf("invalid secret list accepted/retried: %v calls=%d", err, *calls)
+			}
+			if strings.Contains(err.Error(), secretManagerDisabled) != (test.name == "service off") {
+				t.Fatalf("%s reported %v", test.name, err)
 			}
 		})
 	}

@@ -81,12 +81,15 @@ func iapFixtureWithConfig(t *testing.T) (*processBoundary, string) {
 // installation immediately before starting, and an unsupported or failing
 // installation never starts the tunnel process.
 func TestIAPStreamPinsSupportedSDKBeforeStart(t *testing.T) {
-	for _, fault := range []string{"unsupported version", "info failure", "foreign root"} {
+	for _, fault := range []string{"unsupported version", "info failure", "foreign root", "old python", "python 2", "no python version"} {
 		t.Run(fault, func(t *testing.T) {
 			boundary, config := iapFixtureWithConfig(t)
 			root := filepath.Dir(filepath.Dir(boundary.resolvedExecutable))
-			version := "561.0.0"
+			version, python := "561.0.0", "3.13.5 (main)"
 			switch fault {
+			case "old python", "python 2", "no python version":
+				version = observation.SupportedGcloudVersion
+				python = map[string]string{"old python": "3.9.6 (default, Apr 30 2025, 02:07:17) \n[Clang 17.0.0]", "python 2": "2.17.0"}[fault]
 			case "info failure":
 				version = observation.SupportedGcloudVersion
 				scriptResponse(t, config, "info", "SYNTHETIC_SECRET", 1)
@@ -95,12 +98,15 @@ func TestIAPStreamPinsSupportedSDKBeforeStart(t *testing.T) {
 				root = t.TempDir()
 			}
 			if fault != "info failure" {
-				raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": boundary.resolvedExecutable, "version": version}, "installation": map[string]string{"sdk_root": root}})
+				raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": boundary.resolvedExecutable, "python_version": python, "version": version}, "installation": map[string]string{"sdk_root": root}})
 				scriptResponse(t, config, "info", string(raw), 0)
 			}
 			target := iapTarget{"operator@example.invalid", "example-project", "us-central1-a", "ctrldb-test-echo"}
 			if s, err := boundary.startIAP(context.Background(), target, time.Now().UTC().Add(time.Minute)); err == nil || s != nil {
 				t.Fatal("tunnel started without a verified supported installation")
+			}
+			if err := boundary.pinTunnelAtEntry(context.Background()); err == nil || errors.Is(err, errTunnelPython) != strings.Contains(fault, "python") {
+				t.Fatal("the entry check does not name the cause", err)
 			}
 			log, _ := os.ReadFile(filepath.Join(config, "commands.log"))
 			if strings.Contains(string(log), "start-iap-tunnel") || !strings.Contains("\n"+string(log), "\ninfo ") {

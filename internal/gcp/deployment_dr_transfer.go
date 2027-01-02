@@ -40,6 +40,13 @@ const (
 	drTransferRunWait     = 40 * time.Minute
 )
 
+// drTransferAgentWait is the wait between reading the project's Storage
+// Transfer agent and granting it the transfer identity. That read creates the
+// agent in a project that never used the service, and IAM may not accept a
+// principal that is seconds old. It is a precaution: no live run has shown
+// the refusal, but the grant is dispatched once.
+var drTransferAgentWait = 90 * time.Second
+
 // drTransferDelegationWait is the wait between the delegation readback and job
 // creation; package tests shorten it.
 var drTransferDelegationWait = drTransferPropagation
@@ -467,6 +474,10 @@ func installDRTransfer(ctx context.Context, ops drTransferOperations, c config.P
 		return result, err
 	}
 	if existing, err := ops.read(drTransferReadTarget{Kind: "job", Name: jobName}); err != nil || string(existing) != "null" {
+		return result, errDeploymentDRTransfer
+	}
+	ops.stage("DR copy agent propagation")
+	if ops.wait(drTransferAgentWait) != nil {
 		return result, errDeploymentDRTransfer
 	}
 	delegation, _ := json.Marshal(map[string]any{"policy": map[string]any{"etag": before.Etag, "bindings": []map[string]any{{"role": "roles/iam.serviceAccountTokenCreator", "members": []string{"serviceAccount:" + wantAgent}}}}})

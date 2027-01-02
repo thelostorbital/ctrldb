@@ -36,7 +36,9 @@ type deploymentHostInstaller struct {
 	host         ssh.PublicKey
 	outcome      hosttransport.BootstrapOutcome
 	verification hosttransport.BootstrapVerification
-	dispatch     *hosttransport.BootstrapReview
+	// unreachable says why no tunnel reached the new VM, for the operator.
+	unreachable string
+	dispatch    *hosttransport.BootstrapReview
 	// signLast makes authorizeFor run the full revalidation itself, after the
 	// host key is present and immediately before signing, so nothing slow sits
 	// between the five-minute certificate and its connection. signedFresh
@@ -103,6 +105,10 @@ func (r *approvedDeploymentPrerequisites) installHost(ctx context.Context, execu
 	})
 	response, _ = json.Marshal(s.outcome)
 	if workErr != nil {
+		// The owned work reports only that its callback failed.
+		if s.unreachable != "" {
+			return response, refusalError{workErr, s.unreachable}
+		}
 		return response, workErr
 	}
 	if s.journal == nil || s.outcome.Receipt == nil || !s.journal.unchanged() || ctx.Err() != nil || !owner.FreshAt(c.clock().UTC()) {
@@ -148,6 +154,9 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 		return err
 	}
 	if err = s.revalidate(ctx); err != nil {
+		return err
+	}
+	if err = s.awaitHostConnection(ctx); err != nil {
 		return err
 	}
 	s.signLast = true
@@ -206,6 +215,51 @@ var (
 	bootstrapAnnouncementWait     = 20 * time.Minute
 	bootstrapAnnouncementInterval = 15 * time.Second
 )
+
+// A tunnel can start and still never reach the VM. In two live deployments (1
+// and 2 January 2027) the operator's gcloud ran on an unsupported Python and
+// crashed when it opened the tunnel, and the first of them spent its only
+// installation attempt on it. IAP or a new firewall rule may also need time.
+// Tests shorten both.
+var (
+	hostConnectionWait     = 10 * time.Minute
+	hostConnectionInterval = 15 * time.Second
+)
+
+// awaitHostConnection waits until a tunnel reaches the new VM's SSH server,
+// before any certificate is requested or any command is dispatched. A probe
+// changes nothing, so it may be repeated; the installation itself still runs
+// once.
+func (s *deploymentHostInstaller) awaitHostConnection(ctx context.Context) error {
+	until := time.Now().Add(hostConnectionWait)
+	var tunnel *iapStream
+	dial := func(ctx context.Context) (net.Conn, error) {
+		stream, err := s.env.stageClient().boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.inputs.Zone, s.inputs.Instance}, time.Now().UTC().Add(time.Minute))
+		if err != nil {
+			return nil, err
+		}
+		tunnel = stream
+		return stream, nil
+	}
+	for {
+		if hosttransport.ProbeHost(ctx, dial) == nil {
+			return nil
+		}
+		if ctx.Err() != nil || !s.env.stageCurrent(ctx) || !time.Now().Add(hostConnectionInterval).Before(until) {
+			last := "did not start"
+			if tunnel != nil {
+				last = tunnel.exitSummary()
+			}
+			s.unreachable = "no tunnel reached the new VM's SSH server; the last gcloud tunnel " + last + "; check that gcloud compute start-iap-tunnel works with this CLOUDSDK_CONFIG"
+			return refusalError{errDeploymentHostInstallation, s.unreachable}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(hostConnectionInterval):
+		}
+	}
+}
 
 // awaitBootstrapHostKey repeats the full serial observation until the first
 // announcement is present, the stage's authority lapses, or the wait ends. It

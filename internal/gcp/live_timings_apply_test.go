@@ -44,11 +44,26 @@ func TestApplyApprovedDeploymentSessionStagesWithLiveTimingsThroughSDK(t *testin
 	runApplyWithLiveTimings(t, "initialization, protection and activation")
 }
 
+// A deployment that recovers a lost environment, at live provider speeds for
+// what only a recovery does: the copy of the backup and the three recovery
+// commands. Its restore takes longer than any evidence stays valid, so every
+// later step must observe the world again.
+func TestApplyRecoveryWithLiveTimingsThroughSDK(t *testing.T) {
+	var provider *recoveryStorageProvider
+	testRecoverySource, testRecoveryRestoreTime = recoverySourceOnce(t, &provider), 12*time.Minute
+	testRecoveryProgress = func(next string) { setRecoverySpeed(strings.HasPrefix(next, "recover-")) }
+	t.Cleanup(func() { testRecoverySource, testRecoveryRestoreTime, testRecoveryProgress = nil, 0, nil })
+	runApplyWithLiveTimings(t, "recovery copy", func(f deploymentApplySDKFixture) {
+		provider.next = f.Client.googleIdentity.base
+		f.Client.googleIdentity.base = provider
+	})
+}
+
 // runApplyWithLiveTimings runs the complete public apply with production
 // evidence lifetimes (and, at live speed throughout, Troubleshooter pacing). With liveFrom empty
 // every provider call of the apply is at live speed; otherwise calls answer
 // instantly until the stage liveFrom starts.
-func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
+func runApplyWithLiveTimings(t *testing.T, liveFrom string, prepare ...func(deploymentApplySDKFixture)) {
 	withLiveTimings(t)
 	// Build the plan, approval and provider fixture almost at once: in
 	// production they are earlier commands, and at live speed their fixture
@@ -69,6 +84,9 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
 		if f.Client.evidenceTTL != observation.MaxEvidenceLifetime || f.Client.pricingTTL != observation.MaxPricingEvidenceLifetime {
 			t.Fatal("live timings must use the production evidence lifetimes", f.Client.evidenceTTL, f.Client.pricingTTL)
+		}
+		for _, change := range prepare {
+			change(f)
 		}
 		// Production paces Troubleshooter requests; the composite fake lifts it.
 		// Only an apply at live speed throughout keeps the production pacing:
@@ -91,7 +109,9 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 			now := time.Now()
 			t.Logf("live-timings stage %q starts at %.1fs (previous stage took %.1fs)", stage, now.Sub(began).Seconds(), now.Sub(stageBegan).Seconds())
 			stageBegan = now
-			if stage == liveFrom {
+			if testRecoverySource != nil {
+				setRecoverySpeed(stage == liveFrom)
+			} else if stage == liveFrom {
 				providerLatencyNanos.Store(int64(liveCallLatency))
 				liveEmulationLatencyNanos.Store(int64(liveCallLatency))
 			}
@@ -107,6 +127,9 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 		result, reached, err := runPublicApplyHostFixture(t, f, applyActivatedPeer(f.State.SDK), func() { seedApplyEscrowReadiness(t, f); seedApplyCompletion(t, f) })
 		t.Logf("live-timings apply took %s; reached %d stages; last stage took %.1fs", time.Since(began).Round(time.Second), len(reached), time.Since(stageBegan).Seconds())
 		want := []string{"control storage", "environment ownership", "network, router, address and identities", "administrative firewall", "boot and data disks", "private VM", "host resource access", "signed host installation", "data volume", "host runtime", "credential escrow", "protected backup storage", "host metric grant", "controller enrollment", "initialization, protection and activation", "host metrics and alert policies", "independent DR copy", "application firewall", "closure and lock release"}
+		if testRecoverySource != nil {
+			want = slices.Insert(want, slices.Index(want, "protected backup storage")+1, "recovery copy")
+		}
 		if liveFrom != "" && !slices.Contains(want, liveFrom) {
 			t.Fatal("unknown live-timings stage", liveFrom)
 		}
@@ -116,6 +139,17 @@ func runApplyWithLiveTimings(t *testing.T, liveFrom string) {
 		verifyApplyActivationRecords(t, f)
 		verifyApplyCompletion(t, f, result)
 	})
+}
+
+// setRecoverySpeed makes a recovery's own steps as slow as live ones
+// and everything else instant.
+func setRecoverySpeed(live bool) {
+	latency := int64(0)
+	if live {
+		latency = int64(liveCallLatency)
+	}
+	providerLatencyNanos.Store(latency)
+	liveEmulationLatencyNanos.Store(latency)
 }
 
 // logLiveJournalTimes logs when each durable record of the failed apply was

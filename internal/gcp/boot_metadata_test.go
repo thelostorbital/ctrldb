@@ -19,6 +19,7 @@ func TestZonalBootMetadataRejectsAmbiguousKeysCountsAndScope(t *testing.T) {
 		{zonalKeysFixture, strings.Replace(zonalCountFixture, `"items":2`, `"items":1`, 1)},
 		{zonalKeysFixture, strings.Replace(zonalCountFixture, "YWJjZA==", "YWJjZQ==", 1)},
 		{strings.Replace(zonalKeysFixture, "us-central1-a", "us-central1-b", 1), zonalCountFixture},
+		{`{"fingerprint":"YWJjZA==","zone":"us-central1-b"}`, `{"fingerprint":"YWJjZA==","zone":"us-central1-b"}`},
 		{strings.Replace(zonalKeysFixture, `"fingerprint":`, `"Fingerprint":`, 1), zonalCountFixture},
 		{strings.Replace(zonalKeysFixture, `"items":`, `"Items":`, 1), zonalCountFixture},
 		{strings.Replace(zonalKeysFixture, "enable-oslogin,ssh-keys", "ssh-keys,ssh-keys", 1), zonalCountFixture},

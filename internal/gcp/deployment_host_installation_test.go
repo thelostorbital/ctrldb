@@ -184,6 +184,14 @@ func TestApprovedHostInstallerUncertainCertificateThroughSDK(t *testing.T) {
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-certificate-uncertain"})
 }
 
+func TestApprovedHostInstallerNeedsAConnectionFirstThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	saved := hostConnectionWait
+	hostConnectionWait = 200 * time.Millisecond
+	t.Cleanup(func() { hostConnectionWait = saved })
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-unreachable"})
+}
+
 func TestApprovedHostInstallerControlReadDeniedThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-control-read-denied"})

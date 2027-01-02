@@ -75,6 +75,7 @@ type planWire struct {
 	EscrowSHA256           string                        `json:"escrowSha256,omitempty"`
 	PBMStorage             json.RawMessage               `json:"pbmStorage,omitempty"`
 	PBMStorageSHA256       string                        `json:"pbmStorageSha256,omitempty"`
+	RecoverySource         json.RawMessage               `json:"recoverySource,omitempty"`
 	PricingShape           *observation.MachineType      `json:"pricingShape,omitempty"`
 	InventoryRevision      string                        `json:"inventoryRevision"`
 	Account                string                        `json:"account"`
@@ -108,11 +109,14 @@ type Request struct {
 	// BootMetadata is a saved review receipt, not reconstituted live evidence.
 	BootMetadata json.RawMessage
 	// BootImage is saved review data; only the CLI provider boundary proves live reads.
-	BootImage     json.RawMessage
-	Configuration config.ProvisioningConfiguration
-	Inventory     observation.ProvisioningInventory
-	Account       string
-	Now           time.Time
+	BootImage json.RawMessage
+	// RecoverySource is the reviewed second-region backup of a lost environment
+	// this deployment starts from; empty for an ordinary, empty deployment.
+	RecoverySource json.RawMessage
+	Configuration  config.ProvisioningConfiguration
+	Inventory      observation.ProvisioningInventory
+	Account        string
+	Now            time.Time
 }
 
 // Compile binds the complete manifest and fresh scoped inventory. Existing
@@ -176,6 +180,15 @@ func compile(r Request, scope []string) (Plan, error) {
 		return Plan{}, err
 	}
 	expires := v.ValidUntil().UTC()
+	if len(r.RecoverySource) > 0 {
+		source, err := ParseRecoverySource(r.RecoverySource)
+		if err != nil {
+			return Plan{}, err
+		}
+		if scope != nil || r.Now.UTC().Before(source.CreatedAt) || !r.Now.UTC().Before(source.ValidUntil) {
+			return Plan{}, rejected("recovery source is not current; review it again")
+		}
+	}
 	if len(r.BootImage) > 0 {
 		request, err := BootImageRequest(c, r.Account)
 		if err != nil {
@@ -211,10 +224,10 @@ func compile(r Request, scope []string) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, true, true, true, true, pricingShape, r.HostExecutor)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, true, true, true, true, pricingShape, r.HostExecutor, r.RecoverySource)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership, addressOwnership, identityReview, firewallOwnership, hostAccessReview bool, pricingShape *observation.MachineType, executor *HostExecutorReview) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership, addressOwnership, identityReview, firewallOwnership, hostAccessReview bool, pricingShape *observation.MachineType, executor *HostExecutorReview, recovery json.RawMessage) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -232,7 +245,7 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 		BootImage:        append(json.RawMessage(nil), image...),
 		Schema:           "ProvisioningPlanV1", WorkflowID: domain.ProvisioningWorkflowID, Manifest: c.Manifest().JSON(), ManifestSHA256: c.Revision(), InventoryRevision: inventory,
 		Account: account, Project: c.Project(), Environment: c.Environment(), CreatedAt: created, ExpiresAt: planExpires,
-		Resources: resources, Steps: deploymentSteps(),
+		Resources: resources, Steps: deploymentSteps(len(recovery) > 0), RecoverySource: append(json.RawMessage(nil), recovery...),
 		Blockers: []string{
 			"fresh exact creation and dispatch permission proofs are required",
 			"global bucket name availability requires authoritative creation preconditions",
@@ -242,6 +255,14 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			"safe creation custody and cleanup paths must cover every generated resource",
 			"deployment execution and end-to-end acceptance are not yet available",
 		},
+	}
+	if len(recovery) > 0 {
+		if legacy {
+			return Plan{}, rejected("recovery source in a legacy plan")
+		}
+		if err := admitRecoverySource(c, resources, account, created, recovery); err != nil {
+			return Plan{}, err
+		}
 	}
 	if !legacy {
 		wire.Schema = "ProvisioningPlanV2"

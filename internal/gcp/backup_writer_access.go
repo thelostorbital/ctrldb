@@ -39,7 +39,10 @@ type backupWriterNoDeny struct {
 	OwnPolicy, OtherPolicy    BackupDenyObservation
 	OwnWriterExceptionMatched bool
 	OtherConditionValue       bool
-	Explanation               backupWriterAccessWire
+	// EffectiveTags settle other environments' deny policies, when there are
+	// any (see unrelatedTagDeny).
+	EffectiveTags map[string]string `json:",omitempty"`
+	Explanation   backupWriterAccessWire
 }
 
 func backupWriterUnknownDeny(s string) bool {
@@ -131,7 +134,7 @@ func backupWriterOriginalPolicy(raw []byte, r BackupDenyRequest, original Backup
 // Deny explanations include every evaluated ancestor and policy. Reject hidden,
 // absent, duplicate or otherwise unresolved entries; inspecting just the two
 // selected policies would not prove that no other policy denies the writer.
-func parseBackupWriterNoDeny(raw []byte, target sdkBackupDenyAccessTarget, r BackupConfigurationRequest, configuration backupConfigurationSnapshot, now time.Time) (backupAccessDecision, *backupWriterNoDeny, error) {
+func parseBackupWriterNoDeny(raw []byte, target sdkBackupDenyAccessTarget, r BackupConfigurationRequest, configuration backupConfigurationSnapshot, now time.Time, tags map[string]string) (backupAccessDecision, *backupWriterNoDeny, error) {
 	fail := func() (backupAccessDecision, *backupWriterNoDeny, error) {
 		return backupAccessDecision{}, nil, errBackupDeny
 	}
@@ -186,33 +189,17 @@ func parseBackupWriterNoDeny(raw []byte, target sdkBackupDenyAccessTarget, r Bac
 	}
 	projectResource := "//cloudresourcemanager.googleapis.com/projects/" + r.Home.ProjectNumber
 	seenResources, seenPolicies := map[string]bool{}, map[string]bool{}
-	resolved, crossResolved := 0, 0
+	resolved, crossResolved, unrelated := 0, 0, 0
 	for _, resourceRaw := range w.Resources {
-		var resource backupWriterResourceWire
-		if !backupWriterExactObject(resourceRaw, "resource deny policies") || decodeProviderJSON(resourceRaw, &resource, false) != nil ||
-			seenResources[resource.Resource] || resource.Policies == nil || len(resource.Policies) > 500 {
-			return fail()
-		}
-		name := strings.TrimPrefix(resource.Resource, "//cloudresourcemanager.googleapis.com/")
-		parts := strings.Split(name, "/")
-		if len(parts) != 2 || !iamUniqueIDPattern.MatchString(parts[1]) ||
-			(parts[0] != "projects" && parts[0] != "folders" && parts[0] != "organizations") ||
-			(parts[0] == "projects" && resource.Resource != projectResource) {
-			return fail()
-		}
-		if resource.Resource != "//cloudresourcemanager.googleapis.com/"+name {
+		resource, ok := denyExplanationResource(resourceRaw, projectResource)
+		if !ok || seenResources[resource.Resource] {
 			return fail()
 		}
 		seenResources[resource.Resource] = true
 		resourceResolved := 0
 		for _, policyRaw := range resource.Policies {
-			var policy backupWriterPolicyWire
-			if !backupWriterExactObject(policyRaw, "name deny policy rules") || decodeProviderJSON(policyRaw, &policy, false) != nil ||
-				policy.Rules == nil || seenPolicies[policy.Name] {
-				return fail()
-			}
-			prefix := "policies/" + strings.ReplaceAll(strings.TrimPrefix(resource.Resource, "//"), "/", "%2F") + "/denypolicies/"
-			if !strings.HasPrefix(policy.Name, prefix) || !backupPolicyID.MatchString(strings.TrimPrefix(policy.Name, prefix)) {
+			policy, ok := denyExplanationPolicy(policyRaw, resource.Resource)
+			if !ok || seenPolicies[policy.Name] {
 				return fail()
 			}
 			seenPolicies[policy.Name] = true
@@ -260,6 +247,11 @@ func parseBackupWriterNoDeny(raw []byte, target sdkBackupDenyAccessTarget, r Bac
 				resourceResolved++
 				crossResolved++
 			default:
+				if unrelatedTagDeny(policy, tags) {
+					resourceResolved++
+					unrelated++
+					continue
+				}
 				// Retain every other policy's name and decision, but no unrelated
 				// policy members. An unresolved or redacted policy stops the proof.
 				if policy.Deny != "DENY_ACCESS_STATE_NOT_DENIED" || !bytes.Equal(bytes.TrimSpace(policy.Policy), []byte("null")) || len(policy.Rules) != 0 {
@@ -273,11 +265,15 @@ func parseBackupWriterNoDeny(raw []byte, target sdkBackupDenyAccessTarget, r Bac
 		}
 		resolved += resourceResolved
 	}
+	resolved -= unrelated
 	if crossResolved != 1 || resolved < 1 || resolved > 2 || !seenPolicies[target.PolicyName] || !seenPolicies[target.OtherPolicyName] {
 		return fail()
 	}
 	d := evaluation.Decision
 	proof := &backupWriterNoDeny{Source: "original-cross-class-policy-and-regional-tag-v1", OwnPolicy: ownOriginal, OtherPolicy: otherOriginal, OwnWriterExceptionMatched: true, OtherConditionValue: false, Explanation: w}
+	if unrelated != 0 {
+		proof.EffectiveTags = tags
+	}
 	return backupAccessDecision{d.Overall, d.Allow, d.Deny, d.Boundary, evaluation}, proof, nil
 }
 
@@ -318,5 +314,22 @@ func (reader backupAccessReader) readBackupWriterDecision(ctx context.Context, p
 	if err != nil || ctx.Err() != nil || raw.Stderr.String() != "" {
 		return fail()
 	}
-	return parseBackupWriterNoDeny(raw.Stdout, target, r, configuration, reader.client.clock().UTC())
+	decision, proof, err := parseBackupWriterNoDeny(raw.Stdout, target, r, configuration, reader.client.clock().UTC(), nil)
+	if err == nil {
+		return decision, proof, nil
+	}
+	// Other environments in this project may have deny policies of their own.
+	// Their tags are read only when the explanation leaves one of those open.
+	if !leavesOtherDenyOpen(raw.Stdout, target) {
+		return fail()
+	}
+	bucket, err := backupTarget(own)
+	if err != nil {
+		return fail()
+	}
+	tags, err := reader.client.readEffectiveTags(ctx, reader.common, bucket.bucket, bucket.location)
+	if err != nil || tags[own.TagKeyID] != own.TagValueID {
+		return fail()
+	}
+	return parseBackupWriterNoDeny(raw.Stdout, target, r, configuration, reader.client.clock().UTC(), tags)
 }

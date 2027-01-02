@@ -675,11 +675,75 @@ accepts that record: `teardown-review` lists only the verified resources and
 shows each uncertain step as retained. A second close of the same apply is
 refused. Every refusal names its step.
 
-**Verification status:** the close and the teardown that follows are
-exercised against the fixture provider only, through the official Google
-Cloud clients. That fixture's apply is a `staging` manifest: the tests check
-that both commands refuse it, and run the steps after the class check
-directly. Neither has run against Google Cloud.
+**Verification status:** on 1 January 2027 the review and the close ran against
+Google Cloud for an apply that had failed while it installed the host. The
+teardown that followed deleted the VM, its disks and the host's project binding,
+then stopped because it did not accept the project policy left without any
+conditional binding. That is fixed and tested against the fixture provider, but
+a complete teardown after a close has not yet run against Google Cloud.
+
+## Recover a lost environment
+
+Use this when a deployment's server and disk are gone and its second-region
+backup bucket is not. It deploys a new environment that starts with the
+restored data. The lost environment is only read, and none of its local
+records are needed.
+
+1. Review what can be recovered. This reads the bucket and changes nothing:
+
+    ```sh
+    ctrldb provision recovery-review --account EMAIL --project PROJECT_ID \
+      --dr-bucket LOST_DR_BUCKET --prefix LOST_PREFIX --replica-set rs0 \
+      --gcloud /abs/path/to/gcloud --output /abs/recovery-source.json
+    ```
+
+    It chooses the newest completed CtrlDB backup whose files have all reached
+    the second region, and follows the copied oplog for as long as it has no
+    gap. The recovery point it prints is the newest second the new database can
+    hold; later writes are not in that storage.
+2. Write the manifest of the new environment. It needs new names for the
+    environment, network, VM, buckets and identities, and new address ranges
+    for both its deployment and its restore subnet: the lost environment's
+    network usually still exists. The replica set, backup
+    prefix, MongoDB line and PBM version must be the lost environment's, and
+    point-in-time recovery must be enabled.
+3. Give the account the Storage Object Creator role
+    (`roles/storage.objectCreator`) on the project for the time of the recovery.
+    It copies the backup into the new home bucket with this account, and the
+    project owner role does not include creating objects. `provision plan` and
+    `provision apply` check this before anything is created. A grant with an
+    expiry date works. Remove the role when the recovery has finished.
+4. Add `--recovery-source /abs/recovery-source.json` to `provision plan`, then
+    follow [the deployment workflow](#review-a-deployment-plan) unchanged. The
+    plan carries the reviewed source, so approving the plan approves it. A
+    source is valid for two hours; review it again after that.
+
+Apply then does two more things than usual. After the backup storage exists it
+copies exactly the reviewed objects into the new home bucket. It stops if the
+second-region storage no longer matches the review. After the new database has
+started, and before any application user exists, the host:
+
+- holds point-in-time recovery off and catalogues the copied backup;
+- restores it once, replaying the copied oplog up to the recovery point;
+- gives the administrator this deployment's password and removes every other
+  restored user and role;
+- turns point-in-time recovery on again.
+
+The normal steps follow: new application users, a first backup of the new
+environment, activation, monitoring and a new second-region copy.
+
+Before you switch the application over:
+
+- Point it at the new private address, CA certificate and secret. The lost
+  environment's database passwords do not work on the new server.
+- Create again any database user or role that CtrlDB did not create. The
+  recovery removes them and records only how many there were.
+- Keep the lost environment's buckets until the new one has its own verified
+  backup and second-region copy.
+
+A recovery copies at most 200 GiB, and its restore has to finish inside the
+90-minute host session of a deployment. The copy's storage operations and
+network transfer between regions are not part of the cost review.
 
 ## Rehearse a restore
 
@@ -1476,6 +1540,13 @@ first rotation of an originally provisioned profile only. It inspects original
 users, secret access and backup protection, records a durable completion and
 verifies ownership release. Only then does the CLI write the private, create-only
 `$ROTATION_REVIEW.evidence.json` sidecar followed by `$ROTATION_REVIEW`.
+
+The review has five minutes from its first read to its last, so the
+backup-protection and secret-access facts in it can be up to five minutes old.
+The certificate is issued only when the review is ready to read the server, and
+its own five minutes also cover the ownership release that follows. The review
+changes nothing; executing a rotation repeats these checks with its own
+one-minute limit.
 
 An uncertain credential response, incomplete inspection or uncertain release
 returns failure and preserves journals for investigation. Do not retry that

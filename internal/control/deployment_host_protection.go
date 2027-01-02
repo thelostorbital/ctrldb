@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -42,14 +43,8 @@ func (a *deploymentHostAdmission) protectionRequest() (hostoperation.Request, er
 	return p.Request, nil
 }
 
-// kinds is the command order of this enrolled input: deployment protection,
-// or the restore-rehearsal sequence of an isolated target.
-func (a *deploymentHostAdmission) kinds() []string {
-	if a.input.RestoreRehearsal() {
-		return hostoperation.RestoreKinds()
-	}
-	return hostoperation.ProtectionKinds()
-}
+// kinds is the command order of this enrolled input.
+func (a *deploymentHostAdmission) kinds() []string { return a.input.CommandKinds() }
 
 func (a *deploymentHostAdmission) protectionAvailable(kind string) bool {
 	kinds := a.kinds()
@@ -126,7 +121,18 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 	if err != nil {
 		return fail()
 	}
+	position := slices.Index(a.kinds(), kind)
 	switch kind {
+	case "recover-catalog", "recover-data", "recover-accounts":
+		verified, err := hostoperation.VerifyRestoreRehearsalPermit(a.public, document, signature, now)
+		if err != nil || !a.input.Recovery() {
+			return fail()
+		}
+		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		if err != nil || a.protectionCompleted != position || !hostoperation.ValidRecoveryPermit(verified, kind, a.storageProtectionRequest(request, desired), request.MemberDNS, a.recoverCatalog) {
+			return fail()
+		}
+		return verified.Permit().ValidUntil, nil
 	case "restore-base", "restore-pitr":
 		verified, err := hostoperation.VerifyRestoreRehearsalPermit(a.public, document, signature, now)
 		if err != nil || !a.input.RestoreRehearsal() {
@@ -135,7 +141,6 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		p := verified.Permit()
 		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
 		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
-		position := map[string]int{"restore-base": 1, "restore-pitr": 2}[kind]
 		if err != nil || a.protectionCompleted != position || p.Kind != kind || p.Request != expected || p.SourceMember == request.MemberDNS+":27017" {
 			return fail()
 		}
@@ -170,7 +175,7 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 			return fail()
 		}
 		desired, err := host.RenderProvisionedAccess(a.input.Configuration())
-		if err != nil || a.protectionCompleted != 2 || p.ClaimSHA256 != a.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(a.expires) {
+		if err != nil || a.protectionCompleted != position || p.ClaimSHA256 != a.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(a.expires) {
 			return fail()
 		}
 		return p.ValidUntil, nil
@@ -185,7 +190,7 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
 		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 		o := a.storageReceipt.Observed
-		if err != nil || a.protectionCompleted != 3 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
+		if err != nil || a.protectionCompleted != position || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
 			return fail()
 		}
 		return p.ValidUntil, nil
@@ -251,8 +256,22 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	}
 	now := a.clock().UTC()
 	var nextStorage hostoperation.PBMStorageStepChain
+	var recoveredStorage hostoperation.PBMStorageReceipt
 	switch p.kind {
-	case "restore-base", "restore-pitr":
+	case "recover-accounts":
+		var permit hostoperation.RestoreRehearsalPermit
+		if json.Unmarshal(p.document, &permit) != nil {
+			return a.fail()
+		}
+		verified, err := hostoperation.VerifyRestoreRehearsalPermit(a.public, p.document, p.signature, permit.ObservedAt)
+		desired, configErr := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		if err != nil || configErr != nil {
+			return a.fail()
+		}
+		if recoveredStorage, err = verified.ValidateRecoveryAccounts(result.Receipt, result.Succeeded, desired, a.storageReceipt, now); err != nil {
+			return a.fail()
+		}
+	case "restore-base", "restore-pitr", "recover-catalog", "recover-data":
 		var permit hostoperation.RestoreRehearsalPermit
 		if json.Unmarshal(p.document, &permit) != nil {
 			return a.fail()
@@ -348,6 +367,20 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	}
 	if p.kind == "backup" && json.Unmarshal(result.Receipt, &a.backupReceipt) != nil {
 		return a.fail()
+	}
+	if p.kind == "recover-catalog" || p.kind == "recover-data" {
+		var r hostoperation.RestoreRehearsalReceipt
+		if json.Unmarshal(result.Receipt, &r) != nil {
+			return a.fail()
+		}
+		if p.kind == "recover-catalog" {
+			a.recoverCatalog = &r
+		}
+		a.recovery = &r
+	}
+	if p.kind == "recover-accounts" {
+		// The backup permit binds the configuration PITR runs under now.
+		a.storageReceipt = recoveredStorage
 	}
 	if p.kind == "restore-base" || p.kind == "restore-pitr" {
 		var r hostoperation.RestoreRehearsalReceipt

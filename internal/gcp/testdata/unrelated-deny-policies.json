@@ -1,0 +1,290 @@
+{
+ "overallAccessState": "UNKNOWN_INFO",
+ "accessTuple": {
+  "principal": "operator@example.invalid",
+  "fullResourceName": "//storage.googleapis.com/projects/_/buckets/new-environment-home",
+  "permission": "storage.buckets.setIamPolicy",
+  "conditionContext": {
+   "resource": {
+    "service": "storage.googleapis.com",
+    "name": "projects/_/buckets/new-environment-home",
+    "type": "storage.googleapis.com/Bucket"
+   }
+  }
+ },
+ "allowPolicyExplanation": {
+  "allowAccessState": "ALLOW_ACCESS_STATE_GRANTED"
+ },
+ "denyPolicyExplanation": {
+  "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+  "explainedResources": [
+   {
+    "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+    "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/123456789",
+    "explainedPolicies": [
+     {
+      "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+      "policy": {
+       "name": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/ctrldb-lost-backup-dr",
+       "uid": "c3ludGhldGlj",
+       "kind": "DenyPolicy",
+       "displayName": "CtrlDB permanent-dr protection",
+       "annotations": {
+        "ctrldb-bucket-class": "permanent-dr",
+        "ctrldb-environment": "lost"
+       },
+       "etag": "c3ludGhldGlj",
+       "createTime": "2027-01-02T01:35:06.025199Z",
+       "updateTime": "2027-01-02T01:35:06.025199Z",
+       "rules": [
+        {
+         "denyRule": {
+          "deniedPrincipals": [
+           "principalSet://goog/public:all"
+          ],
+          "deniedPermissions": [
+           "storage.googleapis.com/buckets.delete",
+           "storage.googleapis.com/buckets.deleteTagBinding",
+           "storage.googleapis.com/buckets.setIamPolicy",
+           "storage.googleapis.com/buckets.update"
+          ],
+          "denialCondition": {
+           "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000003')"
+          }
+         }
+        },
+        {
+         "denyRule": {
+          "deniedPrincipals": [
+           "principalSet://goog/public:all"
+          ],
+          "exceptionPrincipals": [
+           "principal://iam.googleapis.com/projects/-/serviceAccounts/lost-writer@example-project.iam.gserviceaccount.com"
+          ],
+          "deniedPermissions": [
+           "storage.googleapis.com/objects.delete"
+          ],
+          "denialCondition": {
+           "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000003')"
+          }
+         }
+        }
+       ]
+      },
+      "ruleExplanations": [
+       {
+        "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+        "combinedDeniedPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_MATCHED"
+        },
+        "combinedExceptionPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedDeniedPrincipal": {
+         "membership": "MEMBERSHIP_MATCHED"
+        },
+        "combinedExceptionPrincipal": {
+         "membership": "MEMBERSHIP_NOT_MATCHED"
+        },
+        "condition": {
+         "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000003')"
+        },
+        "conditionExplanation": {
+         "value": null,
+         "evaluationStates": [
+          {
+           "end": 75,
+           "value": null
+          }
+         ]
+        }
+       },
+       {
+        "denyAccessState": "DENY_ACCESS_STATE_NOT_DENIED",
+        "combinedDeniedPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedExceptionPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedDeniedPrincipal": {
+         "membership": "MEMBERSHIP_MATCHED"
+        },
+        "combinedExceptionPrincipal": {
+         "membership": "MEMBERSHIP_NOT_MATCHED"
+        },
+        "condition": {
+         "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000003')"
+        },
+        "conditionExplanation": {
+         "value": null,
+         "evaluationStates": [
+          {
+           "end": 75,
+           "value": null
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+      "policy": {
+       "name": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/ctrldb-lost-backup-home",
+       "uid": "c3ludGhldGlj",
+       "kind": "DenyPolicy",
+       "displayName": "CtrlDB permanent-home protection",
+       "annotations": {
+        "ctrldb-bucket-class": "permanent-home",
+        "ctrldb-environment": "lost"
+       },
+       "etag": "c3ludGhldGlj",
+       "createTime": "2027-01-02T01:33:05.249615Z",
+       "updateTime": "2027-01-02T01:33:05.249615Z",
+       "rules": [
+        {
+         "denyRule": {
+          "deniedPrincipals": [
+           "principalSet://goog/public:all"
+          ],
+          "deniedPermissions": [
+           "storage.googleapis.com/buckets.delete",
+           "storage.googleapis.com/buckets.deleteTagBinding",
+           "storage.googleapis.com/buckets.setIamPolicy",
+           "storage.googleapis.com/buckets.update"
+          ],
+          "denialCondition": {
+           "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000002')"
+          }
+         }
+        },
+        {
+         "denyRule": {
+          "deniedPrincipals": [
+           "principalSet://goog/public:all"
+          ],
+          "exceptionPrincipals": [
+           "principal://iam.googleapis.com/projects/-/serviceAccounts/lost-writer@example-project.iam.gserviceaccount.com"
+          ],
+          "deniedPermissions": [
+           "storage.googleapis.com/objects.delete"
+          ],
+          "denialCondition": {
+           "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000002')"
+          }
+         }
+        }
+       ]
+      },
+      "ruleExplanations": [
+       {
+        "denyAccessState": "DENY_ACCESS_STATE_UNKNOWN_INFO",
+        "combinedDeniedPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_MATCHED"
+        },
+        "combinedExceptionPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedDeniedPrincipal": {
+         "membership": "MEMBERSHIP_MATCHED"
+        },
+        "combinedExceptionPrincipal": {
+         "membership": "MEMBERSHIP_NOT_MATCHED"
+        },
+        "condition": {
+         "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000002')"
+        },
+        "conditionExplanation": {
+         "value": null,
+         "evaluationStates": [
+          {
+           "end": 75,
+           "value": null
+          }
+         ]
+        }
+       },
+       {
+        "denyAccessState": "DENY_ACCESS_STATE_NOT_DENIED",
+        "combinedDeniedPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedExceptionPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedDeniedPrincipal": {
+         "membership": "MEMBERSHIP_MATCHED"
+        },
+        "combinedExceptionPrincipal": {
+         "membership": "MEMBERSHIP_NOT_MATCHED"
+        },
+        "condition": {
+         "expression": "resource.matchTagId('tagKeys/700000000000001', 'tagValues/700000000000002')"
+        },
+        "conditionExplanation": {
+         "value": null,
+         "evaluationStates": [
+          {
+           "end": 75,
+           "value": null
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "denyAccessState": "DENY_ACCESS_STATE_NOT_DENIED",
+      "policy": {
+       "name": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/project-guard",
+       "uid": "c3ludGhldGlj",
+       "kind": "DenyPolicy",
+       "displayName": "CtrlDB bucket deletion guard",
+       "annotations": {
+        "purpose": "bucket-deletion-guard"
+       },
+       "etag": "c3ludGhldGlj",
+       "createTime": "2027-01-01T09:14:49.463583Z",
+       "updateTime": "2027-01-01T09:14:49.463583Z",
+       "rules": [
+        {
+         "denyRule": {
+          "deniedPrincipals": [
+           "principalSet://goog/public:all"
+          ],
+          "deniedPermissions": [
+           "storage.googleapis.com/buckets.delete",
+           "cloudresourcemanager.googleapis.com/projects.delete"
+          ]
+         }
+        }
+       ]
+      },
+      "ruleExplanations": [
+       {
+        "denyAccessState": "DENY_ACCESS_STATE_NOT_DENIED",
+        "combinedDeniedPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedExceptionPermission": {
+         "permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"
+        },
+        "combinedDeniedPrincipal": {
+         "membership": "MEMBERSHIP_MATCHED"
+        },
+        "combinedExceptionPrincipal": {
+         "membership": "MEMBERSHIP_NOT_MATCHED"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "permissionDeniable": true
+ },
+ "pabPolicyExplanation": {
+  "principalAccessBoundaryAccessState": "PAB_ACCESS_STATE_NOT_ENFORCED"
+ }
+}

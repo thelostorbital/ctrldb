@@ -24,6 +24,16 @@ import (
 type googleTagBindingsTarget struct {
 	Identity         googleIdentityTarget
 	Bucket, Location string
+	// Effective asks for every tag that applies to the bucket, inherited ones
+	// included, instead of the bindings on the bucket itself.
+	Effective bool `json:",omitempty"`
+}
+
+func (t googleTagBindingsTarget) collection() string {
+	if t.Effective {
+		return "effectiveTags"
+	}
+	return "tagBindings"
 }
 
 func (t googleTagBindingsTarget) valid() bool {
@@ -37,14 +47,27 @@ func (t googleTagBindingsTarget) host() string {
 }
 
 func (c *ReadClient) readTagBindings(ctx context.Context, common commandContext, bucket, location string) ([]byte, error) {
-	target := googleTagBindingsTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, bucket, location}
+	target := googleTagBindingsTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, Bucket: bucket, Location: location}
+	return c.readBucketTags(ctx, target)
+}
+
+// readEffectiveTags returns every tag that applies to a bucket, by tag key.
+func (c *ReadClient) readEffectiveTags(ctx context.Context, common commandContext, bucket, location string) (map[string]string, error) {
+	raw, err := c.readBucketTags(ctx, googleTagBindingsTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, Bucket: bucket, Location: location, Effective: true})
+	if err != nil {
+		return nil, err
+	}
+	return effectiveTagsByKey(raw)
+}
+
+func (c *ReadClient) readBucketTags(ctx context.Context, target googleTagBindingsTarget) ([]byte, error) {
 	if !target.valid() {
 		return nil, errBackupDeny
 	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}
-	result, err := c.reusedReadFor(ctx, "google-tag-bindings", target, nil, readDedupWindow, func() (runner.Result, error) {
+	result, err := c.reusedReadFor(ctx, "google-"+target.collection(), target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()
 		raw, e := c.googleIdentity.tagBindings(bounded, target)
@@ -88,11 +111,25 @@ func (r *googleIdentityReader) tagBindings(ctx context.Context, target googleTag
 	seenTokens := map[string]bool{"": true}
 	seenValues := map[string]bool{}
 	for {
-		page, e := api.TagBindings.List().Parent(target.parent()).PageToken(transport.token).Context(ctx).Do()
-		if e != nil || page == nil || ctx.Err() != nil {
-			return nil, errBackupDeny
+		next := ""
+		if target.Effective {
+			page, e := api.EffectiveTags.List().Parent(target.parent()).PageToken(transport.token).Context(ctx).Do()
+			if e != nil || page == nil || ctx.Err() != nil {
+				return nil, errBackupDeny
+			}
+			next = page.NextPageToken
+			values = append(values, transport.bindings...)
+		} else {
+			page, e := api.TagBindings.List().Parent(target.parent()).PageToken(transport.token).Context(ctx).Do()
+			if e != nil || page == nil || ctx.Err() != nil {
+				return nil, errBackupDeny
+			}
+			next = page.NextPageToken
 		}
 		for _, raw := range transport.bindings {
+			if target.Effective {
+				break // effectiveTagsByKey checks these rows.
+			}
 			fields, e := backupTagFields(raw, "name parent tagValue tagValueNamespacedName")
 			id := fields["tagValue"]
 			if e != nil || !backupTagID.MatchString(id) || !strings.HasPrefix(id, "tagValues/") || fields["parent"] != target.parent() || fields["name"] != "tagBindings/"+url.PathEscape(target.parent())+"/"+id || seenValues[id] {
@@ -101,14 +138,14 @@ func (r *googleIdentityReader) tagBindings(ctx context.Context, target googleTag
 			seenValues[id] = true
 			values = append(values, raw)
 		}
-		if page.NextPageToken == "" {
+		if next == "" {
 			break
 		}
-		if seenTokens[page.NextPageToken] {
+		if seenTokens[next] {
 			return nil, errBackupDeny
 		}
-		seenTokens[page.NextPageToken] = true
-		transport.token = page.NextPageToken
+		seenTokens[next] = true
+		transport.token = next
 	}
 	raw, err := json.Marshal(values)
 	if err != nil || int64(len(raw)) > readStdoutLimit || ctx.Err() != nil {
@@ -127,7 +164,7 @@ type googleTagBindingsHTTP struct {
 
 func (t *googleTagBindingsHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google tag binding transport rejected")
-	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != t.target.host() || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3/tagBindings" || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) {
+	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != t.target.host() || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3/"+t.target.collection() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) {
 		return nil, invalid
 	}
 	q, err := url.ParseQuery(req.URL.RawQuery)
@@ -155,6 +192,7 @@ func (t *googleTagBindingsHTTP) RoundTrip(req *http.Request) (*http.Response, er
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		var page struct {
 			TagBindings   []json.RawMessage `json:"tagBindings"`
+			EffectiveTags []json.RawMessage `json:"effectiveTags"`
 			NextPageToken string            `json:"nextPageToken"`
 		}
 		var fields map[string]json.RawMessage
@@ -162,11 +200,14 @@ func (t *googleTagBindingsHTTP) RoundTrip(req *http.Request) (*http.Response, er
 			return nil, invalid
 		}
 		for key, value := range fields {
-			if (key != "tagBindings" && key != "nextPageToken") || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			if (key != t.target.collection() && key != "nextPageToken") || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				return nil, invalid
 			}
 		}
 		t.bindings = page.TagBindings
+		if t.target.Effective {
+			t.bindings = page.EffectiveTags
+		}
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil

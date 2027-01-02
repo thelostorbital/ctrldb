@@ -16,8 +16,10 @@ import (
 var errRestoreStorage = errors.New("restore storage read or copy refused or uncertain; preserve records and investigate")
 
 var (
-	restorePrefixPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,510}/$`)
-	restoreObjectPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+	restorePrefixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,510}/$`)
+	// PBM names a data file after its collection, which may hold a space or any
+	// other printable character. Only control characters are refused.
+	restoreObjectPattern     = regexp.MustCompile(`^[^/[:cntrl:]][^[:cntrl:]]*$`)
 	restoreGenerationPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 	restoreCopyBucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}-ctrldb-rst[0-9a-f]{8}$`)
 	restoreMemberPattern     = regexp.MustCompile(`^serviceAccount:ctrldb-(test-)?rst-[0-9a-f]{8}@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)

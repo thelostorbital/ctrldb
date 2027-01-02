@@ -48,7 +48,7 @@ func validActivationReady(raw []byte, claim string) (ActivationReady, bool) {
 func (c *controllerContinuity) reviewActivationEvent(frame ControllerFrame) error {
 	switch frame.Kind {
 	case "activation-ready":
-		if c.protectionCompleted != len(protectionKinds) || !c.backupState.Complete() || !c.backupState.WindowObserved() || c.activationReady != nil || c.activationPending != nil {
+		if c.protectionCompleted != len(c.kinds()) || !c.backupState.Complete() || !c.backupState.WindowObserved() || c.activationReady != nil || c.activationPending != nil {
 			return errControllerChannel
 		}
 		if _, ok := validActivationReady(frame.Document, c.claim); !ok {

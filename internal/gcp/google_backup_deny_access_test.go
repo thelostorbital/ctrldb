@@ -78,7 +78,7 @@ func TestGoogleBackupDenyAccessConnected(t *testing.T) {
 				class = BackupDR
 			}
 			target, request, original, legacy, now := backupWriterFixture(t, class)
-			wantDecision, wantProof, err := parseBackupWriterNoDeny(legacy, target, request, original, now)
+			wantDecision, wantProof, err := parseBackupWriterNoDeny(legacy, target, request, original, now, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

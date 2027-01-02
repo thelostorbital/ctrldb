@@ -83,6 +83,31 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 
 type hostInstallIAPFixture struct{ Address, Instance string }
 
+// serveHostProbe answers the connection check that precedes an installation.
+// As in a new project, the relay accepts two tunnels and drops them before one
+// reaches the host. A probe must send nothing.
+func serveHostProbe(listener net.Listener) error {
+	for attempt := range 3 {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		if attempt < 2 {
+			_ = conn.Close()
+			continue
+		}
+		_, err = conn.Write([]byte("SSH-2.0-fixture\r\n"))
+		sent, _ := io.ReadAll(conn) // Ends when the probe closes its tunnel.
+		_ = conn.Close()
+		if err != nil || len(sent) != 0 {
+			return errors.New("host probe sent data or failed")
+		}
+	}
+	return nil
+}
+
+func init() { hostConnectionInterval = 10 * time.Millisecond }
+
 // Only the synthetic gcloud test executable uses this loopback forwarding path.
 // Production still launches its ordinary scoped IAP process and pinned SSH.
 func runHostInstallIAPFixture() bool {
@@ -173,6 +198,18 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	done := make(chan error, 1)
 	go func() {
 		var receipt hosttransport.BootstrapReceipt
+		for state.Fault == "network-instance-access-install-unreachable" {
+			conn, err := listener.Accept()
+			if err != nil {
+				done <- nil
+				return
+			}
+			_ = conn.Close()
+		}
+		if err := serveHostProbe(listener); err != nil {
+			done <- err
+			return
+		}
 		for pass := 0; pass < 2; pass++ {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -189,6 +226,24 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	}()
 	raw, installErr := result.installHost(context.Background(), f.Executable, f.Archive, f.Key)
 	_ = listener.Close()
+	if state.Fault == "network-instance-access-install-unreachable" {
+		if installErr == nil || !strings.Contains(installErr.Error(), "no tunnel reached the new VM's SSH server; the last gcloud tunnel ") || !strings.Contains(installErr.Error(), " code=") || !strings.Contains(installErr.Error(), "CLOUDSDK_CONFIG") {
+			t.Fatal("the operator is not told why", installErr)
+		}
+		installer := result.provider.hostInstaller
+		for _, record := range []string{"sign-intent", "dispatch", "receipt", "outcome", "verified"} {
+			if len(installer.journal.records[record].data) != 0 {
+				t.Fatal("went on without a connection", record)
+			}
+		}
+		if installer.outcome.DispatchAttempted || <-done != nil {
+			t.Fatal("installation dispatched without a connection")
+		}
+		if _, again := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); again == nil {
+			t.Fatal("failed installer replay admitted")
+		}
+		return
+	}
 	if state.Fault == "network-instance-access-install-ssh-rejected" {
 		if installErr == nil || len(result.HostInstallation) != 0 {
 			t.Fatal("rejected SSH claimed installation")

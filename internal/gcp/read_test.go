@@ -51,6 +51,7 @@ func TestMain(m *testing.M) {
 	acquisitionAccessRetryDelay = 20 * time.Millisecond
 	// Apply's DR delegation propagation wait (seven minutes in production).
 	drTransferDelegationWait = 10 * time.Millisecond
+	drTransferAgentWait = 20 * time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -508,7 +509,7 @@ func defaultSDKInfo() string { return fixtureSDKInfo("560.0.0") }
 
 // fixtureSDKInfo is the fixture `gcloud info` of the given SDK release.
 func fixtureSDKInfo(version string) string {
-	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "version": version}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
+	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "python_version": "3.13.5 (main)", "version": version}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
 	return string(raw)
 }
 

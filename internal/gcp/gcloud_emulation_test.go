@@ -1765,7 +1765,7 @@ func (p *lockFixtureProvider) serve(r *http.Request) (int, any, bool) {
 func discoverFixtureRuntime(t *testing.T, c *ReadClient, config, python string) {
 	t.Helper()
 	root := filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))
-	info, err := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})
+	info, err := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "python_version": "3.13.5 (main)", "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})
 	if err != nil {
 		t.Fatal(err)
 	}

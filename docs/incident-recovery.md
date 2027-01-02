@@ -176,6 +176,12 @@ for the supported first-operation workflow.
 
 ## Recover from a protected backup into an isolated target
 
+When the server is lost and its second-region bucket is intact, use
+[Recover a lost environment](commands.md#recover-a-lost-environment) first. It
+deploys a replacement with the restored data. The manual route below is for
+cases it refuses, for example a larger database or a backup that CtrlDB did not
+create.
+
 Use this route when the source host is lost or its operation state cannot be
 safely resumed. Never restore over the source node as an incident shortcut.
 The recovery target needs a separately reviewed project or resource namespace,

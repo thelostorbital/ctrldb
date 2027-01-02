@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -43,22 +44,31 @@ type preparedApplicationRotationReviewDocument struct {
 // Only this process's continuously owned preparation constructs the release
 // capability. A saved review or completion record cannot reconstruct it.
 type applicationRotationInspectionCompletion struct {
-	history            *hostInspectionHistory
-	application        *ApplicationHistory
-	approval           control.DeploymentApproval
-	owner              *control.DeploymentOwnership
-	credential         hostInspectionCredential
-	journal            *deploymentWriteJournalFiles
-	preview            OriginalApplicationRotationPreview
-	data               []byte
-	completedAt, until time.Time
-	consumed           bool
+	history     *hostInspectionHistory
+	application *ApplicationHistory
+	approval    control.DeploymentApproval
+	owner       *control.DeploymentOwnership
+	credential  hostInspectionCredential
+	journal     *deploymentWriteJournalFiles
+	preview     OriginalApplicationRotationPreview
+	data        []byte
+	completedAt time.Time
+	// releaseUntil bounds the terminal record and the lock release by the
+	// approval and the inspection credential, as for the maintenance review
+	// (hostInspectionPreparationCompletion). The review itself was written
+	// while every observation was fresh.
+	releaseUntil time.Time
+	consumed     bool
 }
 
-func (v *applicationRotationInspectionCompletion) deadline() time.Time { return v.until }
+// rotationPrepareRefusal names the local check that refused; like the
+// maintenance review's, it still matches errHostInspectionPrepare.
+func rotationPrepareRefusal(stage string) error { return prepareRefusal("rotation " + stage) }
+
+func (v *applicationRotationInspectionCompletion) deadline() time.Time { return v.releaseUntil }
 func (v *applicationRotationInspectionCompletion) result(now time.Time) ([]byte, error) {
-	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.until) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.history.review.Purpose != provision.HostInspectionApplicationRotationPurpose || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || len(v.data) == 0 || !bytes.Equal(v.data, v.journal.records["completed"].data) || !preparedApplicationRotationPreviewMatches(v.application, v.preview, now) {
-		return nil, errHostInspectionPrepare
+	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.releaseUntil) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.history.review.Purpose != provision.HostInspectionApplicationRotationPurpose || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || len(v.data) == 0 || !bytes.Equal(v.data, v.journal.records["completed"].data) || !preparedApplicationRotationPreviewMatches(v.application, v.preview, v.completedAt) {
+		return nil, rotationPrepareRefusal("completed review or its credential")
 	}
 	return bytes.Clone(v.data), nil
 }
@@ -160,44 +170,82 @@ func (c *ReadClient) prepareOriginalApplicationRotationReview(ctx context.Contex
 	if now.Before(checked) || ctx.Err() != nil || !h.current(now) || !application.source.unchanged() {
 		return result, errHostInspectionPrepare
 	}
-	until := now.Add(provision.HostInspectionCredentialLifetime)
-	if a.ValidUntil().Before(until) {
-		until = a.ValidUntil()
+	// As for the maintenance review, the stage holds the lock for the whole
+	// review and the administrator credential is issued inside it only when the
+	// review reaches its host read.
+	stageUntil := maintenanceEarliestDeadline(now, a.ValidUntil(), now.Add(c.evidenceTTL))
+	if stageUntil.IsZero() {
+		return result, rotationPrepareRefusal("stage deadline")
 	}
-	credentialJournal, err := prepareHostInspectionCredentialJournal(o.Directory, h, a, now, until)
-	if err != nil {
-		return result, err
-	}
-	credential, err := c.issueHostInspectionCredential(ctx, credentialJournal, owned.binding)
-	if err != nil {
-		return result, err
-	}
+	var credential hostInspectionCredential
+	var credentialJournal *hostInspectionCredentialJournal
+	// issueErr keeps the issuance failure (for example an uncertain certificate
+	// request that must not be retried) for the operator.
+	var issueErr error
 	var preview OriginalApplicationRotationPreview
-	evidence, err := control.DuringHostInspectionStage(ctx, owned.binding, a, credential.access.ExpiresAt, func(callCtx context.Context) error {
-		if !credential.matches(h, a, c.clock().UTC()) || !journal.unchanged() {
+	// Every observation must be fresh when the review is written. Confirming
+	// ownership after that takes about 25 seconds at live speed, nearly the
+	// whole life of the host's 30-second observation.
+	var reviewed time.Time
+	evidence, err := control.DuringHostInspectionStage(ctx, owned.binding, a, stageUntil, func(callCtx context.Context) error {
+		if !journal.unchanged() {
 			return errHostInspectionPrepare
 		}
+		issue := func(issueCtx context.Context) (hosttransport.Request, error) {
+			at := c.clock().UTC()
+			until := maintenanceEarliestDeadline(at, a.ValidUntil(), at.Add(provision.HostInspectionCredentialLifetime))
+			if credentialJournal != nil || until.IsZero() || !journal.unchanged() {
+				return hosttransport.Request{}, errHostInspectionPrepare
+			}
+			j, err := prepareHostInspectionCredentialJournal(o.Directory, h, a, at, until)
+			if err != nil {
+				issueErr = err
+				return hosttransport.Request{}, err
+			}
+			credentialJournal = j
+			access, err := c.issueHostInspectionCredential(issueCtx, j, owned.binding)
+			if err != nil {
+				issueErr = err
+				return hosttransport.Request{}, err
+			}
+			if !access.matches(h, a, c.clock().UTC()) {
+				return hosttransport.Request{}, errHostInspectionPrepare
+			}
+			credential = access
+			return access.access, nil
+		}
 		var readErr error
-		preview, readErr = read(withFreshReads(callCtx), OriginalApplicationRotationPreviewOptions{Directory: o.Directory, Account: h.review.Account, Project: h.review.Project, ApplyOperationID: h.review.ApplyOperationID, OperationID: o.OperationID, Profile: o.Profile, Lifecycle: o.Lifecycle, ReviewValidity: o.ReviewValidity, HostAccess: credential.access})
+		preview, readErr = read(withFreshReads(callCtx), OriginalApplicationRotationPreviewOptions{Directory: o.Directory, Account: h.review.Account, Project: h.review.Project, ApplyOperationID: h.review.ApplyOperationID, OperationID: o.OperationID, Profile: o.Profile, Lifecycle: o.Lifecycle, ReviewValidity: o.ReviewValidity, HostAccess: issue})
+		reviewed = c.clock().UTC()
 		return readErr
 	})
 	now = c.clock().UTC()
-	if err != nil || ctx.Err() != nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() || !preparedApplicationRotationPreviewMatches(application, preview, now) {
-		return result, errHostInspectionPrepare
+	if issueErr != nil {
+		return result, issueErr
+	}
+	if err != nil {
+		return result, fmt.Errorf("%w: %w", rotationPrepareRefusal("review reads"), err)
+	}
+	if ctx.Err() != nil || credentialJournal == nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() {
+		return result, rotationPrepareRefusal("ownership or credential after the review")
+	}
+	if reviewed.Before(checked) || now.Before(reviewed) || !preparedApplicationRotationPreviewMatches(application, preview, reviewed) {
+		return result, rotationPrepareRefusal("review contents")
 	}
 	review, err := hostoperation.ParseApplicationRotationReview(preview.JSON(), now)
 	if err != nil || review.OperationID != o.OperationID || review.Profile != o.Profile || !sameGrowthRecord(review.Lifecycle, o.Lifecycle) || review.ValidUntil.Sub(review.CreatedAt) != o.ReviewValidity {
 		return result, errHostInspectionPrepare
 	}
-	until = maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
-	if until.IsZero() {
-		return result, errHostInspectionPrepare
+	until := maintenanceEarliestDeadline(reviewed, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
+	releaseUntil := maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt)
+	if until.IsZero() || releaseUntil.IsZero() {
+		return result, rotationPrepareRefusal("completion deadline")
 	}
-	document := preparedApplicationRotationReviewDocument{"ApplicationRotationInspectionCompletedV1", a.Scope().OperationID, a.Scope().EnvelopeSHA256, backupHash(journal.records["intent"].data), backupHash(credentialJournal.records["ready"].data), preview.JSON(), preview.EvidenceJSON(), evidence.JSON(), now, until}
+	document := preparedApplicationRotationReviewDocument{"ApplicationRotationInspectionCompletedV1", a.Scope().OperationID, a.Scope().EnvelopeSHA256, backupHash(journal.records["intent"].data), backupHash(credentialJournal.records["ready"].data), preview.JSON(), preview.EvidenceJSON(), evidence.JSON(), reviewed, until}
 	if err = journal.write("completed", document); err != nil {
 		return result, err
 	}
-	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, until: until}
+	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: reviewed, releaseUntil: releaseUntil}
 	return c.finishApplicationRotationInspection(ctx, storage, owned.binding, owned.manager, completion)
 }
 

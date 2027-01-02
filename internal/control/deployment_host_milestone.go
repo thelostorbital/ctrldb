@@ -54,7 +54,7 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 	frame.Document = bytes.Clone(frame.Document)
 	switch frame.Kind {
 	case "backup-observation":
-		if a.protectionCompleted != len(hostoperation.ProtectionKinds()) || a.protection != nil {
+		if a.protectionCompleted != len(a.kinds()) || a.protection != nil {
 			return a.fail()
 		}
 		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())

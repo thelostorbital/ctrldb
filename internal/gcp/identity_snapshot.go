@@ -45,6 +45,7 @@ func identitySnapshotFailure(ctx context.Context, err error) *ReadError {
 	var readErr *ReadError
 	if (ctx == nil || ctx.Err() == nil) && errors.As(err, &readErr) && readErr.kind == ReadFailureIdentity {
 		failure.kind = ReadFailureIdentity
+		failure.processReason = readErr.processReason
 	}
 	var processErr *processFailure
 	if errors.As(err, &processErr) {

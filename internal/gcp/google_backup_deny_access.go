@@ -23,7 +23,7 @@ import (
 )
 
 func (r backupAccessReader) googleBackupDenyAccess(ctx context.Context, target sdkBackupDenyAccessTarget) (runner.Result, error) {
-	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || (!target.valid() || target.OtherPolicyName == "") || runner.ValidateRequest(r.request) != nil {
+	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.explains() || runner.ValidateRequest(r.request) != nil {
 		return runner.Result{}, errBackupDeny
 	}
 	environment, err := runner.EnvironmentStrings(r.request)
@@ -44,7 +44,7 @@ func (r backupAccessReader) googleBackupDenyAccess(ctx context.Context, target s
 }
 
 func (r *googleIdentityReader) backupDenyAccess(ctx context.Context, target sdkBackupDenyAccessTarget) ([]byte, error) {
-	if !target.valid() || target.OtherPolicyName == "" {
+	if !target.explains() {
 		return nil, errBackupDeny
 	}
 	identity := googleIdentityTarget{target.Account, target.Project, target.ProjectNumber}
@@ -122,7 +122,7 @@ type googleBackupDenyAccessHTTP struct {
 
 func (t *googleBackupDenyAccessHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google contextual IAM transport rejected")
-	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "policytroubleshooter.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3beta/iam:troubleshoot" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil || (!t.target.valid() || t.target.OtherPolicyName == "") {
+	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "policytroubleshooter.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3beta/iam:troubleshoot" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil || !t.target.explains() {
 		return nil, invalid
 	}
 	q, err := url.ParseQuery(req.URL.RawQuery)
@@ -190,7 +190,7 @@ func googleDenyProjectionString(raw []byte) (string, error) {
 }
 
 func projectGoogleBackupDenyAccess(raw []byte, target sdkBackupDenyAccessTarget) ([]byte, error) {
-	if !target.valid() || target.OtherPolicyName == "" {
+	if !target.explains() {
 		return nil, errBackupDeny
 	}
 	w, err := googleDenyProjectionObject(raw, "accessTuple overallAccessState allowPolicyExplanation denyPolicyExplanation pabPolicyExplanation")
@@ -281,7 +281,15 @@ func projectGoogleBackupDenyAccess(raw []byte, target sdkBackupDenyAccessTarget)
 			if err != nil {
 				return nil, err
 			}
-			selected := policyName == target.PolicyName || policyName == target.OtherPolicyName
+			selected := policyName != "" && (policyName == target.PolicyName || policyName == target.OtherPolicyName)
+			// Another policy's members are never kept. Its rule states and
+			// conditions are, when the provider could not decide it and explains
+			// every one of its rules.
+			undecided := false
+			if !selected && backupWriterUnknownDeny(policyDeny) {
+				var all, explained []json.RawMessage
+				undecided = json.Unmarshal(body["rules"], &all) == nil && json.Unmarshal(policy["ruleExplanations"], &explained) == nil && len(all) != 0 && len(all) == len(explained)
+			}
 			originalPolicy := json.RawMessage(`null`)
 			projectedRules := make([]json.RawMessage, 0)
 			if selected {
@@ -289,6 +297,8 @@ func projectGoogleBackupDenyAccess(raw []byte, target sdkBackupDenyAccessTarget)
 				if err != nil {
 					return nil, err
 				}
+			}
+			if selected || undecided {
 				var rules []json.RawMessage
 				if value, exists := policy["ruleExplanations"]; exists {
 					if json.Unmarshal(value, &rules) != nil || rules == nil {

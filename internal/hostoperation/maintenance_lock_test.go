@@ -6,8 +6,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"hash/crc32"
+	"io"
+	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +160,76 @@ func TestMaintenanceLockRejectsWrongReviewBeforeProviderAccess(t *testing.T) {
 			o, err := observeMaintenanceLock(context.Background(), target, resources, review, previous, "999", metadata, api)
 			if err != hostlock.ErrHeldUnavailable || o.generation != "" || *calls != 0 {
 				t.Fatal("wrong review reached provider", err, *calls)
+			}
+		})
+	}
+}
+
+// A renewal may replace the lock object between any two reads of a snapshot.
+// The observation then judges the renewed lock; it never accepts a different
+// holder, a released lock, or a lock that keeps changing.
+func TestMaintenanceLockObservationSurvivesConcurrentRenewal(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		after    int // the object is replaced once this many storage reads were served
+		lock     string
+		every    bool
+		accepted bool
+	}{
+		{"renewed before download", 2, "renewed", false, true},
+		{"renewed after download", 3, "renewed", false, true},
+		{"new holder before download", 2, "foreign", false, false},
+		{"new holder after download", 3, "foreign", false, false},
+		{"released after download", 3, "released", false, false},
+		{"replaced during every read", 2, "renewed", true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			at := time.Now().UTC().Add(-time.Minute)
+			raw := maintenanceHeldFixture(at, at, 1, strings.Repeat("3", 32))
+			previous, err := hostlock.ParseHeld(raw, "example-project", "example", at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := maintenanceHeldFixture(at, at.Add(30*time.Second), 2, strings.Repeat("3", 32))
+			switch test.lock {
+			case "foreign":
+				next = maintenanceHeldFixture(at, at.Add(30*time.Second), 2, strings.Repeat("4", 32))
+			case "released":
+				next = automationReleasedFixture()
+			}
+			target, resources, metadata, api, _ := automationLockContentFixture(t, "", nil, raw)
+			created, generation, served := time.Now().UTC().Add(-time.Minute), int64(999), 0
+			api.Transport = escrowTransport(func(r *http.Request) (*http.Response, error) {
+				served++
+				status, body := http.StatusOK, []byte(nil)
+				switch {
+				case r.URL.Path == "/storage/v1/b/"+target.Bucket:
+					body, _ = json.Marshal(map[string]any{"name": target.Bucket, "projectNumber": target.ProjectNumber, "generation": target.BucketGeneration, "timeCreated": target.BucketCreatedAt})
+				case r.URL.Query().Get("alt") == "media":
+					if r.URL.Query().Get("generation") != strconv.FormatInt(generation, 10) {
+						status, body = http.StatusNotFound, []byte("{}")
+					} else {
+						body = bytes.Clone(raw)
+					}
+				default:
+					checksum := make([]byte, 4)
+					binary.BigEndian.PutUint32(checksum, crc32.Checksum(raw, crc32.MakeTable(crc32.Castagnoli)))
+					body, _ = json.Marshal(map[string]any{"bucket": target.Bucket, "name": target.ObjectName(), "generation": strconv.FormatInt(generation, 10), "metageneration": "1", "size": strconv.Itoa(len(raw)), "crc32c": base64.StdEncoding.EncodeToString(checksum), "timeCreated": created})
+				}
+				if served == test.after || test.every && served > test.after {
+					raw, generation = next, generation+1
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})
+			o, err := observeMaintenanceLock(context.Background(), target, resources, maintenanceReviewFixture(at, previous), previous, "999", metadata, api)
+			if !test.accepted {
+				if err != hostlock.ErrHeldUnavailable || o.generation != "" || served > 5*maintenanceLockReads {
+					t.Fatal("unproven ownership accepted or read without bound", err, served)
+				}
+				return
+			}
+			if err != nil || o.generation != "1000" || o.held.AcquisitionSHA256() != previous.AcquisitionSHA256() || o.held.SHA256() == previous.SHA256() || !o.fresh(target, time.Now().UTC()) {
+				t.Fatal("concurrent renewal refused", err, o.generation, served)
 			}
 		})
 	}

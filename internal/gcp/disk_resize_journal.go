@@ -130,7 +130,7 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, owner *c
 			refused = refusalStage("gate", gateErr)
 			return errDiskResize
 		}
-		if now.Before(at) || !now.Before(admissionUntil) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+		if now.Before(at) || !now.Before(admissionUntil) || len(receipt) == 0 || len(receipt) > maxDiskGrowthAdmissionBytes || !json.Valid(receipt) {
 			return refuseStep(1)
 		}
 		capacity, readErr := c.ObserveHostDiskCapacity(callCtx, j.host)

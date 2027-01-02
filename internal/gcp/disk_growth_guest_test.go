@@ -269,7 +269,7 @@ func TestDiskGrowthGuestInspectionBindsOriginalVolumeAndFreshHost(t *testing.T) 
 func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.DeploymentApproval, inspection diskGrowthGuestInspection, quiescence diskGrowthQuiescenceInspection) {
 	t.Helper()
 	start := inspection.observedAt
-	for _, fault := range []string{"none", "cloud error", "cloud empty", "cloud stale", "cloud wrong approval", "credential error", "guest error", "guest empty", "guest wrong approval", "clock reversal", "canceled", "source digest", "quiescence error", "quiescence empty", "quiescence stale", "quiescence wrong approval", "quiescence clock reversal"} {
+	for _, fault := range []string{"none", "live size", "oversize", "cloud error", "cloud empty", "cloud stale", "cloud wrong approval", "credential error", "guest error", "guest empty", "guest wrong approval", "clock reversal", "canceled", "source digest", "quiescence error", "quiescence empty", "quiescence stale", "quiescence wrong approval", "quiescence clock reversal"} {
 		t.Run("execution "+fault, func(t *testing.T) {
 			basis := *b
 			at := start
@@ -280,6 +280,10 @@ func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.De
 				cloud: func(context.Context) (diskGrowthCloudAdmission, error) {
 					v := diskGrowthCloudAdmission{document: []byte(`{"schema":"SyntheticCloudAdmission"}`), approvalSHA: a.Scope().EnvelopeSHA256, sourceSHA: b.sourceSHA, recoveryRecordsSHA: b.recoveryRecordsSHA, observedAt: start, validUntil: inspection.validUntil.Add(time.Second)}
 					switch fault {
+					case "live size": // the cost evidence of live attempt 186
+						v.document = []byte(`{"cost":"` + strings.Repeat("x", 200<<10) + `"}`)
+					case "oversize":
+						v.document = []byte(`{"cost":"` + strings.Repeat("x", maxDiskGrowthAdmissionBytes) + `"}`)
 					case "cloud error":
 						return v, errors.New("synthetic")
 					case "cloud empty":
@@ -335,7 +339,7 @@ func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.De
 					return v, nil
 				},
 			})
-			if fault == "none" {
+			if fault == "none" || fault == "live size" {
 				expectedUntil := quiescence.validUntil
 				if inspection.validUntil.Before(expectedUntil) {
 					expectedUntil = inspection.validUntil

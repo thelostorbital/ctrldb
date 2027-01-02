@@ -176,7 +176,12 @@ func projectGoogleZonalBoot(raw []byte, kind googleZonalBootKind) ([]byte, error
 	if wire.Fingerprint == nil || wire.Zone == nil {
 		return nil, errGoogleZonalBoot
 	}
-	fingerprint, err := base64.StdEncoding.DecodeString(*wire.Fingerprint)
+	// Google returns this fingerprint in the URL-safe alphabet; the standard one
+	// decodes only those without "-" or "_" (new project, 1 January 2027).
+	fingerprint, err := base64.URLEncoding.DecodeString(*wire.Fingerprint)
+	if err != nil {
+		fingerprint, err = base64.StdEncoding.DecodeString(*wire.Fingerprint)
+	}
 	if err != nil {
 		return nil, errGoogleZonalBoot
 	}

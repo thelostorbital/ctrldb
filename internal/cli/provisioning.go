@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -16,6 +17,12 @@ import (
 
 type ProvisioningObserver interface {
 	ObserveProvisioning(context.Context, gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error)
+}
+
+// recoveryAccessChecker asks whether the account may copy a lost environment's
+// backup into the new deployment's storage.
+type recoveryAccessChecker interface {
+	CheckRecoveryCopyAccess(ctx context.Context, account, project string) error
 }
 
 func (run *invocation) provisioning(args []string) int {
@@ -78,6 +85,9 @@ func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 && args[0] == "restore-review" {
 		return run.provisioningRestoreReview(args[1:])
 	}
+	if len(args) > 0 && args[0] == "recovery-review" {
+		return run.provisioningRecoveryReview(args[1:])
+	}
 	if len(args) > 0 && args[0] == "restore" {
 		return run.provisioningRestore(args[1:])
 	}
@@ -91,7 +101,7 @@ func (run *invocation) provisioning(args []string) int {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "inventory" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|close-failed-review|close-failed|teardown-review|teardown|restore-review|restore|grow-review|grow-approve|grow-execute|vm-inspection-review|vm-inspection-approve|vm-review-prepare|vm-approve|vm-restart|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
+		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|close-failed-review|close-failed|teardown-review|teardown|restore-review|restore|recovery-review|grow-review|grow-approve|grow-execute|vm-inspection-review|vm-inspection-approve|vm-review-prepare|vm-approve|vm-restart|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)
@@ -99,11 +109,12 @@ func (run *invocation) provisioning(args []string) int {
 	account := set.String("account", "", "explicit authenticated account")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	asJSON := set.Bool("json", false, "emit scoped ProvisioningInventoryV2 JSON")
-	var planOutput string
+	var planOutput, recoveryPath string
 	var executorFlags hostExecutorFlags
 	if args[0] == "plan" {
 		executorFlags.register(set)
 		set.StringVar(&planOutput, "plan-out", "", "create-only local deployment review artifact (not executable)")
+		set.StringVar(&recoveryPath, "recovery-source", "", "recovery-review output; the deployment then starts from that backup")
 	}
 	if err := set.Parse(args[1:]); err != nil || set.NArg() != 0 || *path == "" || *account == "" || (args[0] == "plan" && planOutput == "") {
 		return ExitUsage
@@ -122,6 +133,13 @@ func (run *invocation) provisioning(args []string) int {
 	if err != nil {
 		run.errorf("host release inputs rejected: %v", err)
 		return ExitPreconditionFailed
+	}
+	var recovery []byte
+	if recoveryPath != "" {
+		if recovery, err = readLocalArtifact(recoveryPath, 64<<10); err != nil {
+			run.errorf("recovery source unreadable: %v", err)
+			return ExitPreconditionFailed
+		}
 	}
 	reader := run.providers.Provisioning
 	if reader == nil {
@@ -144,6 +162,21 @@ func (run *invocation) provisioning(args []string) int {
 		return ExitPreconditionFailed
 	}
 	if args[0] == "plan" {
+		if off := disabledServices(observed); len(off) != 0 {
+			run.errorf("these Google services are off in the project and apply needs them from its first step; run: gcloud services enable %s --project=%s", strings.Join(off, " "), target.Project())
+			return ExitPreconditionFailed
+		}
+		if len(recovery) != 0 {
+			access, ok := reader.(recoveryAccessChecker)
+			if !ok {
+				run.errorf("the recovery's copy permission cannot be checked")
+				return ExitPreconditionFailed
+			}
+			if err := access.CheckRecoveryCopyAccess(ctx, *account, target.Project()); err != nil {
+				run.errorf("recovery plan refused: %v", err)
+				return ExitPreconditionFailed
+			}
+		}
 		imageRequest, err := provision.BootImageRequest(target, *account)
 		if err != nil {
 			run.errorf("image inputs rejected: %v", err)
@@ -179,7 +212,7 @@ func (run *invocation) provisioning(args []string) int {
 			return ExitStalePlan
 		}
 		now = metadataAt
-		plan, err := provision.Compile(provision.Request{HostExecutor: executor, Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON(), PublicBootSource: image.SourceJSON()})
+		plan, err := provision.Compile(provision.Request{HostExecutor: executor, Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON(), PublicBootSource: image.SourceJSON(), RecoverySource: recovery})
 		if err != nil {
 			run.errorf("deployment plan rejected: %v", err)
 			return ExitPreconditionFailed
@@ -220,4 +253,16 @@ func (run *invocation) provisioning(args []string) int {
 	}
 	run.outputf("observed %d resources across %d inventory kinds in %s; valid until %s; readiness and mutation permission remain unverified", len(observed.Resources()), len(observation.ProvisioningResourceKinds()), observed.Project(), observed.ValidUntil().Format(time.RFC3339))
 	return ExitOK
+}
+
+// disabledServices lists the inventory services that are off. Apply turns on
+// the rest of its reviewed list only after it has created its first buckets.
+func disabledServices(v observation.ProvisioningInventory) []string {
+	var off []string
+	for _, service := range v.APIs() {
+		if service.State != observation.APIEnabled {
+			off = append(off, service.Name)
+		}
+	}
+	return off
 }

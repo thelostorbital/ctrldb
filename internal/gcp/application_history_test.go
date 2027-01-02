@@ -366,6 +366,15 @@ func TestApplicationHistoryConnectsOriginalVersionToFreshMetadata(t *testing.T) 
 					if err != nil || !got.FreshAt(now) {
 						t.Fatal("valid observation", err)
 					}
+					// Only the rotation review's access check may take five
+					// minutes; everything else keeps one.
+					window := min(client.evidenceTTL, time.Minute)
+					if access {
+						window = min(client.evidenceTTL, applicationRotationReviewWindow)
+					}
+					if !got.FreshAt(now.Add(window-time.Nanosecond)) || got.FreshAt(now.Add(window)) {
+						t.Fatal("observation window", access, window)
+					}
 				} else if err == nil || got.SHA256() != "" {
 					t.Fatal("unsafe observation", fault)
 				}

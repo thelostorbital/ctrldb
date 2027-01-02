@@ -79,7 +79,7 @@ func (m *tdProvider) ops() teardownOperations {
 			case "project-binding":
 				var policy map[string]any
 				_ = json.Unmarshal(t.Body, &policy)
-				policy["etag"] = "BwX1"
+				policy["etag"], policy["version"] = "BwX1", returnedPolicyVersion(policy["bindings"])
 				m.resources[tdKey("project-policy", t.Name)] = policy
 				return []byte(`{}`), nil
 			}
@@ -222,6 +222,50 @@ func TestTeardownPolicyEditRemovesOnlyTheRecordedMember(t *testing.T) {
 	}
 	if _, found, err := teardownWithoutMember([]byte(policy), "r", "serviceAccount:c"); err != nil || found {
 		t.Fatal("absent member reported present")
+	}
+}
+
+// returnedPolicyVersion is the version Google returns for a policy: 3 only
+// while a binding has a condition, whatever a write asked for.
+func returnedPolicyVersion(bindings any) int {
+	entries, _ := bindings.([]any)
+	for _, entry := range entries {
+		if binding, _ := entry.(map[string]any); binding["condition"] != nil {
+			return 3
+		}
+	}
+	return 1
+}
+
+func TestTeardownAcceptsThePolicyAfterItsLastCondition(t *testing.T) {
+	r := provision.TeardownResource{Kind: "project-binding", Name: "projects/example-project/roles/host", ID: "serviceAccount:host@example-project.iam.gserviceaccount.com"}
+	const owner = `{"role":"roles/owner","members":["user:operator@example.com"]}`
+	read := func(version, bindings string) (teardownCurrent, error) {
+		return teardownIdentify(r, teardownObservation{Exists: true, Resource: json.RawMessage(`{"etag":"BwX0",` + version + `"bindings":[` + bindings + `]}`)})
+	}
+	host := `{"role":"` + r.Name + `","members":["` + r.ID + `"]}`
+	conditional := `{"role":"roles/viewer","members":["user:other@example.com"],"condition":{"title":"t","expression":"true"}}`
+	for name, test := range map[string]struct {
+		version, bindings string
+		present, refused  bool
+	}{
+		"the last condition is gone":      {`"version":1,`, owner, false, false},
+		"another condition remains":       {`"version":3,`, owner + "," + conditional, false, false},
+		"still present, no condition":     {`"version":1,`, owner + "," + host, true, false},
+		"a condition cannot be version 1": {`"version":1,`, owner + "," + conditional, false, true},
+		"no version":                      {``, owner, false, true},
+		"an unknown version":              {`"version":2,`, owner, false, true},
+	} {
+		got, err := read(test.version, test.bindings)
+		if (err != nil) != test.refused || got.present != test.present {
+			t.Fatal(name, got.present, err)
+		}
+		if got.present {
+			target, err := teardownDeleteTarget(teardownTarget{Account: "operator@example.com", Project: "example-project", Kind: "project-policy", Name: "example-project"}, r, got)
+			if err != nil || !strings.Contains(string(target.Body), `"version":3`) {
+				t.Fatal(name, "a write must ask for version 3", string(target.Body), err)
+			}
+		}
 	}
 }
 

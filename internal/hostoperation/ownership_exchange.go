@@ -64,8 +64,10 @@ type controllerContinuity struct {
 	activated           bool
 	protectionRestore   *SignedRestoreRehearsal
 	restoreBase         *RestoreRehearsalReceipt
-	restoreReceipts     []RestoreRehearsalReceipt
-	restoreComplete     bool
+	// recoverCatalog is what a recovery's catalogue step found in the copy.
+	recoverCatalog  *RestoreRehearsalReceipt
+	restoreReceipts []RestoreRehearsalReceipt
+	restoreComplete bool
 }
 
 // MaintainOwnership starts immediately after ExchangeAdmission. Only its live,

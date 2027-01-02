@@ -37,7 +37,7 @@ func TestBackupBindingAbsencePreservesTargetAndFreshness(t *testing.T) {
 				}
 				p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, backup: &deploymentBackupStage{configuration: desired.Configuration, number: desired.ProjectNumber, tagKey: desired.TagKeyID, tagValues: map[string]string{class: desired.TagValueID}, buckets: map[string]control.BucketDescriptor{class: bucket}, iam: map[string]string{class: "fictional-etag"}}, identities: map[string]provisionedIdentityWire{writer: {IAMServiceAccountObservation: desired.Writer}}}
 				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-				target := googleTagBindingsTarget{ancestryIdentity(), bucket.Identity.Name, bucket.Identity.Location}
+				target := googleTagBindingsTarget{Identity: ancestryIdentity(), Bucket: bucket.Identity.Name, Location: bucket.Identity.Location}
 				rows := "[]"
 				if fault == "malformed" {
 					rows = "null"

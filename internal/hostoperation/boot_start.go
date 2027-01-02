@@ -55,6 +55,25 @@ type bootStartup struct {
 	resume        *maintenanceResumeSession
 }
 
+// boundToResume reports the fixed facts check requires of a resumed boot,
+// without its live reads. The caller holds a.mu.
+func (a *bootStartup) boundToResume(s *maintenanceResumeSession) bool {
+	return !a.failed && s != nil && a.resume == s && a.journal != nil &&
+		a.journal.resume == s && s.bootJournal == a.journal && a.native == s.native &&
+		a.root == s.root && a.gate == s.gate && a.files.SHA256() == s.expected.engine.SHA256()
+}
+
+// readyToRecord is check for a caller that writes a boot record next: the
+// record's own fence repeats every live read immediately before the write.
+func (a *bootStartup) readyToRecord(s *maintenanceResumeSession) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.boundToResume(s)
+}
+
 // check is called before every manager effect. Local descriptors and the
 // original enrolled records remain pinned; the cloud lock is re-read under the
 // same gate each time. A new released generation is not adopted.
@@ -66,10 +85,7 @@ func (a *bootStartup) check(ctx context.Context) error {
 	defer a.mu.Unlock()
 	fail := func() error { a.failed = true; return errBootAuthorization }
 	if a.resume != nil {
-		s := a.resume
-		if a.failed || ctx == nil || ctx.Err() != nil || a.journal == nil ||
-			a.journal.resume != s || s.bootJournal != a.journal || a.native != s.native ||
-			a.root != s.root || a.gate != s.gate || a.files.SHA256() != s.expected.engine.SHA256() ||
+		if ctx == nil || ctx.Err() != nil || !a.boundToResume(a.resume) ||
 			!a.journal.effectFence(ctx) || a.journal.revalidate() != nil {
 			return fail()
 		}

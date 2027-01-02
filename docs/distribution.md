@@ -93,19 +93,21 @@ match, run `set-quota-project` again before working in another project.
 **A pinned Google Cloud CLI for the IAP tunnel.** Every command that reaches
 Google Cloud takes `--gcloud`: an absolute path to an executable named
 `gcloud`. `PATH` lookup is not permitted; symbolic links are resolved. Only
-commands that open an SSH session to the database VM run it, as
-`gcloud compute start-iap-tunnel`. Commands that never open a tunnel do not
-run `gcloud` at all: the installation need not exist and its version does not
+commands that open an SSH session to the database VM run it, as `gcloud
+compute start-iap-tunnel`. Commands that never open a tunnel do not run
+`gcloud` at all: the installation need not exist and its version does not
 matter. A command that opens a tunnel runs `gcloud info` locally to pin that
 installation (the resolved executable, its installation root and the Python
-interpreter it reports) and accepts only Google Cloud CLI 560.0.0, 565.0.0
-and 586.0.0. It runs this check first, before it writes any record, takes the
-environment lock, signs an SSH certificate or changes anything in Google
-Cloud, and again immediately before each tunnel starts. A missing, changed or
-unsupported installation stops the command at the first check with nothing to
-clean up, or stops the tunnel before it starts. The tunnel uses gcloud's own
-stored sign-in for `--account` (`gcloud auth login ACCOUNT --no-activate`),
-not the ADC file.
+interpreter it reports) and accepts only Google Cloud CLI 560.0.0, 565.0.0 and
+586.0.0, running on Python 3.10 or later. gcloud keeps its own Python inside
+`CLOUDSDK_CONFIG`, so a second configuration directory can fall back to an
+older system one. CtrlDB runs this check first, before it writes any record,
+takes the environment lock, signs an SSH certificate or changes anything in
+Google Cloud, and again immediately before each tunnel starts. A missing,
+changed or unsupported installation stops the command at the first check with
+nothing to clean up, or stops the tunnel before it starts. The tunnel uses
+gcloud's own stored sign-in for `--account` (`gcloud auth login ACCOUNT
+--no-activate`), not the ADC file.
 
 CtrlDB does not change the global `gcloud` account or project. Each API method
 dispatches once through its Go client; a failed call is never retried through
